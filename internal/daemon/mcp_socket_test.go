@@ -212,7 +212,7 @@ func mcpSocketDaemon(t *testing.T, more ...surface.Surface) (*Daemon, *registry.
 		t.Fatal(err)
 	}
 	var once sync.Once
-	stopOnce := func() { once.Do(stop) }
+	stopOnce := func() { once.Do(stopping(stop)) }
 	t.Cleanup(stopOnce)
 	return d, reg, root, stopOnce
 }
@@ -245,7 +245,7 @@ func TestASessionsOwnStdioServerActsAsTheSessionItsProcessHoldsNow(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(restarted)
+	t.Cleanup(stopping(restarted))
 	if id, err := session.whoami(t); err != nil || id != "claude-two" {
 		t.Fatalf("after the daemon's socket restarts, whoami = %q, %v", id, err)
 	}
@@ -269,7 +269,7 @@ func TestASessionStartedWhileTheDaemonIsDownGetsItsToolsWhenItComesUp(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(restarted)
+	t.Cleanup(stopping(restarted))
 	session.awaitTools(t, "once the daemon came up")
 	if id, err := session.whoami(t); err != nil || id != "claude-one" {
 		t.Fatalf("whoami = %q, %v", id, err)
@@ -390,17 +390,17 @@ func TestASessionNamedByItsProcessGetsExtensionToolsToo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(stop)
+	t.Cleanup(stopping(stop))
 	names := listedToolNames(t, socketClient(t))
 	if !slices.Contains(names, "ext_wide_peek") || !slices.Contains(names, "agenthail_send") {
 		t.Fatalf("a session named by its process lists %v", names)
 	}
-	stop()
+	stop(testStopGrace)
 	f.d.Surfaces = append(f.d.Surfaces[:len(f.d.Surfaces)-1], threadOwner{daemonSurface: f.fake, pid: os.Getppid()})
 	if stop, err = f.d.startMCPSocket(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(stop)
+	t.Cleanup(stopping(stop))
 	names = listedToolNames(t, socketClient(t))
 	if !slices.Contains(names, "ext_wide_peek") || !slices.Contains(names, "agenthail_send") {
 		t.Fatalf("a Codex process's server, before any call names its thread, lists %v", names)
@@ -421,7 +421,7 @@ func TestAnMCPSocketPathTooLongForThePlatformIsRefusedSayingWhatToChange(t *test
 	d := newTestDaemon(t, reg, nil)
 	stop, err := d.startMCPSocket()
 	if err == nil {
-		stop()
+		stop(testStopGrace)
 		t.Fatal("the daemon listened on a socket path the platform cannot hold")
 	}
 	if !strings.Contains(err.Error(), daemonctl.MCPSocketPath()) || !strings.Contains(err.Error(), "shorter home directory") {

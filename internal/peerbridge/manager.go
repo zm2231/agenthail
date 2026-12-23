@@ -723,7 +723,8 @@ func keepRelayAlive(now time.Time, maxIdle time.Duration, lastUsed time.Time, se
 	return keepPeerAlive(now, maxIdle, lastUsed, session, err)
 }
 
-func (m *Manager) Close() {
+// Close leaves the workers grace to end, all together, and kills the rest.
+func (m *Manager) Close(grace time.Duration) {
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()
@@ -742,23 +743,18 @@ func (m *Manager) Close() {
 		child.input.Close()
 	}
 	m.mu.Unlock()
-	for _, child := range children {
-		select {
-		case <-child.done:
-		case <-time.After(8 * time.Second):
-			_ = child.process.Kill()
-			<-child.done
+	late, cancel := context.WithTimeout(context.Background(), grace)
+	defer cancel()
+	for _, workers := range []map[string]*child{children, relays} {
+		for _, child := range workers {
+			select {
+			case <-child.done:
+			case <-late.Done():
+				_ = child.process.Kill()
+				<-child.done
+			}
+			child.cleanup()
 		}
-		child.cleanup()
-	}
-	for _, child := range relays {
-		select {
-		case <-child.done:
-		case <-time.After(8 * time.Second):
-			_ = child.process.Kill()
-			<-child.done
-		}
-		child.cleanup()
 	}
 	path := managerPath(m.home)
 	if current, err := os.Lstat(path); err == nil && m.endpoint != nil && os.SameFile(m.endpoint, current) {

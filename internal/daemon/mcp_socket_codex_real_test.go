@@ -128,7 +128,7 @@ func TestARealCodexThreadCallsTheToolsAsItselfThroughTheStdioRelay(t *testing.T)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(restarted)
+	t.Cleanup(stopping(restarted))
 	cwd := filepath.Join(real.Home, "work")
 	if err := os.MkdirAll(cwd, 0o700); err != nil {
 		t.Fatal(err)

@@ -28,6 +28,8 @@ A service belongs to the HOME whose unit or plist it runs. systemd user units ar
 
 `KillMode=process` matters because tmux servers and Codex app-servers that the daemon launches start inside the unit's cgroup. With the default `control-group` mode, every `systemctl --user stop` or `restart` would kill those agents. With `process`, systemd signals only the daemon. The daemon still stops the Claude peer workers it owns when it shuts down.
 
+A stop has to finish before the service manager kills the daemon. launchd allows 5 seconds when the plist sets no `ExitTimeOut`, and neither our plist nor Homebrew's sets one; systemd allows 90 seconds by default. Every step of a stop therefore has a fixed time after the signal to end by, 4.5 seconds at the latest (`daemon_stop.go`). One that overruns is logged and left behind.
+
 Install then runs `daemon-reload`, `enable` and `restart`, waits for the daemon's pid file, and enables lingering with `loginctl enable-linger <user>`. Without lingering, systemd stops the user manager, and the daemon with it, when the last login session ends. Many distributions refuse self-service lingering. In that case install still succeeds but prints `linger: off` with the `sudo loginctl enable-linger <user>` command, and `doctor` stays unhealthy until lingering is on.
 
 Before writing anything, install refuses a `CODEX_HOME` or `~/.agenthail` that cannot run a program or hold a SQLite database. Codex's app-server daemon installs and runs its own binary under `CODEX_HOME/packages`, and a noexec or virtiofs mount fails that with `EFAULT`.

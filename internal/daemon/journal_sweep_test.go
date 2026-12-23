@@ -102,7 +102,7 @@ func TestStoppingTheDaemonsBackgroundWorkEndsTheSweepLoop(t *testing.T) {
 	}
 	stopped := make(chan struct{})
 	go func() {
-		d.background.stop()
+		d.background.stop(time.Second)
 		close(stopped)
 	}()
 	select {

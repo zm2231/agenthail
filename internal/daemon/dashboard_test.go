@@ -951,7 +951,7 @@ func TestDashboardShutdownCancelsActiveStreams(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("stream did not start")
 	}
-	if held := dashboard.shutdown(); len(held) != 0 {
+	if held := dashboard.shutdown(testStopGrace); len(held) != 0 {
 		t.Fatalf("held=%+v", held)
 	}
 	select {
@@ -989,7 +989,7 @@ func TestDashboardShutdownWaitsForARequestInFlight(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		close(release)
 	}()
-	if held := dashboard.shutdown(); len(held) != 0 {
+	if held := dashboard.shutdown(testStopGrace); len(held) != 0 {
 		t.Fatalf("held=%+v", held)
 	}
 	if !finished.Load() {

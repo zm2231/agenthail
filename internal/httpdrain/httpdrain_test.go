@@ -26,7 +26,7 @@ func serve(t *testing.T, handler http.HandlerFunc) (*Server, string) {
 	}
 	server := New(&http.Server{Handler: handler})
 	go server.Serve(listener)
-	t.Cleanup(func() { server.Close(errStopping) })
+	t.Cleanup(func() { server.Close(errStopping, 5*time.Second) })
 	return server, listener.Addr().String()
 }
 
@@ -49,7 +49,7 @@ func ask(method, address string) <-chan answer {
 func closeIn(t *testing.T, server *Server, least, most time.Duration) []Held {
 	t.Helper()
 	began := time.Now()
-	held := server.Close(errStopping)
+	held := server.Close(errStopping, 5*time.Second)
 	if took := time.Since(began); took < least || took > most {
 		t.Fatalf("closing took %s; want %s to %s", took, least, most)
 	}
@@ -128,4 +128,25 @@ func TestACallThatIgnoresItsCancelDoesNotHoldTheClose(t *testing.T) {
 	ask(http.MethodGet, address)
 	<-started
 	closeIn(t, server, ReadGrace, 3*time.Second)
+}
+
+func TestAChangeWithLittleTimeLeftIsCanceledAndReported(t *testing.T) {
+	for _, grace := range []time.Duration{0, 200 * time.Millisecond} {
+		started, ended := make(chan struct{}), make(chan error, 1)
+		server, address := serve(t, func(w http.ResponseWriter, r *http.Request) {
+			close(started)
+			<-r.Context().Done()
+			ended <- context.Cause(r.Context())
+		})
+		ask(http.MethodPost, address)
+		<-started
+		began := time.Now()
+		held := server.Close(errStopping, grace)
+		if took := time.Since(began); took > 900*time.Millisecond || len(held) != 1 || !held[0].Cut {
+			t.Fatalf("with %s left the close took %s and held %+v", grace, took, held)
+		}
+		if err := <-ended; !errors.Is(err, errStopping) {
+			t.Fatalf("the change ended with %v", err)
+		}
+	}
 }

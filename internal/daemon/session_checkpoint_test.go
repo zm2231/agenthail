@@ -376,3 +376,53 @@ func TestAFailedMergeIntoAJournalRowKeepsTheSourceFromRecordingACheckpoint(t *te
 		t.Fatalf("a source whose merge failed recorded checkpoint %+v found=%v err=%v", checkpoint, found, err)
 	}
 }
+
+type stubbornClaude struct {
+	*catchUpClaude
+	streaming, release, returned chan struct{}
+}
+
+func (c *stubbornClaude) Stream(_ context.Context, session *surface.Session, _ string, emit func(surface.StreamEvent), _ time.Duration) error {
+	close(c.streaming)
+	<-c.release
+	emit(surface.StreamEvent{Kind: "assistant", ProviderKey: "timeline:late", Text: "late"})
+	if info, err := os.Stat(session.Transcript); err == nil {
+		session.TranscriptOffset, session.TranscriptOffsetSet = info.Size(), true
+	}
+	close(c.returned)
+	return nil
+}
+
+func TestWhatASourceLeftBehindByTheStopReadsIsCaughtUpAtTheNextStart(t *testing.T) {
+	f := newCheckpointFixture(t)
+	manager := newSessionSourceManager(f.registry)
+	stubborn := &stubbornClaude{catchUpClaude: f.adapter, streaming: make(chan struct{}), release: make(chan struct{}), returned: make(chan struct{})}
+	if _, err := manager.prepareStream(context.Background(), &f.session, stubborn); err != nil {
+		t.Fatal(err)
+	}
+	<-stubborn.streaming
+	appendToFile(t, f.session.Transcript, claudeTurns(checkpointConversation, 4, 8))
+	stop := &stopSteps{signal: time.Now(), logf: t.Logf}
+	stop.do("session sources", 300*time.Millisecond, untimed(manager.shutdown))
+	path := f.registry.Path()
+	if err := f.registry.Close(); err != nil {
+		t.Fatal(err)
+	}
+	close(stubborn.release)
+	<-stubborn.returned
+	manager.running.Wait()
+	reopened, err := registry.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reopened.Close() })
+	f.registry = reopened
+	f.start(t)
+	f.requireCheckpointAtEnd(t)
+	journal := strings.Join(f.journal(t), "\n")
+	for turn := 1; turn <= 8; turn++ {
+		if strings.Count(journal, fmt.Sprintf(`"answer %d"`, turn)) != 1 {
+			t.Fatalf("answer %d is not in the journal once:\n%s", turn, journal)
+		}
+	}
+}

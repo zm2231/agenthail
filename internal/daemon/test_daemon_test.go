@@ -22,7 +22,7 @@ func newTestDaemon(t testing.TB, r *registry.Registry, surfaces []surface.Surfac
 	d := New(r, surfaces)
 	d.contexts.wait, d.contexts.poll = 300*time.Millisecond, 10*time.Millisecond
 	t.Cleanup(d.sources.shutdown)
-	t.Cleanup(d.background.stop)
+	t.Cleanup(func() { d.background.stop(time.Second) })
 	t.Cleanup(func() {
 		if service := d.voice.Load(); service != nil {
 			service.Close()
@@ -91,3 +91,7 @@ func serveTestDaemon(t testing.TB, d *Daemon) (*httptest.Server, func()) {
 	t.Cleanup(stop)
 	return server, stop
 }
+
+const testStopGrace = 5 * time.Second
+
+func stopping(stop func(time.Duration)) func() { return func() { stop(testStopGrace) } }

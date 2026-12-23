@@ -68,7 +68,24 @@ func (d *Daemon) newMCPServer() *mcp.Server {
 }
 
 func (d *Daemon) newBareMCPServer() *mcp.Server {
-	return mcp.NewServer(&mcp.Implementation{Name: "agenthail", Version: d.build.Version}, &mcp.ServerOptions{SupportedProtocolVersions: mcpProtocolVersions, Instructions: agenttools.ServerInstructions})
+	return d.mcpServer(&mcp.ServerOptions{Instructions: agenttools.ServerInstructions})
+}
+
+func (d *Daemon) mcpServer(options *mcp.ServerOptions) *mcp.Server {
+	options.SupportedProtocolVersions = mcpProtocolVersions
+	server := mcp.NewServer(&mcp.Implementation{Name: "agenthail", Version: d.build.Version}, options)
+	server.AddReceivingMiddleware(endListensAtStop)
+	return server
+}
+
+// A listen is a POST that stands open until its caller leaves.
+func endListensAtStop(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		if method == "subscriptions/listen" {
+			httpdrain.Stream(ctx)
+		}
+		return next(ctx, method, req)
+	}
 }
 
 func (d *Daemon) registerMCPTools(server *mcp.Server) {

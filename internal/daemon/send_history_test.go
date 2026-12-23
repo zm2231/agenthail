@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/registry/registrytest"
@@ -138,7 +139,7 @@ func TestSendAnsweredAfterADaemonRestartStillGetsItsCompletion(t *testing.T) {
 	before.observeSession(t.Context(), fake, &to)
 	before.drainMessageQueue(t.Context(), fake, &to)
 	before.sources.shutdown()
-	before.background.stop()
+	before.background.stop(time.Second)
 	if err := r.Close(); err != nil {
 		t.Fatal(err)
 	}

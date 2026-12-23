@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/daemonapi"
+	"github.com/zm2231/agenthail/internal/httpdrain"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface"
 )
 
@@ -55,6 +56,7 @@ func (d *Daemon) claudePermissionRequestHandler(w http.ResponseWriter, r *http.R
 	if request.AskedAtMS > 0 {
 		request.Prompt.AskedAt = time.UnixMilli(request.AskedAtMS)
 	}
+	httpdrain.Stream(r.Context())
 	decision, err := holder.HoldPrompt(r.Context(), request.Prompt)
 	switch {
 	case errors.Is(err, claudesurface.ErrPromptNotHeld):

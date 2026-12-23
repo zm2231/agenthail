@@ -71,11 +71,10 @@ func (d *Daemon) remoteMCP() *remoteMCP {
 	d.remoteOnce.Do(func() {
 		m := &remoteMCP{d: d, sessions: map[*mcp.ServerSession]*remotePushSession{}, broadcasting: map[string]bool{}, wake: make(chan struct{}, 1), eventWake: make(chan struct{}, 1), webhookClient: newWebhookClient(), eventRetries: eventRetrySchedule, eventTrialEvery: eventTrialEvery}
 		m.stopCtx, m.stopRequests = context.WithCancel(context.Background())
-		m.server = mcp.NewServer(&mcp.Implementation{Name: "agenthail", Version: d.build.Version}, &mcp.ServerOptions{
-			SupportedProtocolVersions: mcpProtocolVersions,
-			SubscribeHandler:          m.subscribe,
-			UnsubscribeHandler:        func(context.Context, *mcp.UnsubscribeRequest) error { return nil },
-			Instructions:              "You are an Agenthail agent identity. Messages sent to you wait in your inbox. Subscribe to " + remoteInboxURIStart + "<your name> to be told when one arrives; the notice says only how many are unread. agenthail_wait with tasks [] returns when one arrives; agenthail_read with no sessionId returns your unread messages. Pass the ack it returns on your next read, or as cursor to agenthail_wait, to mark them read; until then they are returned again. Reply with agenthail_send to the sender each message names.",
+		m.server = d.mcpServer(&mcp.ServerOptions{
+			SubscribeHandler:   m.subscribe,
+			UnsubscribeHandler: func(context.Context, *mcp.UnsubscribeRequest) error { return nil },
+			Instructions:       "You are an Agenthail agent identity. Messages sent to you wait in your inbox. Subscribe to " + remoteInboxURIStart + "<your name> to be told when one arrives; the notice says only how many are unread. agenthail_wait with tasks [] returns when one arrives; agenthail_read with no sessionId returns your unread messages. Pass the ack it returns on your next read, or as cursor to agenthail_wait, to mark them read; until then they are returned again. Reply with agenthail_send to the sender each message names.",
 		})
 		m.server.AddReceivingMiddleware(m.track, m.listOwnInbox)
 		d.registerMCPTools(m.server)

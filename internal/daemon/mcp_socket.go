@@ -59,7 +59,7 @@ func mcpNoCallerRefusal(ctx context.Context) *mcpRefusal {
 	return &mcpRefusal{Code: "unauthenticated", Message: "This session is still starting; try again in a moment.", Retryable: true}
 }
 
-func (d *Daemon) startMCPSocket() (func(), error) {
+func (d *Daemon) startMCPSocket() (func(time.Duration), error) {
 	path := daemonctl.MCPSocketPath()
 	listener, err := listenUserSocket(path)
 	if err != nil {
@@ -80,8 +80,8 @@ func (d *Daemon) startMCPSocket() (func(), error) {
 			d.log.Printf("MCP socket: %s", err)
 		}
 	}()
-	return func() {
-		d.closeServer(server)
+	return func(grace time.Duration) {
+		d.closeServer(server, max(0, grace-2*stopSettle))
 		_ = os.Remove(path)
 	}, nil
 }

@@ -178,7 +178,7 @@ func TestTriggerRunsSurviveARestartWithoutRunningTwice(t *testing.T) {
 	if err := r.RecordCompletion("from", nil, queued); err != nil {
 		t.Fatal(err)
 	}
-	d.background.stop()
+	d.background.stop(time.Second)
 
 	writeTriggers(t, config)
 	restarted := newTestDaemon(t, r, []surface.Surface{fake})
