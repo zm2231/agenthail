@@ -10,6 +10,7 @@ pub static HANDSET: OnceLock<Hand> = OnceLock::new();
 
 pub struct Hand {
     entries: Mutex<HashMap<String, String>>,
+    receipt: Mutex<Option<Vec<u8>>>,
     off: AtomicBool,
     now: Mutex<Permission>,
     asked: Mutex<usize>,
@@ -28,6 +29,12 @@ impl Handset for Hand {
     fn clear(&self, host: &str) -> Result<(), String> {
         self.entries.lock().unwrap().remove(host);
         Ok(())
+    }
+    fn kept(&self) -> Result<Vec<Vec<u8>>, String> {
+        Ok(self.receipt.lock().unwrap().iter().cloned().collect())
+    }
+    fn drop_receipt(&self, _: &str) {
+        *self.receipt.lock().unwrap() = None;
     }
     fn attest(&self, _: &[u8]) -> Result<Attestation, String> {
         self.proving.store(true, Ordering::Release);
@@ -61,7 +68,7 @@ impl Handset for Hand {
 }
 
 fn hand(now: Permission) -> &'static Hand {
-    HANDSET.get_or_init(|| Hand { entries: Mutex::default(), off: false.into(), now: Mutex::new(now), asked: Mutex::new(0), proving: false.into(), wait: Mutex::default() })
+    HANDSET.get_or_init(|| Hand { entries: Mutex::default(), receipt: Mutex::default(), off: false.into(), now: Mutex::new(now), asked: Mutex::new(0), proving: false.into(), wait: Mutex::default() })
 }
 
 fn asked(hand: &Hand) -> usize {
@@ -128,6 +135,23 @@ fn a_carried_over_pairing_is_never_asked_at_launch_only_from_settings() {
     until(&mut rt, "the registration to be gone", |_| hand.saved("desk").unwrap().is_none());
     assert_eq!(said(), "Off");
     assert!(desk.heard.lock().unwrap().iter().any(|(path, _)| path == "/api/v1/device/push"));
+}
+
+#[test]
+fn opening_the_app_sends_confirmations_that_were_kept() {
+    if !isolated("alerts::opening_the_app_sends_confirmations_that_were_kept") {
+        return;
+    }
+    let hand = hand(Permission::Denied);
+    let desk = Fake::start("desk");
+    let kept = Arc::new(Mutex::new(vec![paired(&desk)]));
+    let mut rt = phone(&kept);
+    until(&mut rt, "the computer to answer", |rt| live(rt, "desk"));
+    let now = (time::OffsetDateTime::now_utc() - time::OffsetDateTime::UNIX_EPOCH).as_seconds_f64() - 978_307_200.0;
+    *hand.receipt.lock().unwrap() = serde_json::to_vec(&serde_json::json!({"host": "desk", "pushId": "waiting1", "receivedAt": now, "alerts": "on"})).ok();
+    crate::alerts::focused();
+    until(&mut rt, "the confirmation to be sent", |_| hand.receipt.lock().unwrap().is_none());
+    assert!(desk.heard.lock().unwrap().iter().any(|(path, body)| path == "/api/v1/device/push-receipts" && body["receipts"][0]["pushId"] == "waiting1"));
 }
 
 #[test]

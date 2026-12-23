@@ -13,6 +13,7 @@ struct World {
     made: usize,
     targets: BTreeMap<String, String>,
     calls: Vec<String>,
+    receipts: Vec<(String, Value)>,
     fail: BTreeMap<String, u16>,
     base: String,
 }
@@ -104,6 +105,16 @@ impl World {
                 self.targets.remove(token);
                 (200, json!({"ok": true}))
             }
+            "POST /api/v1/device/push-receipts" => {
+                let rows = body["receipts"].as_array().unwrap();
+                let read = |row: &Value| time::OffsetDateTime::parse(row["receivedAt"].as_str().unwrap_or_default(), &Rfc3339).is_ok();
+                if rows.len() > 50 || !rows.iter().all(read) {
+                    return (400, json!({"error": {"code": "invalid_request", "message": "The push receipts are invalid."}}));
+                }
+                let known = |row: &&Value| row["pushId"].as_str().is_some_and(|id| (8..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_lowercase()));
+                self.receipts.push((token.into(), rows.iter().filter(known).cloned().collect()));
+                (200, json!({"recorded": 1}))
+            }
             other => panic!("unexpected {other}"),
         }
     }
@@ -112,6 +123,9 @@ impl World {
 #[derive(Default)]
 struct Hand {
     entry: Mutex<Option<String>>,
+    kept: Mutex<BTreeMap<String, Vec<u8>>>,
+    arrives: Mutex<Option<(String, Vec<u8>)>>,
+    together: Option<std::sync::Barrier>,
     unreadable: bool,
     unwritable: bool,
 }
@@ -131,6 +145,15 @@ impl Handset for Hand {
     fn clear(&self, _: &str) -> Result<(), String> {
         *self.entry.lock().unwrap() = None;
         Ok(())
+    }
+    fn kept(&self) -> Result<Vec<Vec<u8>>, String> {
+        let read = self.kept.lock().unwrap().values().cloned().collect();
+        self.together.iter().for_each(|both| drop(both.wait()));
+        self.kept.lock().unwrap().extend(self.arrives.lock().unwrap().take());
+        Ok(read)
+    }
+    fn drop_receipt(&self, account: &str) {
+        self.kept.lock().unwrap().remove(account);
     }
     fn attest(&self, challenge: &[u8]) -> Result<Attestation, String> {
         Ok(Attestation { key: "key".into(), statement: challenge.to_vec() })
@@ -248,6 +271,74 @@ fn only_passing_failures_are_tried_again_and_only_three_times() {
     let away = Failure::passing("x");
     assert_eq!([0, 1, 2, 3, 4].map(|n| away.retry_in(n).map(|d| d.as_secs())), [None, Some(5), Some(20), Some(60), None]);
     assert_eq!(Failure { wait: Some(Duration::from_secs(900)), ..away }.retry_in(1), Some(Duration::from_secs(60)));
+}
+
+#[test]
+fn confirmations_that_could_not_be_sent_go_out_once_the_computer_answers() {
+    let stand = Stand::start();
+    let hand = Hand::default();
+    let computer = stand.computer("t1", 5.0);
+    let now = now_ms() as f64 / 1000.0 - 978_307_200.0;
+    let keep = |host: &str, id: &str, at: f64| {
+        let entry = json!({"host": host, "pushId": id, "receivedAt": at, "alerts": "on"}).to_string().into_bytes();
+        hand.kept.lock().unwrap().insert(format!("push-receipt:{host}:{id}"), entry);
+    };
+    keep("h-a", "waiting1", now - 60.0);
+    keep("h-a", "ancient1", now - 8.0 * 24.0 * 60.0 * 60.0);
+    keep("h-b", "another1", now);
+    hand.kept.lock().unwrap().insert("host:h-a".into(), serde_json::to_vec(&computer).unwrap());
+    let left = || hand.kept.lock().unwrap().keys().cloned().collect::<Vec<_>>();
+
+    stand.world(|w| w.fail.insert("POST /api/v1/device/push-receipts".into(), 503));
+    send_receipts(std::slice::from_ref(&computer), &hand);
+    assert_eq!(left(), ["host:h-a", "push-receipt:h-a:waiting1", "push-receipt:h-b:another1"], "an old one is dropped, the rest wait");
+
+    stand.world(|w| w.fail.clear());
+    send_receipts(std::slice::from_ref(&computer), &hand);
+    assert_eq!(left(), ["host:h-a", "push-receipt:h-b:another1"]);
+    let (token, sent) = stand.world(|w| w.receipts.pop().unwrap());
+    assert_eq!((token.as_str(), sent.as_array().unwrap().len(), &sent[0]["pushId"], &sent[0]["alerts"]), ("t1", 1, &json!("waiting1"), &json!("on")));
+    let at = time::OffsetDateTime::parse(sent[0]["receivedAt"].as_str().unwrap(), &Rfc3339).unwrap();
+    assert!((at - time::OffsetDateTime::now_utc() + Duration::from_secs(60)).abs() < Duration::from_secs(5), "{at}");
+
+    send_receipts(&[computer], &hand);
+    assert!(stand.world(|w| w.receipts.is_empty()), "nothing left means nothing is asked");
+}
+
+#[test]
+fn many_confirmations_go_in_batches_and_only_what_was_taken_is_removed() {
+    let stand = Stand::start();
+    let hand = Hand::default();
+    let computer = stand.computer("t1", 5.0);
+    let now = now_ms() as f64 / 1000.0 - 978_307_200.0;
+    let entry = |id: &str, at: f64| (format!("push-receipt:h-a:{id}"), json!({"host": "h-a", "pushId": id, "receivedAt": at, "alerts": "on"}).to_string().into_bytes());
+    hand.kept.lock().unwrap().extend((0..60).map(|n| entry(&format!("waiting{n:02}"), now)));
+    hand.kept.lock().unwrap().extend([entry("REFUSED1", now), entry("faraway1", 3.0e11), entry("faraway2", 1.0e300), ("push-receipt:h-a:broken01".into(), b"{".to_vec())]);
+    *hand.arrives.lock().unwrap() = Some(entry("justnow1", now));
+
+    send_receipts(std::slice::from_ref(&computer), &hand);
+    let sent: Vec<usize> = stand.world(|w| w.receipts.drain(..).map(|(_, rows)| rows.as_array().unwrap().len()).collect());
+    assert_eq!(sent, [49, 11], "neither a time that can't be written nor an id the computer refuses holds the others back");
+    let left: Vec<String> = hand.kept.lock().unwrap().keys().cloned().collect();
+    assert_eq!(left, ["push-receipt:h-a:broken01", "push-receipt:h-a:justnow1"], "one that arrived meanwhile waits for the next time");
+}
+
+#[test]
+fn two_sends_at_once_leave_nothing_behind_and_keep_what_arrived_meanwhile() {
+    let stand = Stand::start();
+    let hand = Hand { together: Some(std::sync::Barrier::new(2)), ..Hand::default() };
+    let computer = stand.computer("t1", 5.0);
+    let now = now_ms() as f64 / 1000.0 - 978_307_200.0;
+    let entry = |id: &str| (format!("push-receipt:h-a:{id}"), json!({"host": "h-a", "pushId": id, "receivedAt": now, "alerts": "on"}).to_string().into_bytes());
+    hand.kept.lock().unwrap().extend([entry("waiting1")]);
+    *hand.arrives.lock().unwrap() = Some(entry("justnow1"));
+    std::thread::scope(|s| {
+        s.spawn(|| send_receipts(std::slice::from_ref(&computer), &hand));
+        s.spawn(|| send_receipts(std::slice::from_ref(&computer), &hand));
+    });
+    let sent: Vec<Value> = stand.world(|w| w.receipts.drain(..).map(|(_, rows)| rows[0]["pushId"].clone()).collect());
+    assert_eq!(sent, [json!("waiting1"), json!("waiting1")], "both read it before either sent it, and the computer takes a repeat");
+    assert_eq!(hand.kept.lock().unwrap().keys().collect::<Vec<_>>(), ["push-receipt:h-a:justnow1"]);
 }
 
 #[test]

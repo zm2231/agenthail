@@ -4,6 +4,7 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use time::format_description::well_known::Rfc3339;
 
 use crate::catalog::RespondError;
 use crate::computers::Computer;
@@ -11,6 +12,8 @@ use crate::computers::Computer;
 const TIMEOUT: Duration = Duration::from_secs(20);
 const RENEW_WITHIN_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 const BACKOFF: [u64; 3] = [5, 20, 60];
+const RECEIPTS_LAST: Duration = Duration::from_secs(7 * 24 * 60 * 60);
+const RECEIPT_BATCH: usize = 50;
 const TARGET: &str = "/api/v1/device/push";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -26,6 +29,8 @@ pub trait Handset: Send + Sync {
     fn saved(&self, host: &str) -> Result<Option<String>, String>;
     fn save(&self, host: &str, entry: &str) -> Result<(), String>;
     fn clear(&self, host: &str) -> Result<(), String>;
+    fn kept(&self) -> Result<Vec<Vec<u8>>, String>;
+    fn drop_receipt(&self, account: &str);
     fn attest(&self, challenge: &[u8]) -> Result<Attestation, String>;
     fn environment(&self) -> String;
     fn turned_off(&self) -> bool;
@@ -241,6 +246,48 @@ pub fn tear_down(computer: &Computer, handset: &dyn Handset) -> Result<(), Failu
         relay.revoke(&kept.registration)?;
     }
     handset.clear(&computer.host_id).map_err(Failure::lasting)
+}
+
+// native/PushReceipts.swift writes these entries, so these field names can't change.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Receipt {
+    host: String,
+    push_id: String,
+    received_at: f64,
+    alerts: String,
+}
+
+impl Receipt {
+    fn account(&self) -> String {
+        format!("push-receipt:{}:{}", self.host, self.push_id)
+    }
+
+    fn row(&self, oldest: time::OffsetDateTime) -> Option<Value> {
+        let at = crate::computers::since_2001(self.received_at).filter(|at| *at >= oldest)?.format(&Rfc3339).ok()?;
+        Some(json!({"pushId": self.push_id, "receivedAt": at, "alerts": self.alerts}))
+    }
+}
+
+pub fn send_receipts(computers: &[Computer], handset: &dyn Handset) {
+    let Ok(kept) = handset.kept() else { return };
+    let oldest = time::OffsetDateTime::now_utc() - RECEIPTS_LAST;
+    let mut waiting: Vec<(Receipt, Value)> = Vec::new();
+    for receipt in kept.iter().filter_map(|value| serde_json::from_slice::<Receipt>(value).ok()) {
+        match receipt.row(oldest) {
+            Some(row) => waiting.push((receipt, row)),
+            None => handset.drop_receipt(&receipt.account()),
+        }
+    }
+    for computer in computers {
+        let own: Vec<&(Receipt, Value)> = waiting.iter().filter(|(r, _)| r.host == computer.host_id).collect();
+        for batch in own.chunks(RECEIPT_BATCH) {
+            let rows: Vec<&Value> = batch.iter().map(|(_, row)| row).collect();
+            if computer.client().timed(TIMEOUT).post_json("/api/v1/device/push-receipts", json!({"receipts": rows})).is_ok() {
+                batch.iter().for_each(|(r, _)| handset.drop_receipt(&r.account()));
+            }
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

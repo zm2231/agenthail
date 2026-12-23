@@ -72,6 +72,16 @@ impl Handset for Alerts {
         keychain::delete(&account(host))
     }
 
+    fn kept(&self) -> Result<Vec<Vec<u8>>, String> {
+        keychain::values()
+    }
+
+    fn drop_receipt(&self, account: &str) {
+        if let Err(why) = keychain::delete(account) {
+            eprintln!("agenthail: couldn't remove a sent confirmation: {why}");
+        }
+    }
+
     fn attest(&self, challenge: &[u8]) -> Result<Attestation, String> {
         let mut digest = [0u8; 32];
         unsafe { CC_SHA256(challenge.as_ptr().cast(), challenge.len() as u32, digest.as_mut_ptr()) };
