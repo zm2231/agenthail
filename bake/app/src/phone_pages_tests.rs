@@ -1139,6 +1139,8 @@ fn a_chat_keeps_its_place_through_a_fold_and_a_turn() {
                     rt.frame(DT);
                 }
                 let row = middle_row(&rt, "transcript-a", "/rows-a/").unwrap_or_else(|| panic!("{at}: a message is in the middle of the chat"));
+                rt.update(|s, _| crate::over::nav::catalog(s));
+                rt.frame(DT);
                 for screen in [to, from] {
                     reshape(&mut rt, screen);
                     assert!(row_in_view(&rt, "transcript-a", &row), "{at}: {row} stays in view on the {}", screen.name());
