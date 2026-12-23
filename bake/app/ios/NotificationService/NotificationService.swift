@@ -9,11 +9,16 @@ final class NotificationService: UNNotificationServiceExtension, @unchecked Send
         let content = request.content
         lock.withLock { show = { contentHandler(content) } }
         guard let host = content.userInfo["host"] as? String, let pushID = content.userInfo["pushId"] as? String,
-              !pushID.isEmpty, let computer = PairedCredential.read(host: host) else { return finish() }
+              !host.isEmpty, !pushID.isEmpty else { return finish() }
         Task {
             let settings = await UNUserNotificationCenter.current().notificationSettings()
             let alerts = PushReceipts.alerts(authorization: settings.authorizationStatus, alert: settings.alertSetting)
-            await PushReceipts.send(PushReceipt(host: host, pushId: pushID, receivedAt: arrived, alerts: alerts), credential: computer)
+            let receipt = PushReceipt(host: host, pushId: pushID, receivedAt: arrived, alerts: alerts)
+            // Kept first: iOS can end this service in the middle of sending.
+            PushReceipts.enqueue(receipt)
+            if let computer = PairedCredential.read(host: host), await PushReceipts.post([receipt], endpoint: computer.endpoint, token: computer.token) {
+                PushReceipts.remove(receipt)
+            }
             finish()
         }
     }

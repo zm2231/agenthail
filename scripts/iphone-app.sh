@@ -203,6 +203,7 @@ clean() {
 	security delete-keychain "$RUNNER_TEMP/agenthail-iphone.keychain-db" 2>/dev/null || true
 	rm -f "$RUNNER_TEMP"/iphone-signing.p12 "$RUNNER_TEMP"/iphone.identity \
 		"$RUNNER_TEMP"/iphone{,-service}.mobileprovision "$RUNNER_TEMP"/iphone{,-service}-{profile,entitlements}.plist
+	rm -rf "$RUNNER_TEMP"/iphone-ipa.*
 	if [ -n "${ASC_KEY_ID:-}" ]; then rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"; fi
 }
 

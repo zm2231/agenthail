@@ -106,6 +106,11 @@ impl World {
                 (200, json!({"ok": true}))
             }
             "POST /api/v1/device/push-receipts" => {
+                let rows = body["receipts"].as_array().unwrap();
+                let read = |row: &Value| time::OffsetDateTime::parse(row["receivedAt"].as_str().unwrap_or_default(), &Rfc3339).is_ok();
+                if rows.len() > 50 || !rows.iter().all(read) {
+                    return (400, json!({"error": {"code": "invalid_request", "message": "The push receipts are invalid."}}));
+                }
                 self.receipts.push((token.into(), body["receipts"].clone()));
                 (200, json!({"recorded": 1}))
             }
@@ -118,6 +123,7 @@ impl World {
 struct Hand {
     entry: Mutex<Option<String>>,
     kept: Mutex<BTreeMap<String, Vec<u8>>>,
+    arrives: Mutex<Option<(String, Vec<u8>)>>,
     unreadable: bool,
     unwritable: bool,
 }
@@ -139,7 +145,10 @@ impl Handset for Hand {
         Ok(())
     }
     fn kept(&self) -> Result<Vec<Vec<u8>>, String> {
-        Ok(self.kept.lock().unwrap().values().cloned().collect())
+        let mut kept = self.kept.lock().unwrap();
+        let read = kept.values().cloned().collect();
+        kept.extend(self.arrives.lock().unwrap().take());
+        Ok(read)
     }
     fn drop_receipt(&self, account: &str) {
         self.kept.lock().unwrap().remove(account);
@@ -292,6 +301,31 @@ fn confirmations_that_could_not_be_sent_go_out_once_the_computer_answers() {
 
     send_receipts(&[computer], &hand);
     assert!(stand.world(|w| w.receipts.is_empty()), "nothing left means nothing is asked");
+}
+
+#[test]
+fn many_confirmations_go_in_batches_and_only_what_was_taken_is_removed() {
+    let stand = Stand::start();
+    let hand = Hand::default();
+    let computer = stand.computer("t1", 5.0);
+    let now = now_ms() as f64 / 1000.0 - 978_307_200.0;
+    let entry = |id: &str, at: f64| (format!("push-receipt:h-a:{id}"), json!({"host": "h-a", "pushId": id, "receivedAt": at, "alerts": "on"}).to_string().into_bytes());
+    hand.kept.lock().unwrap().extend((0..60).map(|n| entry(&format!("waiting{n:02}"), now)));
+    hand.kept.lock().unwrap().extend([entry("faraway1", 3.0e11), entry("faraway2", 1.0e300), ("push-receipt:h-a:broken01".into(), b"{".to_vec())]);
+    *hand.arrives.lock().unwrap() = Some(entry("justnow1", now));
+
+    send_receipts(std::slice::from_ref(&computer), &hand);
+    let sent: Vec<usize> = stand.world(|w| w.receipts.drain(..).map(|(_, rows)| rows.as_array().unwrap().len()).collect());
+    assert_eq!(sent, [50, 10], "a time that can't be written doesn't hold the others back");
+    let left: Vec<String> = hand.kept.lock().unwrap().keys().cloned().collect();
+    assert_eq!(left, ["push-receipt:h-a:broken01", "push-receipt:h-a:justnow1"], "one that arrived meanwhile waits for the next time");
+
+    std::thread::scope(|s| {
+        s.spawn(|| send_receipts(std::slice::from_ref(&computer), &hand));
+        s.spawn(|| send_receipts(std::slice::from_ref(&computer), &hand));
+    });
+    assert!(stand.world(|w| !w.receipts.is_empty() && w.receipts.iter().all(|(_, rows)| rows[0]["pushId"] == "justnow1")));
+    assert_eq!(hand.kept.lock().unwrap().len(), 1);
 }
 
 #[test]

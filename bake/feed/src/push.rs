@@ -263,8 +263,8 @@ impl Receipt {
         format!("push-receipt:{}:{}", self.host, self.push_id)
     }
 
-    fn sent(&self) -> Option<Value> {
-        let at = crate::computers::since_2001(self.received_at)?.format(&Rfc3339).ok()?;
+    fn row(&self, oldest: time::OffsetDateTime) -> Option<Value> {
+        let at = crate::computers::since_2001(self.received_at).filter(|at| *at >= oldest)?.format(&Rfc3339).ok()?;
         Some(json!({"pushId": self.push_id, "receivedAt": at, "alerts": self.alerts}))
     }
 }
@@ -272,15 +272,19 @@ impl Receipt {
 pub fn send_receipts(computers: &[Computer], handset: &dyn Handset) {
     let Ok(kept) = handset.kept() else { return };
     let oldest = time::OffsetDateTime::now_utc() - RECEIPTS_LAST;
-    let (fresh, stale): (Vec<Receipt>, Vec<Receipt>) =
-        kept.iter().filter_map(|value| serde_json::from_slice(value).ok()).partition(|r: &Receipt| crate::computers::since_2001(r.received_at).is_some_and(|at| at >= oldest));
-    stale.iter().for_each(|r| handset.drop_receipt(&r.account()));
+    let mut waiting: Vec<(Receipt, Value)> = Vec::new();
+    for receipt in kept.iter().filter_map(|value| serde_json::from_slice::<Receipt>(value).ok()) {
+        match receipt.row(oldest) {
+            Some(row) => waiting.push((receipt, row)),
+            None => handset.drop_receipt(&receipt.account()),
+        }
+    }
     for computer in computers {
-        let waiting: Vec<&Receipt> = fresh.iter().filter(|r| r.host == computer.host_id).collect();
-        for batch in waiting.chunks(RECEIPT_BATCH) {
-            let rows: Vec<Value> = batch.iter().filter_map(|r| r.sent()).collect();
+        let own: Vec<&(Receipt, Value)> = waiting.iter().filter(|(r, _)| r.host == computer.host_id).collect();
+        for batch in own.chunks(RECEIPT_BATCH) {
+            let rows: Vec<&Value> = batch.iter().map(|(_, row)| row).collect();
             if computer.client().timed(TIMEOUT).post_json("/api/v1/device/push-receipts", json!({"receipts": rows})).is_ok() {
-                batch.iter().for_each(|r| handset.drop_receipt(&r.account()));
+                batch.iter().for_each(|(r, _)| handset.drop_receipt(&r.account()));
             }
         }
     }
