@@ -31,12 +31,7 @@ pub fn seen_rows(s: &mut App, id: &str, window: crate::ui::window::Id, rows: std
     pane.earlier.at_top = rows.start == 0;
     let shown = pane.blocks.get(rows.start.min(pane.blocks.len())..rows.end.min(pane.blocks.len())).unwrap_or_default().iter().map(|b| b.id.clone()).collect();
     pane.rows.insert(window, shown);
-    let behind = fell_behind(s, id);
-    for item in &behind {
-        load_body(s, id, item, None, false);
-    }
-    let older = s.panes.get(id).is_some_and(|p| p.earlier.at_top) && load_older(s, id);
-    older || !behind.is_empty()
+    pane.earlier.at_top && load_older(s, id)
 }
 
 pub fn can_load(s: &App, id: &str) -> bool {
