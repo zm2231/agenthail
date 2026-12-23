@@ -1277,6 +1277,44 @@ fn a_project_page_keeps_its_place_after_going_back_and_through_a_fold() {
     }
 }
 
+#[test]
+fn folding_part_way_down_a_page_keeps_the_row_at_its_top_where_it_was() {
+    if !isolated("phone_pages::folding_part_way_down_a_page_keeps_the_row_at_its_top_where_it_was") {
+        return;
+    }
+    form::follow_width();
+    let frames = |rt: &mut Runtime<App>| {
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+    };
+    for (name, route, list) in [("project", Route::project("p1"), "board"), ("work", Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work }, "lanes")] {
+        for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright), (Screen::Phone, Screen::Cover), (Screen::Upright, Screen::Sideways)] {
+            let at = format!("{name} {} -> {}", from.name(), to.name());
+            let dir = Dir::new("fold-row");
+            let mut rt = opened(&dir, from.size(), |rt| from.shape(rt), Data::Busy, false);
+            let go = route.clone();
+            rt.update(move |s, _| crate::over::nav::go(s, go));
+            frames(&mut rt);
+            let (w, h) = from.size();
+            drag(&mut rt, (w * 0.4, h * 0.75), (w * 0.4, h * 0.35), |rt| {
+                rt.frame(DT);
+            });
+            frames(&mut rt);
+            let inside = format!("/{list}/");
+            let top = |rt: &Runtime<App>| rt.presented(list).map(|v| v.0[1]).unwrap_or_default();
+            let first = |rt: &Runtime<App>| {
+                let view = top(rt);
+                rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(&inside) && e.key.as_deref().is_some_and(|k| k.starts_with("work-row-")) && e.rect[1] >= view).min_by(|a, b| a.rect[1].total_cmp(&b.rect[1])).and_then(|e| Some((e.key?, e.rect[1] - view)))
+            };
+            let (row, was) = first(&rt).unwrap_or_else(|| panic!("{at}: a row is in view"));
+            reshape(&mut rt, to);
+            let now = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(row.as_str()) && e.path.contains(&inside)).map(|e| e.rect[1] - top(&rt));
+            assert!(now.is_some_and(|now| (now - was).abs() < 30.0), "{at}: {row} stays near the top of the page: {was} -> {now:?}");
+        }
+    }
+}
+
 fn swipe_back(rt: &mut Runtime<App>, size: (f32, f32), to: f32, mid: impl FnOnce(&Runtime<App>)) {
     let y = size.1 * 0.55;
     rt.touch(4, rune::TouchPhase::Started, 4.0, y, 0.0);

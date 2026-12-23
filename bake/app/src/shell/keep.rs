@@ -74,6 +74,10 @@ fn steady() -> form::Shape {
     form::Shape { keyboard: 0.0, ..form::shape() }
 }
 
+fn one_page(shape: form::Shape) -> bool {
+    matches!(shape.form, form::Form::Compact | form::Form::Medium) || shape.fold.is_some()
+}
+
 fn with<T>(list: &str, f: impl FnOnce(&mut Kept) -> T) -> T {
     KEPT.with_borrow_mut(|kept| f(kept.entry(list.to_string()).or_default()))
 }
@@ -148,9 +152,10 @@ fn restore(list: &str, screen: String, tx: &mut Tx) {
     let place = with(list, |k| {
         let arrived = k.visit != Some(visit);
         let reshaped = !arrived && k.shape.is_some_and(|s| s != shape);
+        let anchored = matches!(k.place, Some(Place::Y(_))) && k.shape.is_some_and(|s| one_page(s) == one_page(shape));
         k.shape = Some(shape);
         k.visit = Some(visit);
-        (reshaped || arrived && returned).then(|| k.place.clone()).flatten()
+        (reshaped && !anchored || arrived && returned).then(|| k.place.clone()).flatten()
     });
     go_to(list, place, tx);
 }
