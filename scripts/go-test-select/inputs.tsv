@@ -18,9 +18,7 @@ packaging/**	none	-
 push-relay/**	none	-
 scripts/**	none	-
 skills/**	none	-
-README.md	tests	internal/cli
 README.md	tests	internal/daemon
-skills/**	tests	internal/cli
 skills/**	tests	internal/daemon
 native/**	tests	internal/uiconf
 internal/daemon/dashboard/**	tests	internal/uiconf

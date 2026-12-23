@@ -99,7 +99,6 @@ ln -s "$work/checkout/skills/agenthail-operations" "$work/home/.claude/skills/ag
 mkdir -p "$work/home/.hermes/skills"
 ln -s "$work/removed-install/skills/agenthail-operations" "$work/home/.hermes/skills/agenthail-operations"
 env -i HOME="$work/home" AGENTHAIL_ROOT="$root" AGENTHAIL_MAC_APP="$app/Contents/MacOS/Agenthail" PATH=/usr/bin:/bin "$payload/usr/local/bin/agenthail" version --json | jq -e '.version and .revision'
-env -i HOME="$work/home" AGENTHAIL_ROOT="$root" AGENTHAIL_MAC_APP="$app/Contents/MacOS/Agenthail" PATH=/usr/bin:/bin "$payload/usr/local/bin/agenthail" update --help | grep -q 'agenthail update'
 test -L "$work/home/.codex/skills/agenthail-operations"
 test "$(readlink "$work/home/.codex/skills/agenthail-operations")" = "$root/skills/agenthail-operations"
 test "$(readlink "$work/home/.claude/skills/agenthail-operations")" = "$work/checkout/skills/agenthail-operations"

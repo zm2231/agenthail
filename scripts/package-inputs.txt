@@ -34,10 +34,8 @@ scripts/normalize-pkg-components.sh
 scripts/notarize-pkg.sh
 scripts/stage-node-host.sh
 scripts/test-fetch-node.sh
-scripts/test-install-upgrade.sh
 scripts/test-macos-app-*.sh
 scripts/test-pkg-*.sh
-scripts/fixtures/fake-launchctl.sh
 scripts/fixtures/activation-log.m
 scripts/fixtures/front-app.swift
 scripts/fixtures/native-app.swift

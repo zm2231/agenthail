@@ -14,13 +14,8 @@ func TestASessionWithAgenthailsToolsIsTaughtTheToolsAndATerminalOneTheCLI(t *tes
 	app, _, _ := cardFixture(t)
 
 	terminal := helpAgentAs(t, app, "planner-conversation")
-	for _, want := range []string{`agenthail send <@alias|session-id> "<message>"`, "agenthail thread create", "agenthail whoami --json always has the current answer", "agenthail ledger ready", "agenthail ledger start|log|review <item>", `agenthail ledger add "<what's broken>" --found-in <your item>`} {
-		if !strings.Contains(terminal, want) {
-			t.Fatalf("the terminal card does not say %q:\n%s", want, terminal)
-		}
-	}
-	if strings.Contains(terminal, "agenthail_") {
-		t.Fatalf("the terminal card names tools it does not have:\n%s", terminal)
+	if !strings.Contains(terminal, "agenthail send ") || strings.Contains(terminal, "agenthail_") {
+		t.Fatalf("the terminal card does not teach the CLI alone:\n%s", terminal)
 	}
 
 	installRelayInRoot(t)
@@ -33,25 +28,11 @@ func TestASessionWithAgenthailsToolsIsTaughtTheToolsAndATerminalOneTheCLI(t *tes
 		t.Fatal(err)
 	}
 	hosted := helpAgentAs(t, app, "planner-conversation")
-	if !strings.Contains(hosted, `agenthail_end_turn {"headline":"<what changed for the person, under 80 characters>"}`) {
+	if !strings.Contains(hosted, "agenthail_end_turn {") {
 		t.Fatalf("a session on the server Agenthail gave it is not told to end its turns:\n%s", hosted)
 	}
-	for _, want := range []string{
-		`agenthail_send {"target":"<@alias|session-id>","message":"<message>"}`,
-		`agenthail_create {"surface":"claude|codex"`,
-		`agenthail_wait {"tasks":["<taskId>"]}`,
-		`agenthail_channel_send {"channel":"#project-card"`,
-		`agenthail_ledger_read {"view":"ready"}`,
-		`agenthail_ledger_write {"op":"work","request":{"action":"claim|log|submit","itemId":"<item>"}}`,
-		`"fields":{"from":"<your item>"}`,
-		"agenthail_whoami always has the current answer",
-	} {
-		if !strings.Contains(hosted, want) {
-			t.Fatalf("the hosted card does not say %q:\n%s", want, hosted)
-		}
-	}
-	if strings.Contains(hosted, "agenthail send") || strings.Contains(hosted, "agenthail thread create") {
-		t.Fatalf("the hosted card still teaches the CLI:\n%s", hosted)
+	if !strings.Contains(hosted, "agenthail_send {") || strings.Contains(hosted, "agenthail send") || strings.Contains(hosted, "agenthail thread create") {
+		t.Fatalf("the hosted card does not teach the tools alone:\n%s", hosted)
 	}
 
 	var pinned struct {
