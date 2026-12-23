@@ -454,6 +454,7 @@ jobs:
     needs: guard
     if: needs.guard.outputs.run == 'true' && needs.guard.outputs.ios_app == 'rune'
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     uses: ./.github/workflows/iphone-app.yml
@@ -597,7 +598,7 @@ jobs:
   # Not gated on the Mac package: a build here reaches only the internal TestFlight group.
   testflight:
     needs: [guard, push-relay-check, iphone-app, ios-archive, ios-proof, ios-suite]
-    if: ${{ !cancelled() && needs.push-relay-check.result == 'success' && ((needs.guard.outputs.ios_app == 'swift' && needs.ios-archive.result == 'success' && needs.ios-proof.result == 'success') || (needs.guard.outputs.ios_app == 'rune' && needs.iphone-app.result == 'success')) }}
+    if: ${{ !cancelled() && needs.push-relay-check.result == 'success' && ((needs.guard.outputs.ios_app == 'swift' && needs.ios-archive.result == 'success' && needs.ios-proof.result == 'success') || (needs.guard.outputs.ios_app == 'rune' && needs.iphone-app.result == 'success' && needs.iphone-app.outputs.checked == 'true')) }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -656,9 +657,32 @@ jobs:
           ASC_BUNDLE_ID: ${{ vars.AGENTHAIL_IOS_BUNDLE_ID }}
         run: node push-relay/scripts/wait-testflight-build.mjs
 
+  iphone-report:
+    needs: [guard, push-relay-check, iphone-app, ios-archive, ios-proof, ios-suite, testflight]
+    if: ${{ !cancelled() && needs.guard.outputs.run == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Open, update or close the TestFlight issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE_ASSIGNEE: ${{ github.repository_owner }}
+          RESULT: ${{ needs.testflight.result }}
+          ISSUE_DETAILS: |
+            Release: ${{ github.event.inputs.version || github.ref_name }}
+            Push relay check: ${{ needs.push-relay-check.result }}
+            iPhone app build and checks: ${{ needs.guard.outputs.ios_app == 'rune' && needs.iphone-app.result || needs.ios-archive.result }}
+            TestFlight upload: ${{ needs.testflight.result }}
+        run: scripts/ci-failure-issue.sh "$RESULT" "The iPhone app of a release did not reach TestFlight" "TestFlight upload of a release"
+
   publish:
-    needs: [push-relay-check, source-proof, macos-test, linux-test, macos-package, linux-archive, linux-app, iphone-app, ios-archive, testflight]
-    if: ${{ !cancelled() && needs.push-relay-check.result == 'success' && (needs.source-proof.outputs.proven == 'true' || (needs.macos-test.result == 'success' && needs.linux-test.result == 'success')) && needs.macos-package.result == 'success' && needs.linux-archive.result == 'success' && needs.linux-app.result == 'success' && (needs.ios-archive.result == 'success' || needs.iphone-app.result == 'success') && needs.testflight.result == 'success' }}
+    needs: [push-relay-check, source-proof, macos-test, linux-test, macos-package, linux-archive, linux-app]
+    if: ${{ !cancelled() && needs.push-relay-check.result == 'success' && (needs.source-proof.outputs.proven == 'true' || (needs.macos-test.result == 'success' && needs.linux-test.result == 'success')) && needs.macos-package.result == 'success' && needs.linux-archive.result == 'success' && needs.linux-app.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 55
     env:
@@ -681,10 +705,6 @@ jobs:
           pattern: agenthail-app-linux-*
           path: dist
           merge-multiple: true
-      - uses: actions/download-artifact@v4
-        with:
-          name: agenthail-ios-dsyms
-          path: dsyms
       - uses: actions/setup-node@v6
         with:
           node-version: 22
@@ -700,7 +720,6 @@ jobs:
             dist/Agenthail-*.pkg.sha256
             dist/agenthail-*.tar.gz
             dist/agenthail-*.tar.gz.sha256
-            dsyms/Agenthail-iOS-*-dSYMs.zip
       # A normal deploy takes 11-16 s. Each wrangler call gets its own deadline
       # so a stall names the call and fails in about a minute and a half; the
       # step limit also covers npm ci and the KV lookup.

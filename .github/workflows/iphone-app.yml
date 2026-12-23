@@ -15,12 +15,26 @@ on:
       - scripts/iphone-inputs.txt
       - .github/workflows/iphone-app.yml
       - .github/workflows/release.yml
+  push:
+    branches: [main]
+    paths:
+      - bake/**
+      - native/PairedCredential.swift
+      - native/PushReceipts.swift
+      - native/RequestNotifications.swift
+      - native/iOS/Assets.xcassets/**
+      - scripts/iphone-app.sh
+      - .github/workflows/iphone-app.yml
   workflow_call:
     inputs:
       version:
         description: Release version such as v0.2.0
         type: string
         required: true
+    outputs:
+      checked:
+        description: true once the app's tests passed and it opened on both simulators, on main or in this release
+        value: ${{ jobs.checked.outputs.checked }}
 
 permissions:
   contents: read
@@ -61,7 +75,7 @@ jobs:
 
   archive:
     needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.iphone == 'true' || needs.changes.outputs.full == 'true') }}
+    if: ${{ !cancelled() && (inputs.version || needs.changes.outputs.iphone == 'true' || needs.changes.outputs.full == 'true') }}
     runs-on: xcode-27
     timeout-minutes: 60
     env:
@@ -126,9 +140,32 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  proof:
+    if: ${{ inputs.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 65
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      tested: ${{ steps.find.outputs.tested }}
+      launched: ${{ steps.find.outputs.launched }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - id: find
+        name: Find the runs on main that checked this app
+        timeout-minutes: 60
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/release-iphone-proof.sh find "$GITHUB_SHA"
+
   simulator:
-    needs: changes
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.iphone == 'true' || needs.changes.outputs.full == 'true') }}
+    needs: [changes, proof]
+    if: ${{ !cancelled() && ((inputs.version && needs.proof.outputs.launched != 'true') || (!inputs.version && github.event_name == 'push') || needs.changes.outputs.iphone == 'true' || needs.changes.outputs.full == 'true') }}
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
@@ -183,7 +220,8 @@ jobs:
           retention-days: 7
 
   tests:
-    if: github.event_name != 'pull_request'
+    needs: proof
+    if: ${{ !cancelled() && inputs.version && needs.proof.outputs.tested != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -208,3 +246,21 @@ jobs:
           for part in feed ui app; do
             (cd "bake/$part" && cargo test --locked)
           done
+
+  checked:
+    needs: [proof, launch, tests]
+    if: ${{ !cancelled() && inputs.version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      checked: ${{ steps.require.outputs.checked }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: require
+        name: Require passed tests and launches
+        env:
+          TESTED: ${{ needs.proof.outputs.tested }}
+          LAUNCHED: ${{ needs.proof.outputs.launched }}
+          TESTS: ${{ needs.tests.result }}
+          LAUNCHES: ${{ needs.launch.result }}
+        run: scripts/release-iphone-proof.sh require

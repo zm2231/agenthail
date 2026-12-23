@@ -55,7 +55,7 @@ Labels don't start runs. CI and iOS run when a pull request is opened, reopened 
 - If the latest run's gate is still deciding, it picks the label up by itself.
 - If the gate already decided, the run is rerun, cancelled first if it is still going, so `verify` adds the native steps. A run that skipped `verify` is left alone, and so is a cancelled run, such as one a merge train cancelled.
 
-The label also adds the [iPhone app workflow](../../.github/workflows/iphone-app.yml)'s macOS jobs to a pull request that changes `bake/`. Without it they run only on a merge train or when a path `scripts/iphone-inputs.txt` names changes, so a change elsewhere in `bake/` that breaks the iPhone build shows up only with the label or in a release.
+The label also adds the [iPhone app workflow](../../.github/workflows/iphone-app.yml)'s macOS jobs to a pull request that changes `bake/`. Without it they run only on a merge train or when a path `scripts/iphone-inputs.txt` names changes, so a change elsewhere in `bake/` that breaks the iPhone build shows up only with the label, or on `main`, where every push that changes the app builds it for the simulator and opens it on an iPhone and an iPad. The signed device build runs only on those pull requests and in a release.
 
 Adding `ui-all` reruns the latest iOS run, cancelled first if it is still going, so its `changes` job reads the label and `ios` runs every UI test tier. An iOS run with no iOS changes is left alone.
 
