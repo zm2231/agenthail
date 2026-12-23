@@ -77,7 +77,7 @@ fn shown(which: Item) -> serde_json::Value {
             w
         }
         Item::ReviewBare => json!({"id": REVIEW, "text": TITLE, "type": "bug", "priority": "P1", "state": "in_review", "phase": "check", "assignee": "a", "timeline": [submitted]}),
-        Item::SentBack => item("in_progress", "build", HOLDER, &[submitted, entry(9, "agenthail", "state", Some("in_progress"), "Sent back: the half-typed answer still disappears when the phone folds")]),
+        Item::SentBack => item("in_progress", "build", HOLDER, &[submitted, entry(9, "agenthail", "state", Some("in_progress"), "The half-typed answer still disappears when the phone folds; try a call too; reviewed by x")]),
         Item::Building => item("in_progress", "build", HOLDER, &[]),
         Item::Queued => json!({"id": REVIEW, "text": TITLE, "type": "bug", "priority": "P2", "state": "open", "timeline": [entry(300, "x", "created", Some("open"), "filed")]}),
         Item::Done => item("done", "ship", HOLDER, &[submitted, entry(5, "agenthail", "state", Some("done"), "Approved")]),
@@ -184,14 +184,17 @@ fn rows(rt: &mut Runtime<App>, rows: Rows) {
 }
 
 fn not_found() -> feed::catalog::Client {
+    answering("404 Not Found", r#"{"error":{"code":"not_found","message":"p1-W404 is not a work item or an ask in this project."}}"#)
+}
+
+fn answering(status: &'static str, body: &'static str) -> feed::catalog::Client {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
             let _ = stream.read(&mut [0; 4096]);
-            let body = r#"{"error":{"code":"not_found","message":"p1-W404 is not a work item or an ask in this project."}}"#;
-            let _ = write!(stream, "HTTP/1.1 404 Not Found\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
         }
     });
     feed::catalog::Client::new(&base, "t")
@@ -383,3 +386,6 @@ fn mac_shot() {
         }
     }
 }
+
+#[path = "phone_work_state_tests.rs"]
+mod states;

@@ -471,7 +471,7 @@ pub fn pages_covered(s: &App) -> bool {
 }
 
 pub fn note_open(s: &App) -> bool {
-    s.ov.inbox.note.is_some() || decision_card::menu_open(s) || s.ov.work.words.is_some() || s.asks.enlarged.is_some()
+    s.ov.inbox.note.is_some() || decision_card::menu_open(s) || s.ov.work.words.is_some() || work::menu_open(s) || s.asks.enlarged.is_some()
 }
 
 pub fn work_review(s: &App, key: &WorkKey) -> Option<feed::decisions::Decision> {
@@ -520,6 +520,7 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
         decisions::note_dialog(s, layer, k);
         decision_card::menu(s, layer, k);
         work::words_dialog(s, layer, k);
+        work::menu(s, layer, k);
         crate::ui::basis::enlarged_dialog(s, layer, k);
     }
     if shows(s, Kind::Projects) {
@@ -545,6 +546,13 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if decision_card::menu_open(s) && shows(s, Kind::Note) {
         if matches!(ev.key, Key::Escape) {
             s.ov.inbox.menu = None;
+            return true;
+        }
+        return false;
+    }
+    if work::menu_open(s) && shows(s, Kind::Note) {
+        if matches!(ev.key, Key::Escape) {
+            s.ov.work.menu = None;
             return true;
         }
         return false;

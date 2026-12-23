@@ -109,12 +109,16 @@ pub fn note_dialog(s: &App, layer: &mut Vec<El>, k: &Kit) {
         body = body.child(text(why).font(k.text(META)).color(ui::needs_color(k)).wrap().w_full());
     }
     let body = body.child(buttons);
-    Dialog::new("review-note", format!("Ask for changes to {}", ui::short_title(&crate::over::plain(&n.title), 48)))
-        .description("The worker holding it gets your note and the item goes back to them.")
+    let (title, about) = (crate::over::plain(&n.title), "The worker holding it gets your note and the item goes back to them.");
+    let dialog = if agenthail_ui::form::touch() {
+        Dialog::new("review-note", "Ask for changes").child(crate::over::work::box_on(&title, about, body, k))
+    } else {
+        Dialog::new("review-note", format!("Ask for changes to {}", ui::short_title(&title, 48))).description(about).child(body)
+    };
+    dialog
         .open(true)
         .width(460.0)
         .on_close(|s: &mut App| s.ov.inbox.note = None)
-        .child(body)
         .build(k, layer);
 }
 

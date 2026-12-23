@@ -99,14 +99,11 @@ fn a_finger_beside_the_clock_catches_a_page_that_is_still_coasting() {
     }
     form::follow_width();
     let dir = Dir::new("beside-coast");
-    let mut rt = runtime(app(sessions(&["a", "b"]), &dir), SIDEWAYS);
+    let ids: Vec<String> = (0..80).map(|i| format!("c{i}")).collect();
+    let mut rt = runtime(app(sessions(&ids.iter().map(String::as_str).collect::<Vec<_>>()), &dir), SIDEWAYS);
     with_a_clock(&mut rt, SIDEWAYS);
-    let key = zk("p1", "W1");
-    let work = feed::derive::Work { id: "W1".into(), text: "A work item".into(), description: "A line about the work.\n\n".repeat(400), project: "p1".into(), ledger_key: "p1".into(), ..Default::default() };
-    let at = key.clone();
-    rt.update(move |s, _| drop(s.ov.d.work.insert(at, work.into())));
-    go(&mut rt, Route::Work { key });
-    let list = "work-p1-W1";
+    go(&mut rt, Route::Sessions { filter: Default::default(), project: None });
+    let list = "sessions";
     slide(&mut rt, "wide-beside-clock", -150.0, 1.0);
     let let_go = offset(&rt, list);
     for _ in 0..6 {
