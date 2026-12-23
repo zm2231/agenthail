@@ -131,6 +131,186 @@ fn shot_states() {
     }
 }
 
+const TEXTS: [(&str, f32); 2] = [("", 1.0), ("-largest-text", 1.6)];
+const SHAPES: [Screen; 4] = [Screen::Cover, Screen::Phone, Screen::Upright, Screen::Sideways];
+
+fn paired_with(name: Option<&str>) {
+    let list = name.map(|name| feed::computers::Computer::new("h1", name, "http://127.0.0.1:1", "a-test-key")).into_iter().collect();
+    feed::computers::open(list, name.map(|_| "h1"));
+}
+
+fn cut_off(rt: &mut Runtime<App>, data: bool, why: feed::connect::Problem) {
+    rt.update(move |s, _| {
+        s.fixtures = None;
+        s.snapshots = if data { 3 } else { 0 };
+        crate::ui::connect::down(s, why);
+    });
+    frames(rt);
+}
+
+#[test]
+fn shot_sidebar() {
+    let Some(mut shots) = shots("shot_sidebar") else { return };
+    paired_with(Some("Studio"));
+    let dir = Dir::new("shot-sidebar");
+    for (look, dark) in LOOKS {
+        for screen in SHAPES {
+            for (size, scale) in TEXTS {
+                crate::look::hold_text_scale(Some(scale));
+                let mut rt = at(&dir, screen, Data::Busy, dark, Route::session("a"));
+                rt.update(|s, _| {
+                    crate::shell::go::toggle(s, "p1", false);
+                    s.ov.drawer.open = !matches!(screen, Screen::Sideways);
+                });
+                shots.take(&mut rt, screen.size(), &format!("sidebar-open-project{size}-{}-{look}", screen.name()));
+            }
+        }
+    }
+}
+
+#[test]
+fn shot_connection() {
+    use feed::connect::Problem;
+    let Some(mut shots) = shots("shot_connection") else { return };
+    paired_with(Some("Studio"));
+    let dir = Dir::new("shot-connection");
+    let gone = || Problem::Failed("timed out".into());
+    let states: [(&str, bool, Problem); 6] = [
+        ("nothing-unreachable", false, gone()),
+        ("nothing-slow", false, Problem::Slow),
+        ("nothing-old-version", false, Problem::Incompatible(1)),
+        ("older-data-unreachable", true, gone()),
+        ("older-data-slow", true, Problem::Slow),
+        ("older-data-old-version", true, Problem::Incompatible(1)),
+    ];
+    for (look, dark) in LOOKS {
+        for screen in SHAPES {
+            for (size, scale) in TEXTS {
+                crate::look::hold_text_scale(Some(scale));
+                let mut rt = runtime(crate::empty(Overview::default(), false), screen.size());
+                rt.set_system_dark(dark);
+                screen.shape(&mut rt);
+                frames(&mut rt);
+                rt.update(|s, _| crate::shell::narrow::launched(s));
+                frames(&mut rt);
+                shots.take(&mut rt, screen.size(), &format!("link-first-open{size}-{}-{look}", screen.name()));
+                for (name, data, why) in &states {
+                    let mut rt = at(&dir, screen, Data::Busy, dark, Route::Home);
+                    cut_off(&mut rt, *data, why.clone());
+                    shots.take(&mut rt, screen.size(), &format!("link-{name}{size}-{}-{look}", screen.name()));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn shot_pairing() {
+    let Some(mut shots) = shots("shot_pairing") else { return };
+    let dir = Dir::new("shot-pairing");
+    for (look, dark) in LOOKS {
+        for screen in SHAPES {
+            for (size, scale) in TEXTS {
+                crate::look::hold_text_scale(Some(scale));
+                paired_with(None);
+                let mut rt = at(&dir, screen, Data::Busy, dark, Route::Home);
+                shots.take(&mut rt, screen.size(), &format!("pairing-first{size}-{}-{look}", screen.name()));
+                rt.update(|s, _| crate::pairing::offered(s, "agenthail://pair?endpoint=https%3A%2F%2Fstudio.example.ts.net&secret=not-a-real-code&host=h1&name=Studio"));
+                shots.take(&mut rt, screen.size(), &format!("pairing-confirm{size}-{}-{look}", screen.name()));
+                paired_with(Some("Studio"));
+                let mut rt = at(&dir, screen, Data::Busy, dark, Route::Home);
+                rt.update(|s, _| {
+                    let studio = feed::computers::current().unwrap();
+                    crate::pairing::take(s, crate::pairing::Done::Checked(vec![(studio, feed::computers::Standing::Removed)]));
+                });
+                shots.take(&mut rt, screen.size(), &format!("pairing-lost{size}-{}-{look}", screen.name()));
+            }
+        }
+    }
+}
+
+fn with_rows(rt: &mut Runtime<App>, page: &str) {
+    match page {
+        "chats" => rt.update(|s, _| {
+            let names = ["Keep the sidebar width when the window is resized", "Release notes for the phone", "Why does the upload retry twice", "Move billing to the new ledger", "Folding phone pictures", "Dock badge count", "Plan the settings page", "Read the crash report from last night"];
+            let sessions: Vec<Session> = (0..24).map(|i| session(&format!("r{i}"), i * 2, json!({"name": names[i as usize % names.len()], "gist": "Checked the folded cover, the open phone and the phone on its side"}))).collect();
+            let half = |p: usize| sessions.iter().skip(p * 12).take(12).map(|x| x.id.clone()).collect::<Vec<_>>();
+            let families: Vec<_> = (0..2).flat_map(|p| half(p).into_iter().map(move |id| json!({"id": id, "rootId": id, "projectId": format!("p{}", p + 1), "members": [{"id": id}]}))).collect();
+            let projects: Vec<_> = ["Agenthail Phone", "Website"].iter().enumerate().map(|(p, name)| json!({"id": format!("p{}", p + 1), "name": name, "counts": {"families": 12, "sessions": 12}, "collapsedFamilyIds": half(p)})).collect();
+            let view = serde_json::from_value(json!({"projects": projects, "families": families})).unwrap();
+            crate::over::listing::show(s, feed::listing::Listing::first(feed::listing::Page { sessions, view, next: None }));
+        }),
+        "decisions" => rt.update(|s, _| {
+            s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: super::decisions_page::every_state(), read: vec![String::new()], ..Default::default() });
+            crate::rebuild(s);
+        }),
+        "apps" => {
+            let app = |id: &str, label: &str, said: &str, port: u16| json!({"id": id, "label": label, "description": said, "state": "loaded", "capabilities": ["sessions.read"], "page": {"port": port, "entry": "/"}});
+            let (client, _) = super::project_page::serving(|port| {
+                json!([app("notes", "Notes", "Keeps notes beside each chat", port), app("board", "Release board", "Shows what ships next and who holds it", port), app("usage", "Usage", "Charts what each account has left this week", port), app("pictures", "Pictures", "Collects the pictures agents take", port)])
+            });
+            rt.update(|s, _| s.hosts.connected(client));
+            let started = std::time::Instant::now();
+            while !rt.elements().iter().any(|e| e.text.as_deref() == Some("Pictures")) {
+                assert!(started.elapsed() < WAIT, "the apps never came");
+                rt.frame(DT);
+                rt.update(|s, tx| _ = crate::poll(s, 0.0, tx));
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+        }
+        _ => {}
+    }
+    frames(rt);
+}
+
+#[test]
+fn shot_rows() {
+    let Some(mut shots) = shots("shot_rows") else { return };
+    let dir = Dir::new("shot-rows");
+    for (look, dark) in LOOKS {
+        for screen in SHAPES {
+            for (size, scale) in TEXTS {
+                crate::look::hold_text_scale(Some(scale));
+                for (name, list, route) in pages().into_iter().filter(|p| matches!(p.0, "chats" | "decisions" | "apps")) {
+                    let mut rt = at(&dir, screen, Data::Busy, dark, route);
+                    with_rows(&mut rt, name);
+                    shots.take(&mut rt, screen.size(), &format!("rows-{name}{size}-{}-{look}", screen.name()));
+                    rt.update(move |_, tx| tx.scroll_to_y(list, 180.0));
+                    shots.take(&mut rt, screen.size(), &format!("rows-{name}{size}-{}-{look}-scrolled", screen.name()));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn shot_ended() {
+    use crate::ui::gone::{Look, tests::missing};
+    let Some(mut shots) = shots("shot_ended") else { return };
+    let dir = Dir::new("shot-ended");
+    for (look, dark) in LOOKS {
+        for screen in SHAPES {
+            let mut rt = at(&dir, screen, Data::Busy, dark, Route::Home);
+            let row: Session = serde_json::from_value(json!({"id": "old", "surface": "claude", "name": "Release notes", "status": "idle", "archived": true})).unwrap();
+            let exchange = |i: usize| feed::gone::Exchange { from: "You".into(), user: format!("Question {i}: check the release notes and say which of them still need a picture"), assistant: "Three of them do. The rest already have one from the last release, taken on the folded cover and on the open phone.".into() };
+            let gone = feed::gone::Gone { row: row.clone(), why: feed::gone::Why::Archived, fix: Some(feed::gone::Fix::Unarchive), exchanges: (0..12).map(exchange).collect(), read_error: None, history: Default::default(), incomplete: false };
+            rt.update(move |s, _| {
+                let mut all = s.sessions.to_vec();
+                all.push(row);
+                s.sessions = all.into();
+                nav::go(s, Route::session("old"));
+                let mut m = missing(Look::Found(Box::new(gone)), 0.0);
+                m.id = "old".into();
+                s.missing.insert("old".into(), m);
+            });
+            frames(&mut rt);
+            shots.take(&mut rt, screen.size(), &format!("ended-end-{}-{look}", screen.name()));
+            rt.update(|_, tx| tx.scroll_to_y("gone-exchanges", 0.0));
+            shots.take(&mut rt, screen.size(), &format!("ended-start-{}-{look}", screen.name()));
+        }
+    }
+}
+
 #[test]
 fn shot_folds() {
     let Some(mut shots) = shots("shot_folds") else { return };
