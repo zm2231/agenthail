@@ -361,7 +361,11 @@ fn counting(dir: &Dir, answered: Option<Arc<AtomicBool>>) -> Runtime<App> {
 }
 
 fn counting_with(dir: &Dir, answered: Option<Arc<AtomicBool>>, request: serde_json::Value) -> Runtime<App> {
-    let mut raw = recorded(1, vec![session("other", 1, json!({})), session("lead", 0, json!({})), session("h2::s9", 2, json!({"host": {"id": "h2", "name": "studio", "state": "connected"}})), session("w", 3, json!({"startedBy": "lead"}))]);
+    counting_beside(dir, answered, request, json!({"startedBy": "lead"}))
+}
+
+fn counting_beside(dir: &Dir, answered: Option<Arc<AtomicBool>>, request: serde_json::Value, worker: serde_json::Value) -> Runtime<App> {
+    let mut raw = recorded(1, vec![session("other", 1, json!({})), session("lead", 0, json!({})), session("h2::s9", 2, json!({"host": {"id": "h2", "name": "studio", "state": "connected"}})), session("w", 3, worker)]);
     raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
     let mut app = app(Vec::new(), dir);
     app.ov = crate::over::Over::new(Overview::recorded(raw), false);
@@ -1132,5 +1136,7 @@ fn send_answers_takes_words_typed_for_a_workers_question_in_the_lead_chat() {
     sent_the_words(&actions);
 }
 
+#[path = "question_stays_tests.rs"]
+mod question_stays;
 #[path = "secret_answer_tests.rs"]
 mod secret_answer;
