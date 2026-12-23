@@ -675,6 +675,9 @@ fn a_chat_on_the_folded_cover_uses_the_full_width_and_never_leaves_a_word_under_
         assert!((r[0] - clock_left).abs() < 0.5 && r[1].abs() < 0.5 && (r[0] + r[2] - COVER.0).abs() < 0.5 && (r[1] + r[3] - bottom).abs() < 0.5, "{when}: the cover fills the clock column down to the clock: {r:?}");
         let over = all.iter().enumerate().filter(|(_, e)| !e.exiting && e.text.is_some() && e.path.contains("/rows-a/") && under_clock(e.rect, bottom)).map(|(i, e)| (i, e.text.clone())).filter(|(i, _)| *i > band).collect::<Vec<_>>();
         assert!(over.is_empty(), "{when}: words in the clock column are drawn under its cover: {over:?}");
+        let fade = all.iter().position(|e| !e.exiting && e.key.as_deref() == Some("clock-band-fade")).unwrap_or_else(|| panic!("{when}: the cover's bottom edge fades"));
+        let f = all[fade].rect;
+        assert!((f[1] - bottom).abs() < 0.5 && f[3] >= 20.0 && (f[0] - clock_left).abs() < 0.5 && fade > band, "{when}: a soft edge runs below the cover: {f:?}");
     };
     covered(&rt, "at rest");
     assert!(words(&rt).iter().any(|(_, r)| under_clock(*r, bottom)), "a long chat slides under the cover");
@@ -814,4 +817,31 @@ fn a_chat_on_the_folded_cover_stays_beside_the_clock_while_the_box_leaves_little
     rt.update(|s, _| crate::ui::paste::set_composer(s, ""));
     settle(&mut rt);
     check(&rt, false, "after the draft is cleared");
+}
+
+#[test]
+fn nothing_from_a_chat_shows_below_its_message_box() {
+    if !isolated("phone_pages::nothing_from_a_chat_shows_below_its_message_box") {
+        return;
+    }
+    form::follow_width();
+    for scale in [None, Some(1.6)] {
+        crate::look::hold_text_scale(scale);
+        for screen in Screen::ALL {
+            let dir = Dir::new("chat-below-box");
+            let mut rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Long);
+            for at in ["end", "start"] {
+                if at == "start" {
+                    rt.update(|_, tx| tx.scroll_to_y("transcript-a", 0.0));
+                    for _ in 0..60 {
+                        rt.frame(DT);
+                    }
+                }
+                let view = rt.presented("transcript-a").expect("the chat is on screen").0;
+                let boxed = rt.presented("composer-box").expect("the message box is on screen").0;
+                assert!(view[1] + view[3] <= boxed[1] + boxed[3] - agenthail_ui::theme::radius::CARD + 0.5, "{} at {scale:?}, {at}: the chat ends above the box's rounded bottom corners: chat {view:?}, box {boxed:?}", screen.name());
+            }
+        }
+    }
+    crate::look::release_text_scale();
 }
