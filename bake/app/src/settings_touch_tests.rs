@@ -224,18 +224,21 @@ fn a_swipe_back_from_a_settings_page_follows_the_finger() {
         rt.frame(DT);
     };
     let left = |rt: &Runtime<Prefs>, key: &str| rt.presented(key).unwrap_or_else(|| panic!("{key} is on screen")).0[0];
-    for (to, stays) in [(60.0, true), (260.0, false)] {
-        touch(&mut rt, rune::TouchPhase::Started, 4.0, 1.0);
-        for i in 1..=10 {
-            touch(&mut rt, rune::TouchPhase::Moved, 4.0 + (to - 4.0) * i as f32 / 10.0, 0.05);
+    for (from, to, stays) in [(4.0, 60.0, true), (150.0, 206.0, true), (4.0, 260.0, false), (150.0, 390.0, false)] {
+        if !shown(&rt, "settings-front") {
+            show(&mut rt, 1);
         }
-        assert!((left(&rt, "settings-front") - (to - 4.0)).abs() < 14.0, "the page is under the finger: {}", left(&rt, "settings-front"));
+        touch(&mut rt, rune::TouchPhase::Started, from, 1.0);
+        for i in 1..=10 {
+            touch(&mut rt, rune::TouchPhase::Moved, from + (to - from) * i as f32 / 10.0, 0.05);
+        }
+        assert!((left(&rt, "settings-front") - (to - from)).abs() < 14.0, "the page is under the finger: {}", left(&rt, "settings-front"));
         assert!(left(&rt, "settings-list") < 0.0, "the list trails behind it");
         touch(&mut rt, rune::TouchPhase::Moved, to, 0.3);
         touch(&mut rt, rune::TouchPhase::Ended, to, 0.01);
         std::thread::sleep(std::time::Duration::from_millis(350));
         settle(&mut rt);
-        assert_eq!(shown(&rt, "settings-front"), stays, "let go at {to}");
+        assert_eq!(shown(&rt, "settings-front"), stays, "from {from}, let go at {to}");
         assert!(stays || left(&rt, "settings-list").abs() < 0.5);
     }
 }

@@ -8,7 +8,7 @@ use rune_kit::Kit;
 use super::{Prefs, SIDE_WIDTH, TAB_LIST, TABS, WINDOW, accounts, appearance, devices, open_tab, parts, tab_key, unfollowed, usage};
 use crate::shell::beside;
 use crate::shell::narrow::{self, EDGE_SWIPE, bar_button};
-use crate::shell::swipe::{LANDS_IN, UNDER_LAG, commits, spring};
+use crate::shell::swipe::{self, LANDS_IN, UNDER_LAG, commits, spring};
 
 const ORDER: [usize; TABS.len() + 1] = [0, 1, appearance::TAB, usage::TAB, 3, 4, 5, 6];
 
@@ -218,6 +218,7 @@ fn stacked(s: &Prefs, page: El, shape: Shape, still: bool, k: &Kit) -> El {
     if s.touch.open {
         let bar = row().w_full().h(TARGET).pl(space::S4).pr(space::S4).items_center().child(bar_button("settings-back", &agenthail_ui::icons::CHEVRON_LEFT, "Back to Settings", k).on_press(back)).child(title(s, k)).child(done(k));
         let front = whole().key("settings-front").child(col().key("settings-main").w_full().h_full().pt(top).pl(left).pr(right).pb(shape.keyboard).child(bar).child(page_of(s, page, k)));
+        let front = swipe::sideways(front, move |s: &mut Prefs, d, tx| swiped(s, d, far, still, tx));
         root = root.child(match slide {
             Some(slide) => front.transition(Transition::none()).live_offset(slide.moving.smooth_with(spring())),
             None if still => front.transition(Transition::none()),

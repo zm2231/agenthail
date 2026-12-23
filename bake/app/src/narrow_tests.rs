@@ -1195,6 +1195,87 @@ fn a_swipe_from_the_edge_carries_the_page_with_the_finger_over_the_one_before() 
     assert_eq!(rt.state.composer.text, "a draft for a");
 }
 
+fn deep(rt: &mut Runtime<App>) -> (String, String) {
+    go(rt, Route::project("p1"));
+    go(rt, Route::session("a"));
+    let deep = crate::shell::narrow::depth(&rt.state);
+    (format!("page-{deep}"), format!("page-{}", deep - 1))
+}
+
+#[test]
+fn a_swipe_from_the_middle_of_a_page_goes_back_folded_and_unfolded() {
+    if !isolated("narrow::a_swipe_from_the_middle_of_a_page_goes_back_folded_and_unfolded") {
+        return;
+    }
+    let dir = Dir::new("narrow-swipe-middle");
+    for (size, fold) in [(PHONE, None), (UPRIGHT, None), (SIDEWAYS, None), (UPRIGHT, Some(true)), (SIDEWAYS, Some(false)), (UPRIGHT, Some(false))] {
+        let what = format!("{size:?} {fold:?}");
+        let mut rt = opened(&dir, size);
+        if let Some(across) = fold {
+            bend(&mut rt, size, across);
+        }
+        let mut finger = Finger(0.0);
+        let (front, under) = deep(&mut rt);
+        rt.update(|s, _| crate::ui::paste::set_composer(s, "a draft for a"));
+        settle(&mut rt);
+        let [x, y, w, h] = rect(&rt, &front);
+        let (from, at) = (x + w * 0.4, y + h * 0.4);
+
+        finger.pull(&mut rt, from, from + 100.0, at);
+        assert!((rect(&rt, &front)[0] - x - 100.0).abs() < 1.0, "{what}: the page is under the finger: {:?} from {x}", rect(&rt, &front));
+        assert!(rect(&rt, &under)[0] < x, "{what}: the page before shows from behind");
+        finger.touch(&mut rt, rune::TouchPhase::Moved, from + 20.0, at, 0.1);
+        finger.lift(&mut rt, from + 20.0, at);
+        assert_eq!((rt.state.route(), rect(&rt, &front)[0], shown(&rt, &under)), (Some(&Route::session("a")), x, false), "{what}: it stays when the finger comes back");
+
+        finger.pull(&mut rt, from, from + 100.0, at);
+        finger.lift(&mut rt, from + 100.0, at);
+        assert_eq!((rt.state.route(), rect(&rt, &under)[0], shown(&rt, &front)), (Some(&Route::project("p1")), x, false), "{what}");
+        go(&mut rt, Route::session("a"));
+        assert_eq!(rt.state.composer.text, "a draft for a", "{what}");
+    }
+}
+
+#[test]
+fn only_a_finger_going_sideways_takes_the_page_and_the_edge_alone_pulls_a_sidebar_over_it() {
+    if !isolated("narrow::only_a_finger_going_sideways_takes_the_page_and_the_edge_alone_pulls_a_sidebar_over_it") {
+        return;
+    }
+    let dir = Dir::new("narrow-swipe-only");
+    for size in [PHONE, UPRIGHT, SIDEWAYS] {
+        let mut rt = opened(&dir, size);
+        let mut finger = Finger(0.0);
+        let (x, y) = (size.0 * 0.6, 300.0);
+        finger.pull(&mut rt, x, x + 120.0, y);
+        assert_eq!(crate::shell::swipe::sliding(&rt.state), size == PHONE, "{size:?}: the first page");
+        finger.lift(&mut rt, x + 120.0, y);
+        assert_eq!(rt.state.ov.drawer.open, size == PHONE, "{size:?}: the first page");
+
+        let mut rt = opened(&dir, size);
+        let (front, _) = deep(&mut rt);
+        let whole = rect(&rt, &front);
+        finger.touch(&mut rt, rune::TouchPhase::Started, x, y, 1.0);
+        for i in 1..=10 {
+            finger.touch(&mut rt, rune::TouchPhase::Moved, x + 3.0 * i as f32, y + 12.0 * i as f32, 0.05);
+        }
+        assert!(!crate::shell::swipe::sliding(&rt.state), "{size:?}: a finger going down scrolls");
+        finger.lift(&mut rt, x + 30.0, y + 120.0);
+        finger.pull(&mut rt, x + 100.0, x - 60.0, y);
+        assert!(!crate::shell::swipe::sliding(&rt.state), "{size:?}: a finger going left leaves the page");
+        finger.lift(&mut rt, x - 60.0, y);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        for i in 1..=10 {
+            rt.pointer_move(x + 15.0 * i as f32, y);
+            rt.frame(DT);
+        }
+        assert!(!crate::shell::swipe::sliding(&rt.state), "{size:?}: a mouse selects");
+        rt.pointer_up(x + 150.0, y);
+        settle(&mut rt);
+        assert_eq!((rt.state.route(), rect(&rt, &front)), (Some(&Route::session("a")), whole), "{size:?}");
+    }
+}
+
 #[test]
 fn a_swipe_on_the_first_page_pulls_the_sidebar_in_and_an_open_sheet_follows_its_grip() {
     if !isolated("narrow::a_swipe_on_the_first_page_pulls_the_sidebar_in_and_an_open_sheet_follows_its_grip") {

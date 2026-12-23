@@ -233,6 +233,19 @@ pub fn edge(s: &mut App, d: &Drag, form: Form, far: impl Fn(What) -> f32, still:
     dragged(s, d, d.dx, d.velocity()[0], still, tx, |s| target(s, form).map(|what| (what, far(what))));
 }
 
+pub fn sideways<S: 'static>(page: El, f: impl Fn(&mut S, &mut Drag, &mut Tx) + 'static) -> El {
+    page.touch_drag_axis(true).claims_drag_axis(true).drag_threshold(f32::INFINITY).on_drag(move |s: &mut S, d: &mut Drag, tx: &mut Tx| if d.touch() { f(s, d, tx) } else { tx.live_only() })
+}
+
+pub fn page(s: &mut App, d: &Drag, form: Form, far: impl Fn(What) -> f32, still: bool, tx: &mut Tx) {
+    let from_here = |what: &What| form == Form::Compact || *what != What::Sidebar;
+    dragged(s, d, d.dx, d.velocity()[0], still, tx, |s| target(s, form).filter(from_here).map(|what| (what, far(what))));
+}
+
+pub fn pane(s: &mut App, d: &Drag, still: bool, tx: &mut Tx) {
+    dragged(s, d, d.dx, d.velocity()[0], still, tx, |s| (!s.ov.drawer.open && crate::over::nav::can_back(s)).then_some((What::Page, d.w)));
+}
+
 pub fn grip(s: &mut App, d: &Drag, far: f32, still: bool, tx: &mut Tx) {
     dragged(s, d, d.dy, d.velocity()[1], still, tx, |_| Some((What::Sheet, far)));
 }
@@ -247,7 +260,7 @@ pub fn panel_away(s: &mut App, d: &mut Drag, far: f32, still: bool, tx: &mut Tx)
 
 pub fn settle(s: &mut App) -> bool {
     let Some(sl) = &s.ov.swipe.slide else { return false };
-    if sl.from != narrow::depth(s) || sl.form != agenthail_ui::form::now() || sl.what != What::SidebarAway && !agenthail_ui::form::one_page() {
+    if sl.from != narrow::depth(s) || sl.form != agenthail_ui::form::now() || !matches!(sl.what, What::SidebarAway | What::Page) && !agenthail_ui::form::one_page() {
         s.ov.swipe.slide = None;
         return true;
     }
