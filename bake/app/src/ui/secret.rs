@@ -99,6 +99,12 @@ fn in_decisions(s: &App) -> impl Iterator<Item = (&str, &str)> {
     s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).flat_map(|d| d.requests.iter().map(|r| (r.id.as_str(), d.session_id.as_str())))
 }
 
+pub(crate) fn ordinary_typed(s: &mut App) -> HashMap<String, rune::TextEdit> {
+    let listed = s.requests.values().flatten().chain(s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).flat_map(|d| &d.requests));
+    let ordinary: HashSet<String> = listed.filter(|r| r.known_ordinary()).map(|r| r.id.clone()).collect();
+    s.typed.drain().filter(|(key, _)| request_of(key).is_some_and(|r| ordinary.contains(r))).collect()
+}
+
 pub(crate) fn follow(s: &mut App) {
     let place = Some(Place {
         route: s.route().cloned(),
