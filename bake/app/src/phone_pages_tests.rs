@@ -1465,6 +1465,95 @@ fn a_page_cut_short_by_another_shape_comes_back_to_where_it_was_last_scrolled() 
     }
 }
 
+fn page_at(dir: &Dir, screen: Screen, route: &Route) -> Runtime<App> {
+    let mut rt = opened(dir, screen.size(), |rt| screen.shape(rt), Data::Busy, false);
+    let go = route.clone();
+    rt.update(move |s, _| crate::over::nav::go(s, go));
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+    rt
+}
+
+#[test]
+fn folding_and_unfolding_five_times_without_a_touch_leaves_a_page_exactly_where_it_was() {
+    if !isolated("phone_pages::folding_and_unfolding_five_times_without_a_touch_leaves_a_page_exactly_where_it_was") {
+        return;
+    }
+    form::follow_width();
+    let pages = [(Route::project("p1"), "board"), (Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work }, "lanes")];
+    for (route, list) in pages {
+        for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright)] {
+            for how in ["together", "size first", "clock first"] {
+                let at = format!("{list} {} <-> {}, {how}", from.name(), to.name());
+                let dir = Dir::new("no-drift");
+                let mut rt = page_at(&dir, from, &route);
+                let (w, h) = from.size();
+                drag(&mut rt, (w * 0.4, h * 0.75), (w * 0.4, h * 0.45), |rt| {
+                    rt.frame(DT);
+                });
+                for _ in 0..60 {
+                    rt.frame(DT);
+                }
+                let left = rt.scroll_offset_f64(list).expect("the page scrolls").1;
+                assert!(left > 50.0, "{at}: scrolled part way down: {left}");
+                for _ in 0..5 {
+                    shape_arrives(&mut rt, to, how);
+                    shape_arrives(&mut rt, from, how);
+                }
+                let back = rt.scroll_offset_f64(list).expect("the page scrolls").1;
+                assert!((back - left).abs() < 0.5, "{at}: five folds later the page is where it was: {left} -> {back}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_finger_scroll_while_a_fold_settles_wins_over_the_kept_place() {
+    if !isolated("phone_pages::a_finger_scroll_while_a_fold_settles_wins_over_the_kept_place") {
+        return;
+    }
+    form::follow_width();
+    let work = Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work };
+    for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright)] {
+        let at = format!("{} -> {}", from.name(), to.name());
+        let dir = Dir::new("settling-scroll");
+        let mut rt = page_at(&dir, from, &work);
+        let (w, h) = from.size();
+        drag(&mut rt, (w * 0.4, h * 0.75), (w * 0.4, h * 0.45), |rt| {
+            rt.frame(DT);
+        });
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        let kept = rt.scroll_offset_f64("lanes").expect("the page scrolls").1;
+        rt.set_viewport(to.size(), 1.0);
+        rt.frame(DT);
+        rt.frame(DT);
+        let (w, h) = to.size();
+        let (x, top, bottom) = (w * 0.4, h * 0.35, h * 0.8);
+        rt.touch(8, rune::TouchPhase::Started, x, bottom, 5.0);
+        for i in 1..=20 {
+            let y = bottom + (top - bottom) * i as f32 / 20.0;
+            rt.touch(8, rune::TouchPhase::Moved, x, y, 5.0 + 0.05 * i as f64);
+            rt.frame(DT);
+            if i == 8 {
+                to.shape(&mut rt);
+                rt.frame(DT);
+                rt.frame(DT);
+            }
+        }
+        let held = rt.scroll_offset_f64("lanes").expect("the page scrolls").1;
+        rt.touch(8, rune::TouchPhase::Ended, x, top, 6.1);
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        let now = rt.scroll_offset_f64("lanes").expect("the page scrolls").1;
+        assert!(held > kept + 100.0, "{at}: the finger moved the page on from its kept place: {kept} -> {held}");
+        assert!(now > held - 1.0, "{at}: the page stays where the finger took it, not pulled back to {kept}: {held} -> {now}");
+    }
+}
+
 fn settings_over(size: (f32, f32), screen: Screen) -> Runtime<crate::settings::Prefs> {
     let mut prefs = rune::App::new(crate::settings::app()).headless_runtime(size, rune::Env { system_dark: false, scale: 1.0 });
     screen.shape(&mut prefs);
