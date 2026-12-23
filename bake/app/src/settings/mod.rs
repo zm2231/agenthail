@@ -695,7 +695,9 @@ pub fn tab_key(i: usize) -> String {
 
 fn general_pages(s: &Prefs, layer: &mut Vec<El>, k: &rune_kit::Kit) -> El {
     let shortcuts = (!agenthail_ui::form::touch()).then(|| keyboard::page(s, k));
-    col().w_full().gap(24.0).child(general::page(s, layer, k)).child(notify::page(s, k)).children(shortcuts)
+    let (general, notify) = (general::page(s, layer, k), notify::page(s, k));
+    let (first, second) = if crate::alerts::available() { (notify, general) } else { (general, notify) };
+    col().w_full().gap(24.0).child(first).child(second).children(shortcuts)
 }
 
 fn open_tab(s: &mut Prefs, i: usize) {
