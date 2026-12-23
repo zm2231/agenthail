@@ -12,13 +12,14 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/dashconfig"
+	"github.com/zm2231/agenthail/internal/httpdrain"
 	"github.com/zm2231/agenthail/internal/httpgzip"
 	"github.com/zm2231/agenthail/internal/uiconf"
 	"github.com/zm2231/agenthail/internal/voice"
 )
 
 type dashboardServer struct {
-	server        *http.Server
+	server        *httpdrain.Server
 	cancel        context.CancelCauseFunc
 	listen        string
 	token         string
@@ -30,6 +31,7 @@ type dashboardServer struct {
 	state         dashboardState
 	// restored is set while state is the overview saved before a restart.
 	restored bool
+	timed    atomic.Bool
 	builds   dashboardBuilds
 	voice    *voice.Service
 	// ctx ends when the dashboard shuts down; work started with goWork
@@ -145,13 +147,13 @@ func (d *Daemon) openDashboard(handed net.Listener) (*dashboardServer, error) {
 	}
 	dashboard := newDashboardServer(config.Listen, token)
 	d.restoreViews(dashboard)
-	dashboard.server = &http.Server{
+	dashboard.server = httpdrain.New(&http.Server{
 		Handler:           d.dashboardHandler(dashboard),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    32 << 10,
 		BaseContext:       func(net.Listener) context.Context { return dashboard.ctx },
-	}
+	})
 	d.attachMCPCredentials(listener.Addr().String())
 	go func() {
 		if serveErr := dashboard.server.Serve(listener); serveErr != nil && serveErr != http.ErrServerClosed {
@@ -168,20 +170,19 @@ func boundTo(listener net.Listener, address string) bool {
 	return ok && err == nil && bound.Port == want.Port && bound.IP.Equal(want.IP)
 }
 
-const dashboardShutdownTimeout = 5 * time.Second
-
-func (d *dashboardServer) shutdown() error {
-	if d.cancel != nil {
-		d.cancel(errDaemonStopping)
+func (d *dashboardServer) shutdown() []httpdrain.Held {
+	held := d.server.Close(errDaemonStopping)
+	began, ended := time.Now(), make(chan struct{})
+	go func() {
+		defer close(ended)
+		d.stopWork()
+	}()
+	select {
+	case <-ended:
+	case <-time.After(httpdrain.ReadGrace):
+		held = append(held, httpdrain.Held{Name: "a view build", Took: time.Since(began), Cut: true})
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), dashboardShutdownTimeout)
-	defer cancel()
-	err := d.server.Shutdown(ctx)
-	if errors.Is(err, context.DeadlineExceeded) {
-		err = d.server.Close()
-	}
-	d.stopWork()
-	return err
+	return held
 }
 
 func (d *dashboardServer) stopWork() {

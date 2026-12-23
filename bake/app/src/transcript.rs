@@ -93,6 +93,7 @@ pub struct Pane {
     pub waiting: Vec<feed::source::Message>,
     pub applied_at: Option<f64>,
     pub asks: HashSet<String>,
+    pub context_streamed: bool,
 }
 
 static PANES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -169,6 +170,7 @@ impl Pane {
             waiting: Vec::new(),
             applied_at: None,
             asks: HashSet::new(),
+            context_streamed: false,
         }
     }
 

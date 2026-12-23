@@ -677,6 +677,9 @@ func (d *Daemon) reconcileHost(ctx context.Context, host *pairedHost) (uint64, e
 		}
 		keep[row.ID] = struct{}{}
 	}
+	for _, moved := range snapshot.MovedOut {
+		d.handOverHostSession(host, moved.SessionID, moved.MovedToHost, moved.HandoverSeq)
+	}
 	existing, err := d.Registry.HostCatalogRowIDs(host.record.ID)
 	if err != nil {
 		return 0, localMirror(err)
@@ -747,9 +750,6 @@ func (d *Daemon) reconcileHost(ctx context.Context, host *pairedHost) (uint64, e
 	}
 	if err := d.adoptAgentRoleAssignments(snapshot.Assignments); err != nil {
 		return 0, localMirror(err)
-	}
-	for _, moved := range snapshot.MovedOut {
-		d.handOverHostSession(host, moved.SessionID, moved.MovedToHost, moved.HandoverSeq)
 	}
 	host.epoch = snapshot.HostEpoch
 	if err := d.Registry.RecordHostCatalogCursor(host.record.ID, snapshot.HostEpoch, snapshot.CatalogSeq); err != nil {

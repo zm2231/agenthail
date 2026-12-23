@@ -493,7 +493,7 @@ func TestTheDaemonStopsOnlyAfterAnAnnouncementInFlightFinishes(t *testing.T) {
 	// The phone is told alongside the desktop notification, so its push is
 	// out before the stop; nothing more is sent once the stop has begun.
 	testkit.Eventually(t, "the phone to be told while the desktop notification is posted", 5*time.Second, func() bool { return q.pushes.count("session.waiting") == 1 })
-	stopped := make(chan struct{})
+	stopped, working := make(chan struct{}), running.daemon.background.ctx
 	go func() {
 		defer close(stopped)
 		stop()
@@ -502,7 +502,7 @@ func TestTheDaemonStopsOnlyAfterAnAnnouncementInFlightFinishes(t *testing.T) {
 	// can wait out a scan in progress; release the notification only after
 	// that, so the announcement is the one the stop cut short.
 	select {
-	case <-running.daemon.background.ctx.Done():
+	case <-working.Done():
 	case <-time.After(10 * time.Second):
 		close(release)
 		t.Fatal("the stop never reached the announcement in flight")

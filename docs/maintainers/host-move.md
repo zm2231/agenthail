@@ -84,7 +84,8 @@ of them idempotent by move id. Both sides keep the move in `session_moves`.
    longer than Claude writes verbatim (200 characters), or if it already
    holds a transcript of the conversation that the incoming one does not
    extend, if a relay's target is not a session it sees on the host the
-   source named, or if a channel is kept on a host it has not paired. When
+   source named or that host has removed it, or if a channel is kept on a
+   host it has not paired. When
    project settings come with the move, it also refuses if the landing root's
    `.claude.json` is not a JSON object or its `projects` is not an object.
    When the coordinator role comes with the move, it refuses if the working
@@ -322,9 +323,10 @@ prepared or received, so the hold ends with the move and needs no expiry.
 - **Relays.** A relay's target can move or leave this host's view through
   paired hosts' changes, which this host cannot refuse. A relay whose target
   now runs on another host is taken over as it is. A relay whose target this
-  host no longer sees is not taken over. The move's answer names it, the
-  `agenthail move` output prints it, the session's history records it, and
-  `doctor` lists it.
+  host no longer sees, because the host that ran it removed it, is not taken
+  over. The move's answer names it, the `agenthail move` output prints it, the
+  session's history records it, and `doctor` lists it. A target that is
+  archived, or whose host is unreachable, is still seen.
 
 A refused change says which session is moving here and what it holds; it can
 be made again once the move has finished.

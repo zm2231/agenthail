@@ -10,6 +10,7 @@ import (
 
 	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/daemonctl"
+	"github.com/zm2231/agenthail/internal/httpdrain"
 	"github.com/zm2231/agenthail/internal/peerproc"
 )
 
@@ -38,7 +39,7 @@ func (d *Daemon) startLocalSocket() (func(), error) {
 	mux.HandleFunc("/api/v1/agents", d.localAgentRolesHandler)
 	mux.HandleFunc(daemonapi.IdentitySettingsPath, d.localIdentitySettingsHandler)
 	mux.HandleFunc(daemonapi.CodexDesktopForwardPath, d.localCodexDesktopForwardHandler)
-	server := &http.Server{
+	server := httpdrain.New(&http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
@@ -47,18 +48,14 @@ func (d *Daemon) startLocalSocket() (func(), error) {
 			}
 			return ctx
 		},
-	}
+	})
 	go func() {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			d.log.Printf("local socket: %s", err)
 		}
 	}()
 	return func() {
-		ctx, cancel := context.WithTimeout(context.Background(), mcpSocketShutdown)
-		defer cancel()
-		if err := server.Shutdown(ctx); errors.Is(err, context.DeadlineExceeded) {
-			_ = server.Close()
-		}
+		d.closeServer(server)
 		_ = os.Remove(path)
 	}, nil
 }

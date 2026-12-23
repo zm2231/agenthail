@@ -6,6 +6,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/zm2231/agenthail/internal/httpdrain"
 )
 
 // Under -race, a start that shutdown does not order before its wait is reported.
@@ -30,7 +32,7 @@ func TestTheDashboardStopsOnlyOnceWorkStartedAsItStopsHasEnded(t *testing.T) {
 	for name, start := range starts {
 		t.Run(name, func(t *testing.T) {
 			ctx, cancel := context.WithCancelCause(context.Background())
-			dashboard := &dashboardServer{ctx: ctx, cancel: cancel, server: &http.Server{}}
+			dashboard := &dashboardServer{ctx: ctx, cancel: cancel, server: httpdrain.New(&http.Server{})}
 			release, asking := make(chan struct{}), make(chan struct{})
 			var began, ended atomic.Bool
 			go func() {
@@ -46,8 +48,8 @@ func TestTheDashboardStopsOnlyOnceWorkStartedAsItStopsHasEnded(t *testing.T) {
 			// either. The pause only lets it start first, as it would in the daemon.
 			time.Sleep(50 * time.Millisecond)
 			time.AfterFunc(50*time.Millisecond, func() { close(release) })
-			if err := dashboard.shutdown(); err != nil {
-				t.Fatal(err)
+			if held := dashboard.shutdown(); len(held) != 0 {
+				t.Fatalf("held=%+v", held)
 			}
 			if began.Load() != ended.Load() {
 				t.Fatal("the dashboard stopped while work it started still ran")

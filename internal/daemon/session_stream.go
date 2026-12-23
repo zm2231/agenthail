@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/zm2231/agenthail/internal/apitime"
+	"github.com/zm2231/agenthail/internal/httpdrain"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/sse"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -80,6 +81,7 @@ func (d *Daemon) apiSessionStreamHandler(w http.ResponseWriter, r *http.Request)
 }
 
 func (d *Daemon) writeSessionStream(w http.ResponseWriter, r *http.Request, sessionID string, after uint64, resultLimit int, window registry.SessionJournalWindow, wake <-chan struct{}) {
+	httpdrain.Stream(r.Context())
 	sse.Open(w)
 	stream := newSessionStreamWriter(w, sessionID, d.journalItemReader(sessionID), func(ref string, head, from int) (registry.SessionJournalBodyView, bool, error) {
 		return d.Registry.SessionJournalBodyView(sessionID, ref, head, from)

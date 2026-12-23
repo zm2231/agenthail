@@ -113,12 +113,34 @@ func checkMovedRelay(q catalogQuerier, conversation, self string, relay MovedRel
 	if want == self {
 		want = ""
 	}
-	var owner string
-	err := q.QueryRow(`SELECT host_id FROM sessions WHERE id=?`, relay.ToSession).Scan(&owner)
-	if errors.Is(err, sql.ErrNoRows) || err == nil && owner != want {
+	target, err := relayTargetOf(q, relay.ToSession)
+	if err != nil {
+		return err
+	}
+	if !target.known || target.host != want {
 		return fmt.Errorf("relay #%d sends to session %s, which this host does not see on the host that runs it; pair that host here first", relay.ID, relay.ToSession)
 	}
-	return err
+	if !target.served {
+		return fmt.Errorf("relay #%d sends to session %s, which is gone from its host; remove it with 'agenthail relay rm %d' first", relay.ID, relay.ToSession, relay.ID)
+	}
+	return nil
+}
+
+type relayTarget struct {
+	host   string
+	known  bool
+	served bool
+}
+
+// A session of this host can run without a catalog row; a paired host's has
+// one until that host removes it.
+func relayTargetOf(q catalogQuerier, session string) (relayTarget, error) {
+	target := relayTarget{known: true}
+	err := q.QueryRow(`SELECT s.host_id,s.host_id='' OR EXISTS(SELECT 1 FROM catalog_sessions cs WHERE cs.session_id=s.id) FROM sessions s WHERE s.id=?`, session).Scan(&target.host, &target.served)
+	if errors.Is(err, sql.ErrNoRows) {
+		return relayTarget{}, nil
+	}
+	return target, err
 }
 
 func checkMovedRelayShape(conversation string, relay MovedRelay) error {
@@ -139,11 +161,11 @@ func insertMovedRelaysTx(tx *sql.Tx, moveID, conversation string, relays []Moved
 		if err := checkMovedRelayShape(conversation, relay); err != nil {
 			return err
 		}
-		var seen bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM sessions WHERE id=?)`, relay.ToSession).Scan(&seen); err != nil {
+		target, err := relayTargetOf(tx, relay.ToSession)
+		if err != nil {
 			return err
 		}
-		if !seen {
+		if !target.served {
 			if _, err := tx.Exec(`INSERT OR IGNORE INTO move_dropped_relays(move_id,session_id,relay_id,to_session,at_ms) VALUES(?,?,?,?,?)`, moveID, conversation, relay.ID, relay.ToSession, now.UnixMilli()); err != nil {
 				return err
 			}

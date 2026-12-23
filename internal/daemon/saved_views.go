@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/atomicfile"
-	"github.com/zm2231/agenthail/internal/buildinfo"
 	"github.com/zm2231/agenthail/internal/daemonctl"
 )
 
@@ -21,10 +20,10 @@ const savePresentWait = 2 * time.Second
 // savedViews is what the apps read first, written when the daemon stops so
 // the next start can answer from it, marked stale, while it builds its own.
 type savedViews struct {
-	Build    buildinfo.Identity `json:"build"`
-	HostID   string             `json:"hostId"`
-	SavedAt  time.Time          `json:"savedAt"`
-	Overview *dashboardState    `json:"overview,omitempty"`
+	Format   string          `json:"format"`
+	HostID   string          `json:"hostId"`
+	SavedAt  time.Time       `json:"savedAt"`
+	Overview *dashboardState `json:"overview,omitempty"`
 	// Presented is set when the overview's sessions were presented as saved.
 	Presented bool        `json:"presented,omitempty"`
 	Pages     []savedPage `json:"pages,omitempty"`
@@ -68,7 +67,8 @@ func savedViewsPath() string {
 
 // restoreViews reads the views the last run saved and removes the file, so a
 // run that stops without saving leaves none behind. A file that does not
-// read, or that another build, host or catalog wrote, is ignored.
+// read, that another host or catalog wrote, or that a build with another view
+// format wrote, is ignored.
 func (d *Daemon) restoreViews(dashboard *dashboardServer) {
 	path := savedViewsPath()
 	data, err := os.ReadFile(path)
@@ -87,9 +87,28 @@ func (d *Daemon) restoreViews(dashboard *dashboardServer) {
 		return
 	}
 	epoch, _, err := d.Registry.CatalogState()
-	if err != nil || saved.Build != d.build || saved.HostID != d.localHost().ID {
-		d.log.Printf("saved views: written by another build or host; the first views wait for their builds")
+	format, formatErr := savedViewsFormat()
+	refused := ""
+	switch {
+	case err != nil:
+		refused = err.Error()
+	case formatErr != nil:
+		refused = formatErr.Error()
+	case saved.Format != format:
+		refused = "written in another view format"
+	case saved.HostID != d.localHost().ID:
+		refused = "written by another host"
+	}
+	if refused != "" {
+		d.log.Printf("saved views: %s; the first views wait for their builds", refused)
 		return
+	}
+	otherCatalog := saved.Overview != nil && saved.Overview.HostEpoch != epoch
+	for _, page := range saved.Pages {
+		otherCatalog = otherCatalog || page.Snapshot.HostEpoch != epoch
+	}
+	if otherCatalog {
+		d.log.Printf("saved views: some were written from another catalog; those wait for their builds")
 	}
 	if saved.Overview != nil && saved.Overview.HostEpoch == epoch {
 		state := *saved.Overview
@@ -124,7 +143,12 @@ func (d *Daemon) restoreViews(dashboard *dashboardServer) {
 // start to read. The overview's sessions are presented as they would be
 // served, unless that takes longer than savePresentWait.
 func (d *Daemon) saveViews(dashboard *dashboardServer) {
-	saved := savedViews{Build: d.build, HostID: d.localHost().ID, SavedAt: time.Now().UTC()}
+	format, err := savedViewsFormat()
+	if err != nil {
+		d.log.Printf("save the views: %s", err)
+		return
+	}
+	saved := savedViews{Format: format, HostID: d.localHost().ID, SavedAt: time.Now().UTC()}
 	if dashboard != nil {
 		dashboard.stateMu.Lock()
 		state, built := dashboard.state, !dashboard.stateAt.IsZero() && !dashboard.restored

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/zm2231/agenthail/internal/httpdrain"
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
@@ -108,6 +109,7 @@ func actionKey(ctx context.Context) string {
 
 // doAction dispatches one decoded action and announces what it changed when it succeeds.
 func (d *Daemon) doAction(ctx context.Context, p principal, request dashboardActionRequest) actionReply {
+	httpdrain.Describe(ctx, "the action "+request.Action, true)
 	recorder := newActionRecorder()
 	result, err := d.dispatchAction(p.context(ctx), p, request)
 	writeActionResult(recorder, result, d.movedAnswer(err))

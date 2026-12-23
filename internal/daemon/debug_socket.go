@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +16,7 @@ import (
 
 	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/daemonctl"
+	"github.com/zm2231/agenthail/internal/httpdrain"
 	"github.com/zm2231/agenthail/internal/nodehost"
 )
 
@@ -65,28 +65,18 @@ func listenUserSocket(path string) (net.Listener, error) {
 	return listener, nil
 }
 
-var (
-	debugWriteTimeout  = time.Minute
-	debugShutdownGrace = 5 * time.Second
-)
+var debugWriteTimeout = time.Minute
 
 // serveDebug bounds every response by a write deadline, so a client that stops
-// reading cannot hold a goroutine, and closes whatever is still open once the
-// shutdown grace runs out.
+// reading cannot hold a goroutine.
 func serveDebug(listener net.Listener, handler http.Handler, logf func(string, ...any)) func() {
-	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: debugWriteTimeout, IdleTimeout: debugWriteTimeout}
+	server := httpdrain.New(&http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, WriteTimeout: debugWriteTimeout, IdleTimeout: debugWriteTimeout})
 	go func() {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logf("debug socket: %s", err)
 		}
 	}()
-	return func() {
-		ctx, cancel := context.WithTimeout(context.Background(), debugShutdownGrace)
-		defer cancel()
-		if err := server.Shutdown(ctx); errors.Is(err, context.DeadlineExceeded) {
-			_ = server.Close()
-		}
-	}
+	return func() { server.Close(errDaemonStopping) }
 }
 
 func debugProfileHandler() http.Handler {
