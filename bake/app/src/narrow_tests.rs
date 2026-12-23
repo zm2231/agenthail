@@ -780,6 +780,8 @@ fn a_finger_beside_the_clock_scrolls_the_page_and_a_tap_there_does_nothing() {
     rt.set_display_features([covered([w - clock, 0.0, clock, 100.0])]);
     let work = feed::derive::Work { id: "W1".into(), text: "A work item".into(), state: "in_review".into(), phase: "check".into(), description: "A line about the work.\n\n".repeat(30), project: "p1".into(), ledger_key: "p1".into(), ..Default::default() };
     rt.update(move |s, _| {
+        let alpha = s.ov.d.projects[0].clone();
+        s.ov.d.projects.extend((2..10).map(|i| crate::over::Project { key: format!("p{i}"), ..alpha.clone() }));
         s.ov.d.work.insert(zk("p1", "W1"), work.into());
         crate::load_pane(s, "a");
         let said: Vec<_> = (0..30).map(|i| json!({"id": format!("m{i}"), "kind": "message", "role": "user", "text": format!("Message {i}")})).collect();
@@ -827,6 +829,7 @@ fn a_finger_beside_the_clock_scrolls_the_page_and_a_tap_there_does_nothing() {
         assert!(rt.presented("clock-band").is_some(), "{list}: what scrolls beside the clock is covered");
         let (route, drawer) = (rt.state.route().cloned(), rt.state.ov.drawer.open);
         for part in [0.1, 0.3, 0.5] {
+            let tall = if list == "home-page" { 100.0 - y } else { tall };
             let (x, y) = (w - clock / 2.0, y + tall * part);
             rt.touch(8, rune::TouchPhase::Started, x, y, 1000.0);
             rt.touch(8, rune::TouchPhase::Ended, x, y, 1000.05);

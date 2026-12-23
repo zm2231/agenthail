@@ -60,6 +60,15 @@ fn crowded() -> Scene {
     Scene { projects, sessions, ledgers, decisions: Some(decisions) }
 }
 
+const MORE_PROJECTS: [&str; 16] = ["q1", "q2", "q3", "q4", "q5", "q6", "q7", "q8", "q9", "r1", "r2", "r3", "r4", "r5", "r6", "r7"];
+
+fn long() -> Scene {
+    let mut scene = crowded();
+    scene.projects.extend(MORE_PROJECTS.map(|id| project(id, id, "2026-11-25T07:10:00Z")));
+    scene.ledgers.extend(MORE_PROJECTS.map(|id| (id, json!([shipped(&format!("Z{id}"), "Release notes", "2026-11-27T08:00:00Z")]))));
+    scene
+}
+
 const RFC: time::format_description::well_known::Rfc3339 = time::format_description::well_known::Rfc3339;
 
 fn moved(at: &str, by: time::Duration) -> Option<String> {
@@ -88,6 +97,7 @@ fn as_of_now(mut scene: Scene) -> Scene {
 enum State {
     Busy,
     Crowded,
+    Long,
     Nothing,
     NoProjects,
     FirstLoad,
@@ -112,6 +122,7 @@ fn state(dir: &Dir, screen: Screen, dark: bool, which: State) -> Runtime<App> {
     let mut scene = match which {
         State::Busy => day(),
         State::Crowded => crowded(),
+        State::Long => long(),
         State::Nothing => Scene { decisions: Some(Vec::new()), ..day() },
         State::NoProjects => Scene { decisions: Some(Vec::new()), ..none() },
         State::FirstLoad => none(),
@@ -144,15 +155,17 @@ fn state(dir: &Dir, screen: Screen, dark: bool, which: State) -> Runtime<App> {
     rt
 }
 
-fn typing(rt: &mut Runtime<App>, screen: Screen) {
+fn typing(rt: &mut Runtime<App>, screen: Screen) -> (String, f32) {
     let key = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key).find(|k| k.starts_with("other-")).expect("a question takes an answer in your own words");
     tap(rt, &key);
-    rt.set_keyboard_inset(match screen {
+    let keyboard = match screen {
         Screen::Cover | Screen::Sideways => 300.0,
         Screen::Phone => 335.0,
         Screen::Upright => 380.0,
-    });
+    };
+    rt.set_keyboard_inset(keyboard);
     frames(rt);
+    (key, keyboard)
 }
 
 fn bend(rt: &mut Runtime<App>, size: (f32, f32), across: bool) {
@@ -549,22 +562,29 @@ fn a_project_keeps_its_row_through_a_turn_and_when_the_sidebar_shows() {
     }
     on_a_phone();
     let dir = Dir::new("phone-home-projects");
-    for (from, to) in [(Screen::Upright, Screen::Sideways), (Screen::Sideways, Screen::Upright)] {
+    let row = "home-project-p4";
+    let place = |rt: &Runtime<App>| top(rt, row) - top(rt, "home-page");
+    for (from, to) in FOLDS {
         for arrives in [Arrives::Together, Arrives::SizeFirst, Arrives::SizeLast] {
-            let mut rt = state(&dir, from, false, State::Crowded);
-            let row = "home-project-p4";
-            rt.update(|_, tx| tx.scroll_key_to(row.to_string(), 60.0));
-            frames(&mut rt);
-            let place = |rt: &Runtime<App>| top(rt, row) - top(rt, "home-page");
-            let before = place(&rt);
-            reshape_as(&mut rt, to, arrives);
-            assert!((place(&rt) - before).abs() < 60.0, "{} to {} {arrives:?}: from {before} to {}", from.name(), to.name(), place(&rt));
-            assert_eq!(says(&rt, "What happened"), matches!(to, Screen::Sideways), "the heading follows the sidebar");
+            for which in [State::Long, State::Crowded] {
+                let long = matches!(which, State::Long);
+                let mut rt = state(&dir, from, false, which);
+                rt.update(|_, tx| tx.scroll_key_to(row.to_string(), 200.0));
+                frames(&mut rt);
+                let before = place(&rt);
+                reshape_as(&mut rt, to, arrives);
+                let after = place(&rt);
+                assert_eq!(says(&rt, "What happened"), matches!(to, Screen::Sideways), "the heading follows the sidebar");
+                rt.update(|_, tx| tx.scroll_to_bottom("home-page".to_string()));
+                frames(&mut rt);
+                let highest = place(&rt);
+                assert!(!long || highest < before - 60.0, "{}: the long page has room to scroll past the row", to.name());
+                assert!((after - before.max(highest)).abs() < 60.0, "{} to {} {arrives:?} long {long}: from {before} to {after}, and the end of the page puts it at {highest}", from.name(), to.name());
+            }
         }
     }
-    let mut rt = state(&dir, Screen::Sideways, false, State::Crowded);
-    let row = "home-project-p4";
-    rt.update(|_, tx| tx.scroll_key_to(row.to_string(), 60.0));
+    let mut rt = state(&dir, Screen::Sideways, false, State::Long);
+    rt.update(|_, tx| tx.scroll_key_to(row.to_string(), 200.0));
     frames(&mut rt);
     let before = top(&rt, row);
     for shown in [false, true] {
@@ -669,4 +689,28 @@ fn a_computer_that_misses_one_read_is_named_and_its_questions_stay() {
     frames(&mut rt);
     assert_eq!(asks(&rt), before);
     assert!(says(&rt, "Studio didn't answer this time, so what it last sent is shown."), "{:?}", texts(&rt));
+}
+
+#[test]
+fn the_field_you_type_in_is_above_the_keyboard() {
+    if !isolated("home::phone::the_field_you_type_in_is_above_the_keyboard") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-keyboard");
+    for screen in Screen::ALL {
+        for large in [false, true] {
+            if large {
+                crate::look::hold_text_scale(Some(1.6));
+            }
+            let mut rt = state(&dir, screen, false, State::Busy);
+            open_first(&mut rt);
+            let (field, keyboard) = typing(&mut rt, screen);
+            let [_, y, _, h] = rt.presented(&field).unwrap().0;
+            let [_, page, ..] = rt.presented("home-page").unwrap().0;
+            assert!(y >= page && y + h <= screen.size().1 - keyboard, "{} large {large}: the field is at {y} and {h} tall, above a keyboard of {keyboard}", screen.name());
+            crate::look::hold_text_scale(Some(1.0));
+            crate::look::release_text_scale();
+        }
+    }
 }
