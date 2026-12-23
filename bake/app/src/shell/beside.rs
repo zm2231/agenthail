@@ -54,8 +54,16 @@ fn wide<S: super::keep::Screen + 'static>(list: &str, rows: Option<&str>, scroll
     if !form::touch() {
         return scroller.key(list.to_string());
     }
+    super::keep::kept::<S>(list, rows, laid(list, scroller, inset, starts))
+}
+
+pub fn scrolls_unkept(list: &str, scroller: El, headed: bool) -> El {
+    laid(list, scroller, 0.0, if headed { Starts::Beside } else { Starts::Below })
+}
+
+fn laid(list: &str, scroller: El, inset: f32, starts: Starts) -> El {
     AT.with_borrow_mut(|lists| *lists.entry(list.to_string()).or_insert(0.0));
-    let scroller = super::keep::kept::<S>(list, rows, scroller.key(list.to_string()).chain_scroll_offset(remember(list)));
+    let scroller = scroller.key(list.to_string()).chain_scroll_offset(remember(list));
     match form::beside_clock() {
         0.0 => scroller,
         clock => scroller.w(form::column() - inset + clock).shrink_by(0.0).pr(inset).children(stop(under_clock(list), starts)),
@@ -297,14 +305,15 @@ pub struct Band {
     pub fade: Option<El>,
 }
 
+pub fn full_width(above: Option<f32>) -> bool {
+    form::beside_clock() > 0.0 && above.is_none_or(|top| top - form::clock_bottom() >= ROOM_LEAST)
+}
+
 pub fn band(cover: &feed::composer::Cover) -> Option<Band> {
-    if form::beside_clock() <= 0.0 {
+    if !full_width(cover.box_top) {
         return None;
     }
     let bottom = form::clock_bottom();
-    if cover.box_top.is_some_and(|top| top - bottom < ROOM_LEAST) {
-        return None;
-    }
     let clear = (bottom - cover.view.map_or(0.0, |v| v[1])).max(0.0);
     let ground = agenthail_ui::theme::ground();
     let fade = (clear > 0.0).then(|| {
