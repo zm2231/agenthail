@@ -63,6 +63,19 @@ fn reply(path: &str) -> serde_json::Value {
     }
 }
 
+type Answers = fn(&str) -> Option<serde_json::Value>;
+
+static ANSWERS: std::sync::Mutex<Option<Answers>> = std::sync::Mutex::new(None);
+
+fn answer_with(answers: Answers) {
+    *ANSWERS.lock().unwrap() = Some(answers);
+}
+
+const FAILS: u8 = 1;
+const GONE: u8 = 2;
+const SLOW: u8 = 3;
+static TROUBLE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
 const LONG: &str = "acomputerwhosenameisaslongasanynameisallowedtobeandhasnohyphensx";
 
 static LONG_NAMES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -108,9 +121,16 @@ fn sample_computer() {
                     std::process::exit(9);
                 }
                 let path = first.split_whitespace().nth(1).unwrap_or_default().split('?').next().unwrap_or_default().to_string();
+                let trouble = TROUBLE.load(std::sync::atomic::Ordering::Relaxed);
+                match trouble {
+                    GONE => return,
+                    SLOW => std::thread::sleep(std::time::Duration::from_secs(600)),
+                    _ => {}
+                }
                 let refused = VIEW_ONLY.load(std::sync::atomic::Ordering::Relaxed) && NEEDS_SETTINGS.contains(&path.as_str());
-                let status = if refused { "403 Forbidden" } else { "200 OK" };
-                let body = if refused { json!({"error": {"code": "missing_scope", "message": "This device's token does not hold the settings scope."}}) } else { reply(&path) }.to_string();
+                let status = if trouble == FAILS { "500 Internal Server Error" } else if refused { "403 Forbidden" } else { "200 OK" };
+                let answers = *ANSWERS.lock().unwrap();
+                let body = if trouble == FAILS { json!({"error": {"code": "internal", "message": "database is locked"}}) } else if refused { json!({"error": {"code": "missing_scope", "message": "This device's token does not hold the settings scope."}}) } else { answers.and_then(|answers| answers(&path)).unwrap_or_else(|| reply(&path)) }.to_string();
                 let body = if LONG_NAMES.load(std::sync::atomic::Ordering::Relaxed) { ["studio", "laptop", "a-computer-with-a-long-name", "A Computer Use Helper With A Long Name"].iter().fold(body, |b, name| b.replace(&format!("\"{name}\""), &format!("\"{LONG}\""))) } else { body };
                 let mut stream = stream;
                 let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
@@ -1044,3 +1064,6 @@ fn scrolling_with_a_finger_on_a_slider_moves_the_page_and_not_the_slider() {
     assert!(after.rect[1] < before.rect[1] - 60.0, "the page scrolls: {:?} to {:?}", before.rect, after.rect);
     assert_eq!(words(&rt), said);
 }
+
+#[path = "phone_settings_tests.rs"]
+mod phone;
