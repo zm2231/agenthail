@@ -70,7 +70,7 @@ func (d *Daemon) notifyMirroredCompletion(host *pairedHost, rawID string, row da
 	}
 	titles := sessionTitles(row.Surface, row.Alias, row.Name, row.Cwd)
 	notification := mobileNotification{Title: titles.push, Message: body, SessionID: row.ID, TurnID: completion.TurnID, EventType: "turn.completed", CollapseID: turnNotificationKey(host.record.ID, rawID, completion.TurnID), DedupeKey: completionDedupeKey(host.record.ID, rawID, completion.TurnID)}
-	d.background.start(func(ctx context.Context) {
+	d.background.deliver(func(ctx context.Context) {
 		if err := d.notifyDesktop(titles.desktop, body, row.ID, "", "", nil); err != nil {
 			d.log.Printf("desktop notification: %s", err)
 		}
@@ -93,7 +93,7 @@ func (d *Daemon) notifyMirroredAsk(host *pairedHost, rawID string, row dashboard
 	titles := sessionTitles(row.Surface, row.Alias, row.Name, row.Cwd)
 	mobile := mobileNotification{Title: titles.push, Message: desktop, SessionID: row.ID, TurnID: ask.ID, EventType: "ask.opened",
 		CollapseID: askNotificationKey(ask.ID), RequestID: ask.ID, DedupeKey: askDedupeKey(host.record.ID, ask.ID)}
-	d.background.start(func(ctx context.Context) {
+	d.background.deliver(func(ctx context.Context) {
 		d.deliverAskNotifications(ctx, titles.desktop, desktop, mobile, d.mirroredAskActions(ctx, host, rawID, ask.ID))
 	})
 }

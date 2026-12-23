@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/httpdrain"
 	"github.com/zm2231/agenthail/internal/testkit"
 )
 
@@ -168,7 +169,7 @@ func TestTheDashboardStopsOnlyOnceTheBuildsItStartedHaveEnded(t *testing.T) {
 
 	after := restart(d)
 	ctx, cancel := context.WithCancelCause(context.Background())
-	after.ctx, after.cancel, after.server = ctx, cancel, &http.Server{}
+	after.ctx, after.cancel, after.server = ctx, cancel, httpdrain.New(&http.Server{})
 	reached := make(chan struct{}, 1)
 	d.presentation.building = func(string) {
 		select {
@@ -182,8 +183,8 @@ func TestTheDashboardStopsOnlyOnceTheBuildsItStartedHaveEnded(t *testing.T) {
 		t.Fatal("the first page after the restart was built; want the saved one while its build runs")
 	}
 	<-reached
-	if err := after.shutdown(); err != nil {
-		t.Fatal(err)
+	if held := after.shutdown(); len(held) != 0 {
+		t.Fatalf("held=%+v", held)
 	}
 	d.savedPages.Lock()
 	warming := len(d.savedPages.warming)

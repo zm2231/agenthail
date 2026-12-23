@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/apitime"
+	"github.com/zm2231/agenthail/internal/httpdrain"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -81,7 +82,8 @@ func (d *Daemon) mcpWait(ctx context.Context, caller *mcpCaller, input mcpWaitIn
 		return nil, err
 	}
 	deadline := time.Now().Add(timeout)
-	for {
+	closing, restarting := httpdrain.Closing(ctx), false
+	for !restarting {
 		var after uint64
 		if d.events != nil {
 			after = d.events.cursor()
@@ -103,6 +105,11 @@ func (d *Daemon) mcpWait(ctx context.Context, caller *mcpCaller, input mcpWaitIn
 		if err := d.awaitTaskChange(ctx, after, state.running, remaining); err != nil {
 			return nil, err
 		}
+		select {
+		case <-closing:
+			restarting = true
+		default:
+		}
 	}
 	if timeout > 0 {
 		if err := d.armTaskWakes(caller, refs); err != nil {
@@ -114,7 +121,11 @@ func (d *Daemon) mcpWait(ctx context.Context, caller *mcpCaller, input mcpWaitIn
 	if err != nil {
 		return nil, err
 	}
-	return d.finishTaskWait(caller, state, seen), nil
+	output := d.finishTaskWait(caller, state, seen)
+	if restarting && len(output.Ready) == 0 {
+		output.Next = "Agenthail is restarting. Wait again with this cursor."
+	}
+	return output, nil
 }
 
 func mcpWaitRequest(caller *mcpCaller, input mcpWaitInput) ([]mcpResultInput, time.Duration, error) {
@@ -298,6 +309,8 @@ func (d *Daemon) awaitTaskChange(ctx context.Context, after uint64, running []re
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-httpdrain.Closing(ctx):
+			return nil
 		case <-timer.C:
 			return nil
 		case _, open := <-wake:

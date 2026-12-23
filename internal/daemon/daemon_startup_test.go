@@ -46,11 +46,12 @@ func TestTheDaemonLogsWhatAnUpgradeSpent(t *testing.T) {
 	var logged bytes.Buffer
 	d := New(store, nil)
 	d.log = log.New(&logged, "", 0)
-	d.SetStartup(time.Now(), 12*time.Millisecond)
+	d.SetStartup(time.Now(), time.Now(), 12*time.Millisecond)
 	d.logRegistryStartup()
 	d.logStarted()
 	output := logged.String()
 	for _, want := range []string{
+		"process launched at ",
 		"registry open took 12ms",
 		fmt.Sprintf("registry migrated from schema %d to %s: backup ", schema-1, newest),
 		", migration ",
@@ -72,7 +73,7 @@ func TestADaemonOnACurrentRegistryLogsNoMigration(t *testing.T) {
 	var logged bytes.Buffer
 	d := New(store, nil)
 	d.log = log.New(&logged, "", 0)
-	d.SetStartup(time.Now(), time.Millisecond)
+	d.SetStartup(time.Now(), time.Now(), time.Millisecond)
 	d.logRegistryStartup()
 	if output := logged.String(); !strings.Contains(output, "registry open took") || strings.Contains(output, "migrated") {
 		t.Fatalf("log = %q", output)

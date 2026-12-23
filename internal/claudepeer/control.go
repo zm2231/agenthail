@@ -6,34 +6,13 @@ import (
 	"io"
 	"net"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-func acceptControls(wg *sync.WaitGroup, ln net.Listener, reg *registry.Registry, c Config, ownSocket string) {
-	sem := make(chan struct{}, 8)
-	for {
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		select {
-		case sem <- struct{}{}:
-		default:
-			conn.Close()
-			continue
-		}
-		wg.Add(1)
-		go func() { defer wg.Done(); defer func() { <-sem }(); handleControl(conn, reg, c, ownSocket) }()
-	}
-}
-
 func handleControl(conn net.Conn, reg *registry.Registry, c Config, ownSocket string) {
 	defer conn.Close()
-	_ = conn.SetDeadline(time.Now().Add(readDeadline))
 	var req controlRequest
 	err := json.NewDecoder(io.LimitReader(conn, maxLineBytes)).Decode(&req)
 	resp := Response{}

@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
-	"time"
 
 	"github.com/zm2231/agenthail/internal/procstart"
 	"github.com/zm2231/agenthail/internal/registry"
@@ -69,8 +68,11 @@ func runReplyRelay(ctx context.Context, c Config, parent io.Reader, ready io.Wri
 	defer reg.Close()
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var handlers sync.WaitGroup
-	go acceptRelays(&handlers, ln, reg, c, socketPath)
+	var listeners sync.WaitGroup
+	conns := connections{stopGrace: c.stopReadGrace}
+	listeners.Go(func() {
+		conns.accept(ln, firstLineDeadline, func(conn net.Conn) { handleRelay(conn, reg, c, socketPath) })
+	})
 	if ready != nil {
 		if err := json.NewEncoder(ready).Encode(Ready{PID: pid, SocketPath: socketPath}); err != nil {
 			return err
@@ -83,7 +85,8 @@ func runReplyRelay(ctx context.Context, c Config, parent io.Reader, ready io.Wri
 	defer func() {
 		cancel()
 		ln.Close()
-		handlers.Wait()
+		listeners.Wait()
+		conns.finish()
 		cleanupManifest(manifestPath, manifest)
 		removeOwnedSocket(socketPath, socketDevice, socketInode)
 	}()
@@ -94,27 +97,8 @@ func runReplyRelay(ctx context.Context, c Config, parent io.Reader, ready io.Wri
 	return nil
 }
 
-func acceptRelays(wg *sync.WaitGroup, ln net.Listener, reg *registry.Registry, c Config, ownSocket string) {
-	sem := make(chan struct{}, 8)
-	for {
-		conn, err := ln.Accept()
-		if err != nil {
-			return
-		}
-		select {
-		case sem <- struct{}{}:
-		default:
-			conn.Close()
-			continue
-		}
-		wg.Add(1)
-		go func() { defer wg.Done(); defer func() { <-sem }(); handleRelay(conn, reg, c, ownSocket) }()
-	}
-}
-
 func handleRelay(conn net.Conn, reg *registry.Registry, c Config, ownSocket string) {
 	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(firstLineDeadline))
 	s := bufio.NewScanner(io.LimitReader(conn, maxLineBytes*maxFrames))
 	s.Buffer(make([]byte, 1024), maxLineBytes)
 	for n := 0; n < maxFrames && s.Scan(); n++ {

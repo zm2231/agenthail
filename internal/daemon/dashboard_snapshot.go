@@ -20,6 +20,8 @@ const (
 	dashboardStaleWait     = 2 * time.Second
 )
 
+const slowFirstOverview = time.Second
+
 var dashboardStateCacheTTL = 30 * time.Second
 
 func (d *Daemon) dashboardStateCached(dashboard *dashboardServer, w http.ResponseWriter, r *http.Request) {
@@ -249,11 +251,17 @@ type taggedDashboardState struct {
 func (d *Daemon) rebuildDashboardState(ctx context.Context, dashboard *dashboardServer, version uint64) (taggedDashboardState, error) {
 	refreshCtx, cancel := context.WithTimeout(ctx, dashboardRefreshBudget)
 	defer cancel()
-	state, err := d.dashboardState(refreshCtx)
+	timedCtx, timing := timedOverview(refreshCtx)
+	began := time.Now()
+	state, err := d.dashboardState(timedCtx)
+	builtAt := time.Now()
+	if took := builtAt.Sub(began); took >= slowFirstOverview && !dashboard.timed.Swap(true) {
+		d.log.Printf("the first overview build took %s: %s", took.Round(time.Millisecond), timing)
+	}
 	if err != nil {
 		return taggedDashboardState{}, err
 	}
-	builtAt := time.Now()
+	dashboard.timed.Store(true)
 	dashboard.stateMu.Lock()
 	defer dashboard.stateMu.Unlock()
 	if !supersedes(dashboard, state, version) {

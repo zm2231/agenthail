@@ -446,6 +446,18 @@ func (d *Daemon) logRuntimeError(key string, err error) {
 }
 
 func (d *Daemon) Run(ctx context.Context) error {
+	return d.run(ctx, func(*stopSteps) {})
+}
+
+// run calls closeServers once everything that may stop while requests are
+// still answered has. What those requests leave behind is flushed after it.
+func (d *Daemon) run(ctx context.Context, closeServers func(*stopSteps)) error {
+	stop := &stopSteps{}
+	signaled := make(chan struct{})
+	context.AfterFunc(ctx, func() {
+		stop.signal = time.Now()
+		close(signaled)
+	})
 	defer d.sources.shutdown()
 	home, err := os.UserHomeDir()
 	if err == nil {
@@ -472,7 +484,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 	d.startTriggers()
 	d.sendWithdraws()
 	d.startFederation(ctx)
-	defer d.stopFederation()
 	viewsBuilt := d.buildFirstViews(ctx)
 	loops.Go(func() { afterFirstViews(ctx, viewsBuilt, d.runCatalog) })
 	loops.Go(func() { d.superviseClaudeHost(ctx) })
@@ -514,14 +525,23 @@ func (d *Daemon) Run(ctx context.Context) error {
 	for {
 		select {
 		case <-ctx.Done():
-			d.observeJobs.wait()
-			d.flushTurnPushes()
-			d.background.stop()
-			d.parkTurnJudgments()
-			loops.Wait()
-			<-contextsDone
-			<-sorterDone
+			<-signaled
 			d.log.Printf("stopping")
+			stop.do("observations", d.observeJobs.wait)
+			stop.do("turn pushes", d.flushTurnPushes)
+			stop.do("background work", d.background.restart)
+			stop.do("turn judgments", d.parkTurnJudgments)
+			stop.do("loops", loops.Wait)
+			stop.do("message contexts", func() { <-contextsDone })
+			stop.do("ledger sorter", func() { <-sorterDone })
+			stop.do("paired hosts", d.stopFederation)
+			stop.do("notifications going out", d.background.awaitDeliveries)
+			closeServers(stop)
+			stop.do("late turn pushes", d.flushTurnPushes)
+			stop.do("late background work", d.background.stop)
+			stop.do("late turn judgments", d.parkTurnJudgments)
+			stop.do("session sources", d.sources.shutdown)
+			d.log.Printf("stopped %s", stop)
 			return nil
 		case <-observerTicker.C:
 			d.planScan(ctx)
@@ -629,47 +649,54 @@ func (d *Daemon) RunWithSignal() error {
 		}
 	}()
 	d.readMessageBaseline()
-	if stopDebug, err := d.startDebugSocket(); err != nil {
-		d.log.Printf("debug socket unavailable: %s", err)
-	} else {
-		defer stopDebug()
+	var stopSockets []func()
+	for _, socket := range []struct {
+		name  string
+		start func() (func(), error)
+	}{{"debug", d.startDebugSocket}, {"MCP", d.startMCPSocket}, {"local", d.startLocalSocket}} {
+		if stopSocket, err := socket.start(); err != nil {
+			d.log.Printf("%s socket unavailable: %s", socket.name, err)
+		} else {
+			stopSockets = append(stopSockets, stopSocket)
+		}
 	}
-	if stopMCP, err := d.startMCPSocket(); err != nil {
-		d.log.Printf("MCP socket unavailable: %s", err)
-	} else {
-		defer stopMCP()
-	}
-	if stopLocal, err := d.startLocalSocket(); err != nil {
-		d.log.Printf("local socket unavailable: %s", err)
-	} else {
-		defer stopLocal()
-	}
-	stopPeers, err := d.startClaudePeers(ctx)
+	// A request still being answered may send through a peer, so the peers outlive the servers.
+	stopPeers, err := d.startClaudePeers(context.WithoutCancel(ctx))
 	if err != nil {
 		d.log.Printf("Claude peer registration unavailable: %s", err)
-	} else {
-		defer stopPeers()
+		stopPeers = func() {}
 	}
-	return d.Serve(ctx)
+	return d.serve(ctx, stopSockets, stopPeers)
 }
 
 // Serve runs the daemon with its dashboard until ctx ends, then shuts the
 // dashboard down.
 func (d *Daemon) Serve(ctx context.Context) error {
+	return d.serve(ctx, nil, func() {})
+}
+
+func (d *Daemon) serve(ctx context.Context, stopSockets []func(), stopPeers func()) error {
 	d.readMessageBaseline()
 	dashboard, err := d.startDashboard()
+	closed := false
+	closeServers := func(stop *stopSteps) {
+		if closed {
+			return
+		}
+		closed = true
+		servers := stopSockets
+		if dashboard != nil {
+			stop.do("saved views", func() { d.saveViews(dashboard) })
+			servers = append(servers, func() { d.logHeld(dashboard.shutdown()) })
+		}
+		stop.do("servers", func() { together(servers...) })
+		stop.do("Claude peers", stopPeers)
+	}
+	defer closeServers(&stopSteps{})
 	if err != nil {
 		return err
 	}
-	if dashboard != nil {
-		defer func() {
-			d.saveViews(dashboard)
-			if shutdownErr := dashboard.shutdown(); shutdownErr != nil {
-				d.log.Printf("dashboard shutdown: %s", shutdownErr)
-			}
-		}()
-	}
-	return d.Run(ctx)
+	return d.run(ctx, closeServers)
 }
 
 func truncate(s string, n int) string {

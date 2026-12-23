@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -28,6 +29,8 @@ type Config struct {
 	ProcessToken string
 	ReplyRelay   bool
 	BusyDelivery string
+
+	stopReadGrace time.Duration
 }
 
 type Ready struct {
@@ -153,20 +156,21 @@ func RunWorker(ctx context.Context, config Config, parent io.Reader, ready io.Wr
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	var listeners, handlers sync.WaitGroup
-	listeners.Add(3)
-	go func() {
-		defer listeners.Done()
-		heartbeat(ctx.Done(), recordPath, record, reg, c.Session.ID)
-	}()
-	go func() { defer listeners.Done(); acceptPeers(&handlers, ln, reg, c, socketPath) }()
-	go func() { defer listeners.Done(); acceptControls(&handlers, cl, reg, c, socketPath) }()
+	var listeners sync.WaitGroup
+	conns := connections{stopGrace: c.stopReadGrace}
+	listeners.Go(func() { heartbeat(ctx.Done(), recordPath, record, reg, c.Session.ID) })
+	listeners.Go(func() {
+		conns.accept(ln, firstLineDeadline, func(conn net.Conn) { handlePeer(conn, reg, c, socketPath) })
+	})
+	listeners.Go(func() {
+		conns.accept(cl, readDeadline, func(conn net.Conn) { handleControl(conn, reg, c, socketPath) })
+	})
 	defer func() {
 		cancel()
 		ln.Close()
 		cl.Close()
 		listeners.Wait()
-		handlers.Wait()
+		conns.finish()
 		cleanupOwned(recordPath, record)
 		cleanupManifest(manifestPath, manifest)
 		removeOwnedSocket(socketPath, socketDevice, socketInode)
@@ -189,6 +193,9 @@ func RunWorker(ctx context.Context, config Config, parent io.Reader, ready io.Wr
 }
 
 func normalizeConfig(c Config) (Config, error) {
+	if c.stopReadGrace == 0 {
+		c.stopReadGrace = stopReadGrace
+	}
 	if c.Home == "" {
 		c.Home, _ = os.UserHomeDir()
 	}

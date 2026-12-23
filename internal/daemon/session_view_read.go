@@ -164,7 +164,12 @@ func (d *Daemon) sessionViewBuildFor(ctx context.Context, request sessionViewReq
 		return build, capture, nil
 	}
 	// A build outlives its request's cancel, or a run of readers that each give up midway would leave the scope unbuilt.
-	build, err := d.buildSessionView(context.WithoutCancel(ctx), request, capture, &p.fingerprints)
+	buildCtx, end := context.WithCancel(context.WithoutCancel(ctx))
+	defer end()
+	if dashboard := d.dashboard.Load(); dashboard != nil {
+		defer context.AfterFunc(dashboard.lifetime(), end)()
+	}
+	build, err := d.buildSessionView(buildCtx, request, capture, &p.fingerprints)
 	if err != nil {
 		return nil, capture, err
 	}

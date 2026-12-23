@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/httpdrain"
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
@@ -35,7 +36,7 @@ func serveDeviceStreams(t *testing.T, d *Daemon) (string, *dashboardServer) {
 		t.Fatal(err)
 	}
 	dashboard := &dashboardServer{token: dashboardTestToken, cancel: cancel}
-	dashboard.server = &http.Server{Handler: d.dashboardHandler(dashboard), BaseContext: func(net.Listener) context.Context { return serverCtx }}
+	dashboard.server = httpdrain.New(&http.Server{Handler: d.dashboardHandler(dashboard), BaseContext: func(net.Listener) context.Context { return serverCtx }})
 	go dashboard.server.Serve(listener)
 	t.Cleanup(func() { dashboard.shutdown() })
 	return "http://" + listener.Addr().String(), dashboard
@@ -104,8 +105,8 @@ func TestAPhonesStreamClosesAreRecordedWithHowTheyEndedAndTheirTailnetPath(t *te
 
 	openDeviceStream(t, base+"/api/v1/catalog-events", token, "100.88.30.98")
 	openDeviceStream(t, base+"/api/v1/events", dashboardTestToken, "100.88.30.98")
-	if err := dashboard.shutdown(); err != nil {
-		t.Fatal(err)
+	if held := dashboard.shutdown(); len(held) != 0 {
+		t.Fatalf("held=%+v", held)
 	}
 	stopped := waitForDeviceStreams(t, reg, deviceID, "catalog-events", 1)[0]
 	if stopped.Ended != registry.StreamEndedDaemonStopped || stopped.TailnetPath != tailnetPathDirect {

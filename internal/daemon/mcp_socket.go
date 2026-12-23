@@ -16,6 +16,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/zm2231/agenthail/internal/daemonctl"
+	"github.com/zm2231/agenthail/internal/httpdrain"
 	"github.com/zm2231/agenthail/internal/peerproc"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
@@ -23,10 +24,7 @@ import (
 
 const mcpSocketAncestors = 4
 
-var (
-	mcpSocketSessionWait = 5 * time.Second
-	mcpSocketShutdown    = 5 * time.Second
-)
+var mcpSocketSessionWait = 5 * time.Second
 
 type mcpPeerKey struct{}
 
@@ -67,7 +65,7 @@ func (d *Daemon) startMCPSocket() (func(), error) {
 	if err != nil {
 		return nil, err
 	}
-	server := &http.Server{
+	server := httpdrain.New(&http.Server{
 		Handler:           d.mcpSocketHandler(),
 		ReadHeaderTimeout: 5 * time.Second,
 		ConnContext: func(ctx context.Context, conn net.Conn) context.Context {
@@ -76,18 +74,14 @@ func (d *Daemon) startMCPSocket() (func(), error) {
 			}
 			return ctx
 		},
-	}
+	})
 	go func() {
 		if err := server.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			d.log.Printf("MCP socket: %s", err)
 		}
 	}()
 	return func() {
-		ctx, cancel := context.WithTimeout(context.Background(), mcpSocketShutdown)
-		defer cancel()
-		if err := server.Shutdown(ctx); errors.Is(err, context.DeadlineExceeded) {
-			_ = server.Close()
-		}
+		d.closeServer(server)
 		_ = os.Remove(path)
 	}, nil
 }

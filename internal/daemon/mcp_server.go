@@ -12,6 +12,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/zm2231/agenthail/internal/agenttools"
 	"github.com/zm2231/agenthail/internal/apitime"
+	"github.com/zm2231/agenthail/internal/httpdrain"
 )
 
 const mcpOutputLimit = 16 << 10
@@ -223,6 +224,7 @@ func callMCPTool[In any](d *Daemon, ctx context.Context, caller *mcpCaller, tool
 	}
 	_, waits := any(input).(mcpOwnTimeout)
 	cancelAtBound := waits || mcpReadTools[tool]
+	httpdrain.Describe(ctx, tool, !cancelAtBound)
 	value, err := withinBound(d, ctx, tool, mcpCallBound(tool, input), func(bounded context.Context) (mcpToolOutcome, error) {
 		work := ctx
 		if cancelAtBound {

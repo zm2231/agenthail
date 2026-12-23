@@ -27,7 +27,7 @@ func runDaemon(run cli.DaemonRun) error {
 	if listener != nil {
 		d.SetDashboardListener(listener)
 	}
-	d.SetStartup(run.Began, time.Since(run.Began))
+	d.SetStartup(launched, run.Began, time.Since(run.Began))
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return err
