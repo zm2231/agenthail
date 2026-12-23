@@ -926,3 +926,44 @@ fn the_message_box_on_touch_starts_its_words_at_16_and_keeps_its_buttons_apart_a
     }
     crate::look::release_text_scale();
 }
+
+#[test]
+fn a_lead_chat_on_the_folded_cover_measures_its_room_to_the_message_box_not_the_crew_line() {
+    if !isolated("phone_pages::a_lead_chat_on_the_folded_cover_measures_its_room_to_the_message_box_not_the_crew_line") {
+        return;
+    }
+    form::follow_width();
+    let clock_left = COVER.0 - CLOCK;
+    let dir = Dir::new("cover-lead-room");
+    let mut rt = super::lead_chat::lead_chat(&dir, json!({}), true, COVER);
+    Screen::Cover.shape(&mut rt);
+    rt.update(|s, _| {
+        crate::load_pane(s, "lead");
+        if let Some(pane) = s.panes.get_mut("lead") {
+            pane.transcript.prepend(chat(Chat::Long));
+            pane.rebuild(&mut 0);
+        }
+    });
+    let settle = |rt: &mut Runtime<App>| {
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+    };
+    settle(&mut rt);
+    let line = rt.presented("lead-line").expect("the crew line sits over the box").0;
+    let bottom = form::clock_bottom();
+    let wide = |rt: &Runtime<App>| rt.elements().into_iter().any(|e| !e.exiting && e.text.is_some() && e.path.contains("/rows-lead/") && e.rect[1] + e.rect[3] > bottom && e.rect[0] + e.rect[2] > clock_left + 0.5);
+    let box_top = |rt: &Runtime<App>| rt.presented("composer-box").expect("the message box is on screen").0[1];
+    let mut keyboard = 0.0;
+    for (room, full) in [(210.0, true), (190.0, false)] {
+        for _ in 0..6 {
+            keyboard += box_top(&rt) - (bottom + room);
+            rt.set_keyboard_inset(keyboard);
+            settle(&mut rt);
+        }
+        let now = box_top(&rt);
+        assert!((now - bottom - room).abs() < 1.0, "the box sits {room} below the clock: {now}");
+        assert!(line[3] > 0.0 && now - line[3] - bottom < 200.0 || !full, "the crew line reaches inside 200 of the clock");
+        assert_eq!(wide(&rt), full, "with {room} between the clock and the box, the chat {}", if full { "uses the full width" } else { "stays beside the clock" });
+    }
+}

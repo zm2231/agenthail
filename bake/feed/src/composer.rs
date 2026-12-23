@@ -538,6 +538,7 @@ pub struct Cover {
     pub top: Option<f32>,
     pub bottom: Option<f32>,
     pub docks: Option<f32>,
+    pub box_top: Option<f32>,
 }
 
 impl Cover {
@@ -554,6 +555,12 @@ impl Cover {
     pub fn set_bottom(&mut self, y: f32) {
         if self.bottom.is_none_or(|b| (b - y).abs() > 0.5) {
             self.bottom = Some(y);
+        }
+    }
+
+    pub fn set_box_top(&mut self, y: f32) {
+        if self.box_top.is_none_or(|t| (t - y).abs() > 0.5) {
+            self.box_top = Some(y);
         }
     }
 

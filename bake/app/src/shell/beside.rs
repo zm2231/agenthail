@@ -137,7 +137,7 @@ pub fn band(cover: &feed::composer::Cover) -> Option<Band> {
         return None;
     }
     let bottom = form::clock_bottom();
-    if cover.composer.is_some_and(|c| c[1] - bottom < ROOM_LEAST) {
+    if cover.box_top.is_some_and(|top| top - bottom < ROOM_LEAST) {
         return None;
     }
     let clear = (bottom - cover.view.map_or(0.0, |v| v[1])).max(0.0);

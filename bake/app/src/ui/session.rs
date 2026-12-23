@@ -174,6 +174,7 @@ pub(crate) fn foot_most(k: &Kit) -> Option<f32> {
 }
 
 fn dock(s: &App, x: &Session, box_el: El, k: &Kit) -> El {
+    let box_el = crate::shell::swipe::measured(s, box_el, |s, r| s.cover.set_box_top(r[1]));
     let covered = col().key("composer-dock").w_full().max_w(look::COLUMN).items_center().children(crate::over::lead::crew_line(s, &x.id, k)).child(box_el);
     let covered = crate::shell::swipe::measured(s, covered, |s, r| s.cover.set_composer(r));
     crate::shell::narrow::foot_of(col()).items_center().px(agenthail_ui::form::gutter(space::S24)).pb(COMPOSER_BELOW + agenthail_ui::form::foot()).mt(-s.cover.composer.map_or(COMPOSER_OVER, |r| (r[3] - radius::CARD).max(0.0))).child(covered)
