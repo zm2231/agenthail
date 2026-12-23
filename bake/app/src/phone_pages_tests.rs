@@ -533,11 +533,15 @@ enum Chat {
     Photo,
     Agents,
     FailedSend,
+    One,
+    Draft,
+    Offline,
 }
 
 fn chat(kind: Chat) -> Vec<feed::Item> {
     let items = match kind {
-        Chat::Long | Chat::Keyboard | Chat::FailedSend => return chat_items(),
+        Chat::Long | Chat::Keyboard | Chat::FailedSend | Chat::Draft | Chat::Offline => return chat_items(),
+        Chat::One => json!([{"id": "u1", "kind": "message", "role": "user", "text": "Can you check the folded cover?"}]),
         Chat::Short | Chat::Waiting => json!([
             {"id": "u1", "kind": "message", "role": "user", "text": "Which layout should the folded cover use?"},
             {"id": "a1", "kind": "message", "role": "assistant", "text": "Two options: keep the page beside the clock all the way down, or only at the top. Which do you want?"},
@@ -582,6 +586,12 @@ fn chat_open_at(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App
         }
         match kind {
             Chat::Keyboard => crate::ui::paste::set_composer(s, "Can you also check the sideways layout on the folded cover before the release?"),
+            Chat::Draft => crate::ui::paste::set_composer(s, &(0..12).map(|i| format!("Line {i} of a long draft about the folded cover.")).collect::<Vec<_>>().join("\n")),
+            Chat::Offline => {
+                s.fixtures = None;
+                s.snapshots = 3;
+                crate::ui::connect::down(s, feed::connect::Problem::NotRunning("http://127.0.0.1:7412".into()));
+            }
             Chat::FailedSend => s.unsent.add(id, feed::composer::Unsent { session: id.into(), text: "Can you also check the sideways layout?".into(), key: "k1".into(), maybe_delivered: false, tries: 3, error: "the computer didn't answer".into(), ..Default::default() }),
             _ => {}
         }
@@ -624,7 +634,10 @@ fn chat_shot() {
     let Some(mut shots) = Shots::new() else { return };
     form::follow_width();
     let small = [Screen::Cover, Screen::Phone];
-    let cases: [(&str, Data, &'static str, Chat, &[Screen]); 9] = [
+    let cases: [(&str, Data, &'static str, Chat, &[Screen]); 12] = [
+        ("one-message", Data::Busy, "a", Chat::One, &small),
+        ("long-draft", Data::Busy, "a", Chat::Draft, &small),
+        ("offline", Data::Busy, "a", Chat::Offline, &small),
         ("long", Data::Busy, "a", Chat::Long, &Screen::ALL),
         ("short", Data::Busy, "a", Chat::Short, &small),
         ("waiting", Data::Busy, "x", Chat::Waiting, &small),
@@ -743,6 +756,11 @@ fn cover_chat_shot() {
         }
         shots.scrolled_to(&mut rt, COVER, 0.0);
         shots.take_as_is(&mut rt, COVER, &format!("chat-long-start-cover-{look}"));
+        let dir = Dir::new("cover-chat-keyboard");
+        let mut rt = chat_open(&dir, Screen::Cover, Data::Busy, dark, "a", Chat::Keyboard);
+        let end = offset(&rt);
+        shots.scrolled_to(&mut rt, COVER, end - 400.0);
+        shots.take_as_is(&mut rt, COVER, &format!("chat-keyboard-middle-cover-{look}"));
     }
 }
 
