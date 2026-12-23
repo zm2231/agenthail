@@ -110,11 +110,11 @@ pub(super) fn note(value: impl Into<String>, color: rune::Color, k: &Kit) -> El 
     text(value.into()).font(k.text(BODY)).color(color).wrap().w_full()
 }
 
-pub(super) fn body(w: &Win, next_to_details: Option<El>, k: &Kit) -> El {
-    let mut b = col().w_full().gap(14.0).padding(form::gutter(20.0));
+pub(super) fn trouble(w: &Win, k: &Kit) -> Vec<El> {
+    let mut said = Vec::new();
     if w.call.mic_denied {
         let settings = small(if form::touch() { "Open Settings" } else { "Open System Settings" }, ButtonVariant::Neutral).on_press(|_: &mut Win| crate::open_settings(MIC_SETTINGS)).build(k).key("voice-mic-settings");
-        b = b.child(
+        said.push(
             col()
                 .key("voice-mic-denied")
                 .w_full()
@@ -130,24 +130,32 @@ pub(super) fn body(w: &Win, next_to_details: Option<El>, k: &Kit) -> El {
     }
     let (error, from_error) = w.call.error.as_deref().filter(|_| !w.call.mic_denied).map(without_tools_notice).unwrap_or_default();
     if let Some(error) = error {
-        b = b.child(note(error, fail(), k).key("voice-error"));
+        said.push(note(error, fail(), k).key("voice-error"));
     }
     if let Some(error) = &w.call.connection_error {
-        b = b.child(note(error.clone(), fail(), k));
+        said.push(note(error.clone(), fail(), k));
     }
     let raw = w.call.state.as_ref().and_then(|s| s.message.clone()).filter(|m| !m.is_empty() && w.call.error.as_ref() != Some(m));
     let (message, from_message) = raw.as_deref().map(without_tools_notice).unwrap_or_default();
     if let Some(message) = message {
         let shown = w.call.note(&message);
-        b = b.child(note(shown.text, if shown.error { fail() } else { ink2() }, k).key("voice-note"));
+        said.push(note(shown.text, if shown.error { fail() } else { ink2() }, k).key("voice-note"));
     }
     if let Some(notice) = from_message.or(from_error) {
-        b = b.child(tools_notice(w, notice, k));
+        said.push(tools_notice(w, notice, k));
     }
     if w.call.state.as_ref().is_some_and(|s| s.occupied) {
-        b = b.child(note(OCCUPIED, ink2(), k).key("voice-occupied"));
+        said.push(note(OCCUPIED, ink2(), k).key("voice-occupied"));
     } else if w.call.elsewhere() {
-        b = b.child(note(ELSEWHERE, ink2(), k).key("voice-elsewhere"));
+        said.push(note(ELSEWHERE, ink2(), k).key("voice-elsewhere"));
+    }
+    said
+}
+
+pub(super) fn body(w: &Win, next_to_details: Option<El>, k: &Kit) -> El {
+    let mut b = col().w_full().gap(14.0).padding(form::gutter(20.0));
+    if !form::touch() {
+        b = b.children(trouble(w, k));
     }
     let said_last = form::touch() && w.call.has_local_call();
     if !said_last {

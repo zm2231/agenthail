@@ -553,8 +553,8 @@ fn a_phone_says_sends_as_a_note_once_in_one_line_and_explains_it_when_tapped() {
 }
 
 #[test]
-fn a_phone_offers_no_calls_and_a_window_does() {
-    if !isolated("narrow::a_phone_offers_no_calls_and_a_window_does") {
+fn a_phone_offers_calls_from_home_and_from_a_chat_as_a_window_does() {
+    if !isolated("narrow::a_phone_offers_calls_from_home_and_from_a_chat_as_a_window_does") {
         return;
     }
     let dir = Dir::new("narrow-calls");
@@ -572,7 +572,7 @@ fn a_phone_offers_no_calls_and_a_window_does() {
     let mut desk = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
     assert_eq!(calls(&mut desk), (true, true));
     let mut phone = opened(&dir, PHONE);
-    assert_eq!(calls(&mut phone), (false, false));
+    assert_eq!(calls(&mut phone), (true, true));
 }
 
 #[test]

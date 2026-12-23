@@ -259,6 +259,23 @@ fn the_newest_words_stay_above_the_controls_while_typing() {
     }
 }
 
+#[test]
+fn why_a_call_ended_is_in_view_however_much_was_said() {
+    if !alone("why_a_call_ended_is_in_view_however_much_was_said") {
+        return;
+    }
+    for size in [PHONE, COVER, COVER_SIDEWAYS, UPRIGHT, SIDEWAYS] {
+        let mut rt = opened(size, "routed");
+        rt.update(|w, _| {
+            w.call.peer("connection", "failed", 9.0);
+        });
+        settle(&mut rt);
+        let [_, y, _, h] = rect(&rt, "voice-error").expect("the reason is shown");
+        let [_, below, _, _] = rect(&rt, "voice-body").unwrap();
+        assert!(says(&rt, "Audio disconnected") && y > TOP + TARGET && y + h <= below, "{size:?}: {y} {h} above {below}");
+    }
+}
+
 struct Page {
     running: Running,
     opened: bool,

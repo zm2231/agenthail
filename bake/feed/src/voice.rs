@@ -689,6 +689,9 @@ impl Call {
         if self.dialing {
             return "Connecting audio…".into();
         }
+        if self.lost_at.is_some() {
+            return "Reconnecting audio…".into();
+        }
         match self.state.as_ref().map(|s| s.phase.as_str()) {
             Some("starting" | "negotiating") => "Connecting audio…",
             Some("stopping") => "Ending call…",

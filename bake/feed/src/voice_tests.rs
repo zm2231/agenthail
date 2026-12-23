@@ -348,7 +348,10 @@ fn audio_that_stays_disconnected_for_ten_seconds_ends_the_call() {
     let mut call = ready();
     started(&mut call, 0.0);
     call.peer("connection", "connected", 1.0);
+    call.peer("channel", "open", 1.0);
+    assert_eq!(call.title(), "Listening");
     call.peer("connection", "disconnected", 2.0);
+    assert_eq!(call.title(), "Reconnecting audio…");
     assert!(!call.tick(11.0).contains(&Effect::PeerEnd));
     assert!(call.tick(12.0).contains(&Effect::PeerEnd));
     assert!(call.error.as_deref().unwrap().starts_with("Audio could not reconnect"));

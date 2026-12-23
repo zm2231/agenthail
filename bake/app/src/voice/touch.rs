@@ -19,7 +19,7 @@ pub fn window(w: &Win, cx: &mut Cx<Win>) -> El {
     {
         let clear = said.2.safe[1];
         return root
-            .child(half("voice-said", said, false).child(beside(header(w, &k), clear)).child(beside(said_so_far(w, &k), clear).grow(1.0).shrink().min_h(0.0)))
+            .child(half("voice-said", said, false).child(beside(header(w, &k), clear)).children(trouble(w, said.2, &k).map(|t| beside(t, clear))).child(beside(said_so_far(w, &k), clear).grow(1.0).shrink().min_h(0.0)))
             .child(half("voice-act", dock, true).child(beside(controls(w, &k), dock.2.safe[1])));
     }
     let (x, shape) = shape.fold.map_or((0.0, shape), |fold| narrow::half(shape, fold));
@@ -27,6 +27,7 @@ pub fn window(w: &Win, cx: &mut Cx<Win>) -> El {
     let below_clock = if form::foot_width().is_some() { 0.0 } else { clear };
     let page = half("voice-page", (x, 0.0, shape), true)
         .child(beside(header(w, &k), clear))
+        .children(trouble(w, shape, &k).map(|t| beside(t, clear)))
         .child(beside(said_so_far(w, &k), clear).grow(1.0).shrink().min_h(0.0))
         .child(beside(controls(w, &k), below_clock));
     root.child(page)
@@ -85,6 +86,16 @@ fn header(w: &Win, k: &Kit) -> El {
 
 fn middle(inside: El) -> El {
     col().w_full().items_center().child(inside.w_full().max_w(READS))
+}
+
+fn trouble(w: &Win, shape: Shape, k: &Kit) -> Option<El> {
+    let said = view::trouble(w, k);
+    let room = shape.size.1 - shape.safe[0] - shape.safe[2].max(shape.keyboard);
+    let most = room * TROUBLE_MOST;
+    (!said.is_empty() && room >= TROUBLE_ROOM).then(|| {
+        let said = col().w_full().gap(space::S12).px(space::S16).pt(space::S12).children(said);
+        col().key("voice-trouble").w_full().shrink_by(0.0).max_h(most).scroll(ScrollSpec { stick_bottom: false }).child(middle(said))
+    })
 }
 
 fn said_so_far(w: &Win, k: &Kit) -> El {
@@ -153,6 +164,8 @@ fn typing(w: &Win, k: &Kit) -> El {
 }
 
 pub const STRIP: f32 = TARGET;
+const TROUBLE_MOST: f32 = 0.35;
+const TROUBLE_ROOM: f32 = 240.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Running {
