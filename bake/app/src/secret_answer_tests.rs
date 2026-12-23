@@ -225,23 +225,70 @@ fn a_secret_answer_follows_its_chat_to_a_new_id() {
     assert!(!rt.state.secrets.holds_words());
 }
 
+fn computers() {
+    let computer = |id: &str| serde_json::from_value(json!({"hostID": id, "hostName": id, "endpoint": "http://127.0.0.1:1", "token": "made-up"})).unwrap();
+    feed::computers::open(vec![computer("desk"), computer("attic")], Some("desk"));
+}
+
+fn switched(rt: &mut Runtime<App>) {
+    rt.update(|s, _| {
+        s.pair.at = Some("desk".into());
+        crate::pairing::switch::to(s, "attic");
+    });
+}
+
 #[test]
 fn a_secret_answer_stays_behind_when_switching_computers() {
     if !isolated("lead_ask::secret_answer::a_secret_answer_stays_behind_when_switching_computers") {
         return;
     }
+    computers();
     let dir = Dir::new("secret-switch");
     let mut rt = asked_for_a_secret(&dir, json!(true), Arc::new(AtomicBool::new(false)), &Actions::default());
     rt.paste(FAKE);
     settle(&mut rt);
     assert_eq!(held(&rt).as_deref(), Some(FAKE));
-    rt.update(|s, _| {
-        s.typed.insert("ask-1|0".into(), rune::TextEdit::new("ordinary"));
-        crate::pairing::switch::signed_out(s);
-    });
-    assert!(rt.state.typed.is_empty(), "nothing typed for a question goes along to another computer");
-    assert!(!rt.state.secrets.holds_words());
+    switched(&mut rt);
+    assert!(rt.state.typed.is_empty() && !rt.state.secrets.holds_words(), "nothing typed for a secret question goes along to another computer");
     assert!(rt.state.composer.text.is_empty() && !crate::over::layout::encode(&rt.state).contains("fake-value"));
+}
+
+#[test]
+fn half_typed_ordinary_answers_and_notes_go_along_to_another_computer() {
+    if !isolated("lead_ask::secret_answer::half_typed_ordinary_answers_and_notes_go_along_to_another_computer") {
+        return;
+    }
+    computers();
+    let mut claude = lone(json!(null));
+    claude["tool"] = json!("AskUserQuestion");
+    claude["questions"][0].as_object_mut().unwrap().remove("secret");
+    let cases = [("a Codex question marked ordinary", lone(json!(false)), true), ("a Claude question, which can't be secret", claude, true), ("a Codex question with no mark", lone(json!(null)), false)];
+    for (name, ask, carried) in cases {
+        let dir = Dir::new("typed-switch");
+        let mut rt = asked_as(&dir, ask, Arc::new(AtomicBool::new(false)), &Actions::default());
+        rt.paste("half an answer");
+        rt.update(|s, _| {
+            s.typed.insert("ask-s|note".into(), rune::TextEdit::new("a note"));
+        });
+        settle(&mut rt);
+        assert!(rt.state.typed.contains_key("ask-s|0"), "{name}: typed as an ordinary answer");
+        switched(&mut rt);
+        let typed = |key: &str| rt.state.typed.get(key).map(|t| t.text.clone());
+        if carried {
+            assert_eq!((typed("desk::ask-s|0").as_deref(), typed("desk::ask-s|note").as_deref()), (Some("half an answer"), Some("a note")), "{name}: kept under the new computer's name for the request");
+        } else {
+            assert!(rt.state.typed.is_empty(), "{name}: it might have asked for a secret, so it stays behind");
+        }
+    }
+    let dir = Dir::new("typed-switch-later");
+    let mut rt = asked_as(&dir, lone(json!(false)), Arc::new(AtomicBool::new(false)), &Actions::default());
+    rt.paste("half an answer");
+    settle(&mut rt);
+    let now_secret: feed::catalog::OpenRequest = serde_json::from_value(lone(json!(true))).unwrap();
+    send(&rt, Bg::Requests("lead".into(), vec![now_secret], std::time::Instant::now() + std::time::Duration::from_secs(5)));
+    settle(&mut rt);
+    switched(&mut rt);
+    assert!(rt.state.typed.is_empty(), "a question read as secret later leaves what was typed for it behind");
 }
 
 #[test]

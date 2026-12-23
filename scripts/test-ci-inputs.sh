@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks which changes run the package, app and iPhone jobs, and that every file the package and app jobs' scripts name, and every file with iPhone-only code, is one of their inputs.
+# Checks which changes run the package, app and iPhone jobs, and that every packaging script the package job runs, every file the app jobs' scripts name, and every file with iPhone-only code, is one of their inputs.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -34,29 +34,26 @@ check() {
 	git -C "$repo" add -A
 	git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "$name"
 	rm -f "$WORK/out"
-	(env GITHUB_OUTPUT="$WORK/out" EVENT="$event" HEAD_REF="$head" BASE="$base" STACKED="$stacked" STACK_BASE_REF="$stack_base" bash "$repo/scripts/ci-inputs.sh" "$job" >/dev/null 2>&1) || fail "$job, $name: the script failed"
+	(env GITHUB_OUTPUT="$WORK/out" EVENT="$event" HEAD_REF="$head" BASE="${BEFORE:-$base}" STACKED="$stacked" STACK_BASE_REF="$stack_base" bash "$repo/scripts/ci-inputs.sh" "$job" >/dev/null 2>&1) || fail "$job, $name: the script failed"
 	local got
 	got="$(cat "$WORK/out" 2>/dev/null || true)"
 	[ "$got" = "$job=$want" ] || fail "$job, $name: got '$got', want $job=$want"
 }
 
-check package "a push runs it" true push "" false "" README.md
+check package "a push that changes no packaging file skips it" false push "" false "" README.md internal/daemon/daemon.go
+check package "a push that changes a packaging file runs it" true push "" false "" packaging/scripts/postinstall
+BEFORE=0000000000000000000000000000000000000000 check package "a push whose previous commit is unknown runs it" true push "" false "" README.md
 check package "a merge train runs it" true pull_request train/1 false "" README.md
-check package "a docs change skips it" false pull_request feature false "" docs/guide.md native/README.md
-check package "an iOS-only change skips it" false pull_request feature false "" native/iOS/App.swift native/Agenthail.xcodeproj/project.pbxproj native/project.yml
-check package "a Go change outside the commands the install test runs skips it" false pull_request feature false "" internal/cli/run.go
-check package "a registry change runs it" true pull_request feature false "" internal/registry/migrate.go
-check package "a daemon control change runs it" true pull_request feature false "" internal/daemonctl/daemonctl.go
-check package "a document the package ships runs it" true pull_request feature false "" THIRD_PARTY_NOTICES.md
-check package "a Mac app change runs it" true pull_request feature false "" bake/app/src/main.rs
-check package "a change to the app's shared screens runs it" true pull_request feature false "" bake/ui/src/nav/mod.rs
-check package "a change to the retired Swift Mac app skips it" false pull_request feature false "" native/macOS/App.swift native/Package.swift
+check package "changes to what the package ships skip it" false pull_request feature false "" internal/registry/migrate.go cmd/agenthail/main.go bake/app/src/main.rs skills/x/SKILL.md claude-host/host.mjs THIRD_PARTY_NOTICES.md
 check package "a packaging change runs it" true pull_request feature false "" packaging/scripts/postinstall
 check package "a build script change runs it" true pull_request feature false "" scripts/build-pkg.sh
+check package "the app's bundle script runs it" true pull_request feature false "" bake/scripts/release-bundle.sh
+check package "a dependency the package ships runs it" true pull_request feature false "" claude-host/package-lock.json
 check package "a change to the input list runs it" true pull_request feature false "" scripts/package-inputs.txt
 check package "a stack with no base runs it" true pull_request feature true "" docs/guide.md
 check package "a stack diffs against its base" false pull_request feature true main docs/guide.md
-check app "a push runs it" true push "" false "" README.md
+check app "a push that changes the app runs it" true push "" false "" bake/ui/src/lib.rs
+check app "a push that leaves the app alone skips it" false push "" false "" README.md
 check app "a merge train runs it" true pull_request train/1 false "" README.md
 check app "an app change runs it" true pull_request feature false "" bake/app/src/main.rs
 check app "a change to the app's library runs it" true pull_request feature false "" bake/feed/src/lib.rs
@@ -75,6 +72,15 @@ check iphone "a release workflow change runs it" true pull_request feature false
 check iphone "any other app change skips it" false pull_request feature false "" bake/app/src/main.rs bake/feed/src/lib.rs bake/ui/src/lib.rs
 check iphone "a stack diffs against its base" false pull_request feature true main bake/app/src/main.rs
 
+git -C "$repo" checkout -q --detach "$base"
+mkdir -p "$repo/packaging" "$repo/bake/ui"
+touch "$repo/packaging/replaced" "$repo/bake/ui/replaced"
+git -C "$repo" add -A
+git -C "$repo" -c user.name=t -c user.email=t@t commit -q -m replaced
+replaced="$(git -C "$repo" rev-parse HEAD)"
+BEFORE="$replaced" check package "a push that replaces history runs it for what the replaced commit had" true push "" false "" README.md
+BEFORE="$replaced" check app "a push that replaces history runs it for what the replaced commit had" true push "" false "" README.md
+
 NOT_PATHS="ci native"
 git -C "$ROOT" ls-files >"$WORK/tracked"
 refs() {
@@ -89,7 +95,7 @@ refs() {
 }
 
 # covered <inputs list> <ci.yml job>...: every tracked file those jobs or a script they run names, transitively, must be an input
-# or excluded by a ! line; a directory stands for its files, and NOT_PATHS lists words such as `npm ci` that only look like one.
+# or excluded by a ! line, unless ONLY is set and does not match it; a directory stands for its files, and NOT_PATHS lists words such as `npm ci` that only look like one.
 covered() {
 	local list="$1" spec=() excluded=() line job path queue=() seen=" "
 	shift
@@ -116,11 +122,12 @@ covered() {
 		queue=("${queue[@]:1}")
 		case "$seen" in *" $path "*) continue ;; esac
 		seen+="$path "
+		[[ "$path" =~ ${ONLY:-} ]] || continue
 		grep -qxF "$path" "$WORK/covered" || fail "the $* jobs read $path, which scripts/$list does not name"
 		case "$path" in *.sh) queue+=($(refs <"$ROOT/$path")) ;; esac
 	done
 }
-covered package-inputs.txt package
+ONLY='^(scripts|packaging|bake/scripts)/' covered package-inputs.txt package
 covered app-inputs.txt app-test app-build
 
 # main.rs is exempt although it declares Apple-only modules (target_vendor): nearly every app change touches it.

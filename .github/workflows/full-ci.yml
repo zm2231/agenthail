@@ -20,8 +20,11 @@ jobs:
       HEAD_SHA: ${{ github.event.pull_request.head.sha }}
     steps:
       - uses: actions/checkout@v5
-      - name: CI
-        run: scripts/ci-full-label.sh ci.yml gate package
+      - name: CI with the native helper and simulator guard steps
+        env:
+          RAN: verify
+          FORCE: "1"
+        run: scripts/ci-full-label.sh ci.yml gate verify
 
   iphone-app:
     if: ${{ github.event.label.name == 'full-ci' && github.event.pull_request.head.repo.full_name == github.repository }}

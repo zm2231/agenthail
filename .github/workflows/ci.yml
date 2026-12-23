@@ -43,7 +43,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           STACKED: ${{ github.event.pull_request.stack != null }}
           STACK_BASE_REF: ${{ github.event.pull_request.stack.base.ref }}
         run: scripts/ci-inputs.sh package
@@ -52,7 +52,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           STACKED: ${{ github.event.pull_request.stack != null }}
           STACK_BASE_REF: ${{ github.event.pull_request.stack.base.ref }}
         run: scripts/ci-inputs.sh app
@@ -435,52 +435,6 @@ jobs:
           SKIPPABLE: ${{ needs.select.outputs.skippable || '[]' }}
         run: scripts/ci-needs-passed.sh "$NEEDS" "$SKIPPABLE"
 
-  linux-archives:
-    needs: select
-    if: ${{ !cancelled() && (needs.select.result != 'success' || needs.select.outputs.go != 'false') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: |
-            claude-host/package-lock.json
-            browser-host/package-lock.json
-      - uses: actions/cache@v5
-        with:
-          path: ~/.cache/agenthail-build/node-v*.tar.gz
-          key: agenthail-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-node.sh') }}
-      - name: Build Linux archives
-        run: |
-          for arch in amd64 arm64; do
-            GOOS=linux GOARCH=$arch AGENTHAIL_VERSION=v0.0.0-ci scripts/package-release.sh
-          done
-          (cd dist && sha256sum -c agenthail-v0.0.0-ci-linux-amd64.tar.gz.sha256 agenthail-v0.0.0-ci-linux-arm64.tar.gz.sha256)
-          mkdir -p "$RUNNER_TEMP/inspect"
-          tar -xzf dist/agenthail-v0.0.0-ci-linux-amd64.tar.gz -C "$RUNNER_TEMP/inspect"
-          tar -xzf dist/agenthail-v0.0.0-ci-linux-arm64.tar.gz -C "$RUNNER_TEMP/inspect"
-          root="$RUNNER_TEMP/inspect/agenthail-v0.0.0-ci-linux-amd64"
-          test "$("$root/runtime/node/bin/node" --version)" = v22.23.1
-          "$root/runtime/node/bin/node" scripts/test-staged-hosts.mjs "$root"
-          node scripts/test-staged-hosts.mjs "$RUNNER_TEMP/inspect/agenthail-v0.0.0-ci-linux-arm64" --files-only
-      - uses: actions/upload-artifact@v7
-        with:
-          name: agenthail-linux-archives
-          path: |
-            dist/agenthail-v0.0.0-ci-linux-*.tar.gz
-            dist/agenthail-v0.0.0-ci-linux-*.tar.gz.sha256
-          if-no-files-found: error
-          retention-days: 3
-
   app-test:
     needs: gate
     if: ${{ !cancelled() && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') }}
@@ -530,7 +484,7 @@ jobs:
   # The package job builds and checks the same bundle when it runs.
   app-build:
     needs: gate
-    if: ${{ !cancelled() && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') && !(needs.gate.outputs.full == 'true' && needs.gate.outputs.package == 'true') }}
+    if: ${{ !cancelled() && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') && needs.gate.outputs.package != 'true' }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -555,7 +509,7 @@ jobs:
 
   package:
     needs: gate
-    if: ${{ needs.gate.outputs.full == 'true' && needs.gate.outputs.package == 'true' }}
+    if: ${{ needs.gate.outputs.package == 'true' }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:

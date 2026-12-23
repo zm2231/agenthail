@@ -50,7 +50,7 @@ scripts/build-pkg.sh
 scripts/test-pkg-artifact.sh dist/Agenthail-v0.1.6-arm64.pkg
 ```
 
-`scripts/test-staged-hosts.mjs <install root>` checks that every module of `claude-host/`, `browser-host/` and `extension-host/` was staged, then starts each host's `host.mjs` from that root with the shipped Node and a temporary working directory, so it resolves only staged files, and checks that it answers `hello`. The package verifier runs it on the pkg payload; CI and the release run it on the amd64 archive, and the file check alone on arm64, whose Node the runner cannot execute.
+`scripts/test-staged-hosts.mjs <install root>` checks that every module of `claude-host/`, `browser-host/` and `extension-host/` was staged, then starts each host's `host.mjs` from that root with the shipped Node and a temporary working directory, so it resolves only staged files, and checks that it answers `hello`. The package verifier runs it on the pkg payload; the release runs it on the amd64 archive, and the file check alone on arm64, whose Node the runner cannot execute.
 
 With `AGENTHAIL_NOTARY_PROFILE`, `scripts/build-pkg.sh` notarizes the package through `scripts/notarize-pkg.sh`: `submit` sends it, and `finish` waits for the result, prints the notary log if it was not accepted, staples and assesses the package and writes its checksum. `AGENTHAIL_NOTARY_WAIT=0` stops after `submit`, so other work can run while the notary service checks the package.
 
