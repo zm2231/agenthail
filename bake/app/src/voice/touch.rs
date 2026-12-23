@@ -230,6 +230,11 @@ fn hang_up(w: &Win, k: &Kit) -> El {
     when(big("voice-hangup", &icons::PHONE_OFF, "Hang up", theme::fail(), theme::ground(), k), !occupied, |w| w.act(|call| call.hangup()))
 }
 
+pub(super) fn hang_up_again(w: &Win, k: &Kit) -> El {
+    let ready = !w.call.working() && w.call.state.as_ref().is_none_or(|s| !s.occupied);
+    when(big("voice-hangup-again", &icons::PHONE_OFF, "Hang up again", theme::fail(), theme::ground(), k), ready, |w| w.act(|call| call.hangup()))
+}
+
 fn asked(w: &Win, k: &Kit) -> Option<El> {
     let routed = w.call.state.as_ref().is_some_and(|s| s.current().is_some());
     view::stop_confirm(w, k).or_else(|| view::interrupt_confirm(w, routed, k))

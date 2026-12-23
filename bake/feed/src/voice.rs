@@ -8,7 +8,7 @@ use crate::catalog::Client;
 
 #[path = "voice_trail.rs"]
 mod trail;
-pub use trail::{Attempt, KEPT_CALLS, KEPT_UNSETTLED, Setup, Trail, UNFINISHED};
+pub use trail::{Attempt, KEPT_CALLS, KEPT_IDS, Setup, Trail, UNFINISHED};
 
 #[path = "voice_details.rs"]
 mod details;
@@ -545,7 +545,7 @@ pub struct Call {
     hangup_attempt: Option<String>,
     hangup_by: f64,
     told_again: Option<String>,
-    telling: Option<u64>,
+    telling: Option<(u64, String)>,
     pub unanswered_again: bool,
     closed: bool,
     refreshing: bool,
@@ -928,7 +928,6 @@ impl Call {
             "offer" => {
                 if let Some(id) = self.attempt.clone() {
                     self.start_submitted = true;
-                    self.trail.settle(&id, false);
                     self.last_beat = now;
                     let start = Action { sdp: Some(value.into()), ..Action::new("start").attempt(&id) };
                     self.fetch(Req::Start(id), Some(start));
@@ -1024,7 +1023,7 @@ impl Call {
 
     fn tell_again(&mut self, id: &str) {
         self.begin_work();
-        self.telling = Some(self.work);
+        self.telling = Some((self.work, id.to_string()));
         self.unanswered_again = false;
         self.fetch(Req::Stop, Some(Action::new("stop").attempt(id)));
     }
@@ -1373,10 +1372,7 @@ impl Call {
                     }
                 } else if current && asked.is_some() && asked.as_deref() == self.left_over() {
                     match result {
-                        Ok(next) => {
-                            self.settled(&next);
-                            self.state = Some(next);
-                        }
+                        Ok(next) => self.state = Some(next),
                         Err(_) => self.unanswered_again = true,
                     }
                 }
@@ -1464,10 +1460,11 @@ impl Call {
         self.unsent.clear();
     }
 
-    fn settled(&mut self, next: &State) {
-        let Some(id) = next.attempt_id.as_ref().filter(|_| next.terminal()) else { return };
-        self.trail.settle(id, true);
-        if let Some(work) = self.telling.take() {
+    fn told(&mut self, next: &State) {
+        if next.phase != "ended" {
+            return;
+        }
+        if let Some((work, _)) = self.telling.take_if(|(_, id)| next.attempt_id.as_ref() == Some(id)) {
             self.end_work(work);
         }
     }
@@ -1491,7 +1488,7 @@ impl Call {
                 self.tell_again(id);
             }
         }
-        self.settled(&next);
+        self.told(&next);
         let terminal = next.terminal();
         if terminal && (self.hangup_pending || self.hangup_unconfirmed) && next.attempt_id != self.hangup_attempt {
             return;

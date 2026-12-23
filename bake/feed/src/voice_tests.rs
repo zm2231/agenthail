@@ -558,39 +558,44 @@ fn however_a_call_ends_unconfirmed_it_is_over_here_and_the_computer_can_be_told_
 }
 
 #[test]
-fn an_unsettled_call_stays_ours_through_many_later_calls_and_a_restart() {
-    let mut call = ready();
-    let id = connected(&mut call);
-    call.hangup();
-    let mut trail = call.trail.clone();
-    for _ in 0..KEPT_CALLS + 5 {
-        let mut later = ready();
-        later.trail = trail;
-        let id = connected(&mut later);
-        later.hangup();
-        let read = refresh(&later.tick(1.0));
-        later.reply(read, Ok(state(json!({"phase": "ended", "attemptId": id}))), 1.0);
-        trail = later.trail.clone();
+fn an_old_call_stays_ours_through_many_later_calls_a_restart_and_another_owners_saves() {
+    let mut first = ready();
+    let id = connected(&mut first);
+    first.hangup();
+    let mut disk = first.trail.save();
+    for owner in [1, 2] {
+        let mut trail = Trail::load(&disk, owner, |_| false).unwrap();
+        for n in 0..KEPT_CALLS * 2 {
+            let id = format!("{owner}-{n}");
+            trail.begin(&id, 0.0);
+            trail.end(&id, "local_hangup", 1.0);
+            trail.combine(Trail::parse(&disk).unwrap(), |_| true);
+            disk = trail.save();
+        }
+        assert_eq!(trail.attempts.len(), KEPT_CALLS);
     }
-    assert_eq!(trail.attempts.iter().filter(|a| !a.unsettled).count(), KEPT_CALLS);
     let mut call = ready();
-    call.trail = Trail::load(&trail.save(), 1, |_| false).unwrap();
+    call.trail = Trail::load(&disk, 3, |_| false).unwrap();
     let read = refresh(&call.tick(2.0));
     let told = only_job(&call.reply(read, Ok(state(json!({"phase": "unknown", "attemptId": id}))), 2.0));
-    assert_eq!(told.action.clone().unwrap().attempt_id, Some(id.clone()));
+    assert_eq!(told.action.unwrap().attempt_id, Some(id));
     assert!(call.can_hang_up_again() && !call.elsewhere());
-    call.reply(told, Ok(state(json!({"phase": "ended", "attemptId": id}))), 3.0);
-    assert!(call.can_call() && call.trail.attempts.iter().all(|a| !a.unsettled));
+}
 
+#[test]
+fn the_ids_of_old_calls_are_kept_small_and_bounded() {
     let mut trail = Trail::default();
-    for n in 0..KEPT_UNSETTLED + 5 {
+    for n in 0..KEPT_IDS + KEPT_CALLS + 5 {
         let id = n.to_string();
         trail.begin(&id, 0.0);
-        trail.settle(&id, false);
+        trail.attempts.last_mut().unwrap().started_ms = n as i64;
         trail.end(&id, "local_hangup", 0.0);
     }
-    trail.begin("last", 0.0);
-    assert_eq!(trail.attempts.iter().filter(|a| a.unsettled).count(), KEPT_UNSETTLED, "it can't grow for ever");
+    trail.combine(Trail::parse(&trail.save()).unwrap(), |_| true);
+    let over = |n: usize| trail.over(&n.to_string());
+    assert!(!over(3) && over(5) && over(KEPT_IDS + KEPT_CALLS + 4));
+    assert_eq!(trail.attempts.len(), KEPT_CALLS);
+    assert!(trail.save().len() < 100_000, "{}", trail.save().len());
 }
 
 #[test]
@@ -602,12 +607,17 @@ fn only_one_request_to_hang_up_again_is_on_its_way_at_a_time() {
     let read = refresh(&call.tick(60.0));
     let told = only_job(&call.reply(read, Ok(state(json!({"phase": "unknown", "attemptId": id}))), 60.0));
     assert!(call.working() && call.hangup().is_empty());
-    let read = refresh(&call.tick(62.0));
-    call.reply(read, Ok(state(json!({"phase": "ended", "attemptId": id}))), 62.0);
+    for (at, other) in [(61.0, json!({"phase": "ended", "attemptId": "another-window"})), (62.0, json!({"phase": "blocked", "attemptId": id}))] {
+        let read = refresh(&call.tick(at));
+        call.reply(read, Ok(state(other)), at);
+        assert!(call.working() && !call.can_call(), "only its own end settles the request");
+    }
+    let read = refresh(&call.tick(63.0));
+    call.reply(read, Ok(state(json!({"phase": "ended", "attemptId": id}))), 63.0);
     assert!(!call.working() && call.can_call(), "a read that says it ended frees the call button");
     let select = call.call();
     assert!(call.working() && !select.is_empty());
-    call.reply(told, Err("timed out".into()), 63.0);
+    call.reply(told, Err("timed out".into()), 64.0);
     assert!(call.working() && call.has_local_call() && !call.unanswered_again, "the late answer leaves the new call alone");
 }
 

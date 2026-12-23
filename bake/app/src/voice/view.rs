@@ -547,14 +547,18 @@ fn controls(w: &Win, k: &Kit) -> El {
 
 pub(super) fn hanging_up(w: &Win, k: &Kit) -> Option<Vec<El>> {
     w.call.can_hang_up_again().then(|| {
-        let again = small("Hang up again", ButtonVariant::Danger)
-            .icon(&icons::PHONE_OFF)
-            .disabled(occupied(w) || w.call.working())
-            .on_press(|w: &mut Win| {
-                w.act(|call| call.hangup());
-            })
-            .build(k)
-            .key("voice-hangup-again");
+        let again = if form::touch() {
+            super::touch::hang_up_again(w, k)
+        } else {
+            small("Hang up again", ButtonVariant::Danger)
+                .icon(&icons::PHONE_OFF)
+                .disabled(occupied(w) || w.call.working())
+                .on_press(|w: &mut Win| {
+                    w.act(|call| call.hangup());
+                })
+                .build(k)
+                .key("voice-hangup-again")
+        };
         let host = w.call.host();
         let (words, said) = if w.call.left_over().is_none() {
             (format!("{host} didn't answer. It ends the call by itself within a minute."), form::touch() && w.call.error.is_some())
@@ -563,7 +567,7 @@ pub(super) fn hanging_up(w: &Win, k: &Kit) -> Option<Vec<El>> {
         } else {
             (format!("{host} still has the last call. Hang up again before you call it."), false)
         };
-        (!said).then(|| note(words, ink2(), k)).into_iter().chain([row().child(again)]).collect()
+        (!said).then(|| note(words, ink2(), k)).into_iter().chain([row().w_full().child(again)]).collect()
     })
 }
 
