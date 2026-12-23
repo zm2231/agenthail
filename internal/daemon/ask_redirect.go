@@ -32,7 +32,7 @@ func (d *Daemon) redirectHeldQuestion(ctx context.Context, ask registry.Ask) boo
 		return false
 	}
 	request, open := d.permissionRequest(ctx, *session, ask)
-	if !open || request.Tool != "request_user_input" || len(request.Questions) == 0 {
+	if !open || request.Tool != surface.CodexQuestionTool || len(request.Questions) == 0 || request.HidesAnswers() {
 		return false
 	}
 	answers := make(map[string]string, len(request.Questions))
@@ -47,7 +47,8 @@ func (d *Daemon) redirectHeldQuestion(ctx context.Context, ask registry.Ask) boo
 	if err != nil {
 		return false
 	}
-	if _, err := d.applyPermission(ctx, adapter, responder, session, ask, surface.Decision{Behavior: "allow", Answers: answers}, registry.AskToPerson, agenthailActor); err != nil {
+	decision := surface.Decision{Behavior: "allow", Answers: answers}
+	if _, err := d.applyPermission(ctx, adapter, responder, session, ask, decision, askAnswer(decision), registry.AskToPerson, agenthailActor); err != nil {
 		d.log.Printf("send %s's question to agenthail_ask: %s", d.resolveDisplay(session.ID), err)
 		return false
 	}

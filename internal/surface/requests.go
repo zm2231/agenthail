@@ -5,12 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"time"
 )
 
 // ErrRequestStale means the request was already answered or withdrawn, or
 // its session's process has ended, so no answer can reach it.
 var ErrRequestStale = errors.New("this request was already answered or has expired")
+
+const CodexQuestionTool = "request_user_input"
 
 // Request is something an open turn asks its user and waits on: a tool to
 // approve, questions to answer, or an MCP server's request for input. ID is
@@ -41,6 +44,19 @@ type Request struct {
 	OptionsOnly bool      `json:"optionsOnly,omitempty"`
 	CreatedAt   time.Time `json:"createdAt"`
 	Deadline    time.Time `json:"deadline,omitzero"`
+}
+
+// Codex marks every question it asks, so a Codex question with no mark is
+// taken as secret.
+func (r Request) HidesAnswer(question Question) bool {
+	if question.Secret != nil {
+		return *question.Secret
+	}
+	return r.Tool == CodexQuestionTool
+}
+
+func (r Request) HidesAnswers() bool {
+	return slices.ContainsFunc(r.Questions, r.HidesAnswer)
 }
 
 type Question struct {

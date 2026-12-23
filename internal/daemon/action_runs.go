@@ -16,31 +16,44 @@ import (
 type actionRuns struct {
 	mu      sync.Mutex
 	running map[string]bool
+	seen    map[string]seenRequest
 }
 
 func actionRunID(principal, key string) string { return principal + "\x00" + key }
 
-func (a *actionRuns) claim(r *registry.Registry, principal, key, requestHash string, canonical []byte) (registry.ActionReceiptReservation, error) {
+func (a *actionRuns) claim(r *registry.Registry, principal, key string, hashes requestHashes, canonical []byte) (reservation registry.ActionReceiptReservation, matches bool, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	reservation, err := r.ReserveActionReceipt(principal, key, requestHash, time.Now().UTC())
+	id, now := actionRunID(principal, key), time.Now().UTC()
+	requestHash := hashes.stored
+	receipt, found, err := r.ActionReceipt(principal, key)
 	if err != nil {
-		return reservation, err
+		return reservation, false, err
+	}
+	if found {
+		if requestHash, matches = a.receiptHash(id, hashes, receipt.RequestHash); !matches {
+			return registry.ActionReceiptReservation{Receipt: receipt}, false, nil
+		}
+	}
+	reservation, err = r.ReserveActionReceipt(principal, key, requestHash, now)
+	if err != nil {
+		return reservation, false, err
 	}
 	if reservation.Acquired {
 		if a.running == nil {
 			a.running = map[string]bool{}
 		}
-		a.running[actionRunID(principal, key)] = true
-		return reservation, nil
+		a.running[id] = true
+		a.remember(id, hashes, now)
+		return reservation, true, nil
 	}
-	reservation.Receipt, err = a.settleIfInterrupted(r, principal, key, requestHash, canonical, reservation.Receipt)
-	return reservation, err
+	reservation.Receipt, err = a.settleIfInterrupted(r, principal, key, canonical, reservation.Receipt)
+	return reservation, true, err
 }
 
 // The caller holds a.mu.
-func (a *actionRuns) settleIfInterrupted(r *registry.Registry, principal, key, requestHash string, canonical []byte, receipt registry.ActionReceipt) (registry.ActionReceipt, error) {
-	if receipt.Status != registry.ActionReceiptPending || receipt.RequestHash != requestHash || a.running[actionRunID(principal, key)] {
+func (a *actionRuns) settleIfInterrupted(r *registry.Registry, principal, key string, canonical []byte, receipt registry.ActionReceipt) (registry.ActionReceipt, error) {
+	if receipt.Status != registry.ActionReceiptPending || a.running[actionRunID(principal, key)] {
 		return receipt, nil
 	}
 	interrupted, err := encodeActionReplay(interruptedActionReply(canonical, receipt.CreatedAt))
@@ -48,22 +61,25 @@ func (a *actionRuns) settleIfInterrupted(r *registry.Registry, principal, key, r
 		return receipt, err
 	}
 	// A failed write still answers with the outcome unknown; the next resend tries the write again.
-	_ = r.CompleteActionReceipt(principal, key, requestHash, interrupted, time.Now().UTC())
+	_ = r.CompleteActionReceipt(principal, key, receipt.RequestHash, interrupted, time.Now().UTC())
 	receipt.Status, receipt.Receipt = registry.ActionReceiptCompleted, interrupted
 	return receipt, nil
 }
 
 // current reads a receipt as claim would see it, settling one whose run ended
 // without an outcome, but never reserves it.
-func (a *actionRuns) current(r *registry.Registry, principal, key, requestHash string, canonical []byte) (registry.ActionReceipt, bool, error) {
+func (a *actionRuns) current(r *registry.Registry, principal, key string, hashes requestHashes, canonical []byte) (receipt registry.ActionReceipt, found, matches bool, err error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	receipt, found, err := r.ActionReceipt(principal, key)
+	receipt, found, err = r.ActionReceipt(principal, key)
 	if err != nil || !found {
-		return receipt, found, err
+		return receipt, found, false, err
 	}
-	receipt, err = a.settleIfInterrupted(r, principal, key, requestHash, canonical, receipt)
-	return receipt, true, err
+	if _, matches = a.receiptHash(actionRunID(principal, key), hashes, receipt.RequestHash); !matches {
+		return receipt, true, false, nil
+	}
+	receipt, err = a.settleIfInterrupted(r, principal, key, canonical, receipt)
+	return receipt, true, true, err
 }
 
 func (a *actionRuns) done(principal, key string) {

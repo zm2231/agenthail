@@ -99,7 +99,7 @@ func (c *Codex) streamTranscript(ctx context.Context, session *surface.Session, 
 			}
 			cutOff := meter.cutOff(record)
 			turn := meter.observe(record)
-			items := codexRecordItems(&session.CodexToolWindow, record, currentTurnID)
+			items := codexRecordItems(&session.CodexToolWindow, record, currentTurnID, codexSecretInFile(ctx, path, recordOffset))
 			effectiveTurnID := currentTurnID
 			for index := range items {
 				if effectiveTurnID != "" {

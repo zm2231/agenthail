@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/coordinator"
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/claudesurface/claudetest"
@@ -21,7 +22,7 @@ type desktopNotices struct {
 }
 
 func (n *desktopNotices) capture(f *coordinatorFixture) {
-	f.daemon.notifyDesktop = func(title, message, _, _, _ string, _ []surface.RequestAction) error {
+	f.daemon.notifyDesktop = func(title, message, _, _, _ string, _ notify.Buttons) error {
 		n.mu.Lock()
 		defer n.mu.Unlock()
 		n.shown = append(n.shown, title+": "+message)

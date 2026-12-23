@@ -82,7 +82,7 @@ func (d *Daemon) deliverTurnCompleted(ctx context.Context, notice turnCompletedN
 	desktop := make(chan struct{})
 	go func() {
 		defer close(desktop)
-		if err := d.notifyDesktop(notice.titles.desktop, notice.desktop, sessionID, "", notice.requestID, notice.actions); err != nil {
+		if err := d.notifyDesktop(notice.titles.desktop, notice.desktop, sessionID, "", notice.requestID, notice.buttons); err != nil {
 			d.log.Printf("desktop notification: %s", err)
 		}
 	}()

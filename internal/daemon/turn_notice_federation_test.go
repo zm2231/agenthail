@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/hosts"
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/testkit"
@@ -96,10 +97,10 @@ type mirroredNotices struct {
 
 func recordDesktop(d *Daemon) *mirroredNotices {
 	recorded := &mirroredNotices{}
-	d.notifyDesktop = func(_, message, _, _, requestID string, actions []surface.RequestAction) error {
+	d.notifyDesktop = func(_, message, _, _, requestID string, actions notify.Buttons) error {
 		recorded.mu.Lock()
 		defer recorded.mu.Unlock()
-		recorded.notices = append(recorded.notices, requestPush{message, requestID, actions})
+		recorded.notices = append(recorded.notices, requestPush{message, requestID, actions.Actions, actions.NoReply})
 		return nil
 	}
 	return recorded
@@ -113,7 +114,7 @@ func (n *mirroredNotices) list() []requestPush {
 
 // withoutDesktop is a Linux host: it has no desktop notifications to raise.
 func withoutDesktop(d *Daemon) {
-	d.notifyDesktop = func(string, string, string, string, string, []surface.RequestAction) error {
+	d.notifyDesktop = func(string, string, string, string, string, notify.Buttons) error {
 		return errors.New("desktop notifications are not supported on linux")
 	}
 }

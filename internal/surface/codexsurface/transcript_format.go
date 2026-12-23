@@ -64,7 +64,7 @@ func (codexTranscript) ReadSpan(ctx context.Context, file *os.File, span transcr
 			currentTurnID = turnID
 		}
 		s.turnIDs[index] = currentTurnID
-		s.placed[index] = codexPlaceItems(s.placed, callRecords, index, record, codexRecordItems(&window, record, currentTurnID))
+		s.placed[index] = codexPlaceItems(s.placed, callRecords, index, record, codexRecordItems(&window, record, currentTurnID, codexSecretBefore(ctx, file, recordOffset)))
 		if projection.consume(record, s.placed[index], currentTurnID) {
 			codexForgetInput(&window, record, s.placed[index])
 			s.skipResponseUsers[index] = true

@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -139,7 +140,7 @@ func (d *Daemon) noticeStoppedGoal(ctx context.Context, session surface.Session,
 }
 
 func (d *Daemon) notifyStoppedGoal(ctx context.Context, sessionID, key string, message personMessage) {
-	if err := d.notifyDesktop("Agenthail", message.desktop, sessionID, "agenthail-"+key, "", nil); err != nil {
+	if err := d.notifyDesktop("Agenthail", message.desktop, sessionID, "agenthail-"+key, "", notify.Buttons{}); err != nil {
 		d.log.Printf("desktop notification: %s", err)
 	}
 	notifyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)

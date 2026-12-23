@@ -48,8 +48,9 @@ func (a *App) cmdRequests(args []string) error {
 // names: allow, always, deny, or for a question its answer.
 func (a *App) cmdAnswer(args []string) error {
 	positional := stripFlags(args)
-	usage := fmt.Errorf(`usage: agenthail answer <target> <allow|always|deny|never|stop|"answer"> [--request <id>] [--reason "text"] [--answers '{"question":"answer"}'] [--json]`)
-	if len(positional) < 1 || len(positional) > 2 || (len(positional) == 1 && flagVal(args, "--answers") == "") {
+	usage := fmt.Errorf(`usage: agenthail answer <target> <allow|always|deny|never|stop|"answer"> [--request <id>] [--reason "text"] [--answers '{"question":"answer"}'] [--json]
+a question that asks for a secret takes no answer here: it is asked for, or read from stdin`)
+	if len(positional) < 1 || len(positional) > 2 {
 		return usage
 	}
 	ctx, cancel, err := a.timedContext(args, controlCommandTimeout)
@@ -68,7 +69,11 @@ func (a *App) cmdAnswer(args []string) error {
 	if err := a.answerScope(ctx, sess, remote, reply); err != nil {
 		return err
 	}
+	unanswered := len(positional) == 1 && flagVal(args, "--answers") == ""
 	if requestID := flagVal(args, "--request"); strings.HasPrefix(requestID, turnWaitRequestPrefix) {
+		if unanswered {
+			return usage
+		}
 		if reply == "snooze" {
 			return a.snoozeWait(ctx, positional[0], requestID, flagVal(args, "--minutes"), flagVal(args, "--until"), hasFlag(args, "--json"))
 		}
@@ -82,9 +87,21 @@ func (a *App) cmdAnswer(args []string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", label, err)
 	}
+	if unanswered && len(secretQuestions(request)) == 0 {
+		return usage
+	}
 	decision, err := requestDecision(request, reply, flagVal(args, "--answers"), flagVal(args, "--reason"))
 	if err != nil {
 		return err
+	}
+	if len(secretQuestions(request)) > 0 {
+		if err := addSecretAnswers(request, &decision); err != nil {
+			return err
+		}
+		if ctx, cancel, err = a.timedContext(args, controlCommandTimeout); err != nil {
+			return err
+		}
+		defer cancel()
 	}
 	outcome, err := a.respond(ctx, positional[0], request.ID, decision)
 	if errors.Is(err, surface.ErrRequestStale) {
@@ -446,6 +463,9 @@ func printRequest(request surface.Request) {
 	}
 	for _, question := range request.Questions {
 		fmt.Printf("  %s\n", question.Question)
+		if question.Secret != nil && *question.Secret {
+			fmt.Println("    secret: run agenthail answer without the answer; it is asked for, or read from stdin")
+		}
 		for i, option := range question.Options {
 			fmt.Printf("    %d. %s  %s\n", i+1, option.Label, option.Description)
 		}

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/daemonapi"
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -312,7 +313,7 @@ func parityDaemon(t *testing.T, setup func(*testing.T, *Daemon, *registry.Regist
 	d, r, fake, _, _ := daemonFixture(t)
 	fake.caps = surface.Capabilities{Send: true, Steer: true, Interrupt: true, Compact: true, Goal: true, Model: true, PermissionMode: true, Commands: true, Attach: true}
 	d.Surfaces = []surface.Surface{paritySurface{daemonSurface: fake}}
-	d.notifyDesktop = func(string, string, string, string, string, []surface.RequestAction) error { return nil }
+	d.notifyDesktop = func(string, string, string, string, string, notify.Buttons) error { return nil }
 	if _, err := r.WriteDB().Exec(`INSERT INTO asks(id,session_id,origin,title,questions_json,routed_to,routed_at_ms,route_json,state,created_at_ms,ref,wait_kind,answerable,announced_at_ms) VALUES('ask-r1','to','permission','Needs your approval','[]','person',1,'[]','open',1,'r1','approval',1,1)`); err != nil {
 		t.Fatal(err)
 	}

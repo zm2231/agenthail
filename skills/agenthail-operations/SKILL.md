@@ -362,6 +362,8 @@ The session runs in Agenthail's Claude host, which needs the daemon running. It
 has no Remote Control. A tool its permission mode does not allow, and every
 question it asks, waits for an answer: `agenthail requests <target>` lists them
 and `agenthail answer <target> allow|always|deny|never|stop|"answer"` answers the oldest; `never` and `stop` only where the request offers them.
+A question that asks for a secret takes no answer on the command line: run
+`agenthail answer <target>` and type it at the hidden prompt, or pipe it in.
 An MCP server's request for input (kind `input`) is answered with
 `agenthail answer <target> allow --answers '{"field":value}'`, `allow` alone
 for a link the person opened, or `deny`.

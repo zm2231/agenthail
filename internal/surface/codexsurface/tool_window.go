@@ -13,7 +13,7 @@ import (
 // codexRecordItems serves one transcript record in order. The window joins a
 // tool call, the actions Codex records while it runs and its output into one
 // row, and turns a command that outlived its call into a task notice.
-func codexRecordItems(window *surface.CodexToolWindow, record map[string]any, turnID string) []surface.TimelineItem {
+func codexRecordItems(window *surface.CodexToolWindow, record map[string]any, turnID string, secretBefore codexCallSecret) []surface.TimelineItem {
 	payload, _ := record["payload"].(map[string]any)
 	if codexRecordStartsTurn(record) {
 		window.Known = true
@@ -45,6 +45,7 @@ func codexRecordItems(window *surface.CodexToolWindow, record map[string]any, tu
 	case "function_call", "custom_tool_call":
 		codexOpenCall(window, record, items[0], turnID)
 	case "function_call_output", "custom_tool_call_output":
+		codexWithholdAnswer(window, &items[0], secretBefore)
 		if index := slices.IndexFunc(window.Open, func(call surface.CodexOpenCall) bool { return call.CallID == items[0].CallID }); index >= 0 {
 			return codexCallOutput(window, index, items)
 		}
@@ -129,7 +130,7 @@ func codexUserMessageText(content any) string {
 
 func codexOpenCall(window *surface.CodexToolWindow, record map[string]any, item surface.TimelineItem, turnID string) {
 	payload, _ := record["payload"].(map[string]any)
-	call := surface.CodexOpenCall{CallID: item.CallID, CallKey: codexTranscriptItemKey(record, item, 0), TurnID: turnID, At: transcript.String(record, "timestamp"), Tools: []string{item.Title}}
+	call := surface.CodexOpenCall{CallID: item.CallID, CallKey: codexTranscriptItemKey(record, item, 0), TurnID: turnID, At: transcript.String(record, "timestamp"), Tools: []string{item.Title}, Secret: codexQuestionSecret(payload)}
 	if calls, ok := codexCodeModeScript(payload); ok {
 		call.Tools = nil
 		for _, script := range calls {

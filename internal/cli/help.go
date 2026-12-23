@@ -105,7 +105,7 @@ Session commands:
                                  Get or set the permission mode of a session the Claude host runs
   requests <target> [--json] [--timeout 30s]
                                  List the tool approvals and questions a session waits on you for
-  answer <target> <allow|always|deny|never|stop|"answer"> [--request id] [--reason text] [--answers json]
+  answer <target> [allow|always|deny|never|stop|"answer"] [--request id] [--reason text] [--answers json]
       [--json] [--timeout 30s]
                                  Answer the oldest open request, or the one --request names
   answer <worker> snooze --request turn:<id> [--minutes N | --until <kind>:<target>]

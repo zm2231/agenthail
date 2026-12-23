@@ -402,7 +402,8 @@ func (d *Daemon) denyForThePerson(ctx context.Context, session *surface.Session,
 		d.observeAfterAnswer(adapter, session)
 		return staleRequest()
 	}
-	_, err = d.applyPermission(ctx, adapter, responder, session, ask, surface.Decision{Behavior: "deny", Message: dismissedDenial}, registry.AskToPerson, actor)
+	decision := surface.Decision{Behavior: "deny", Message: dismissedDenial}
+	_, err = d.applyPermission(ctx, adapter, responder, session, ask, decision, askAnswer(decision), registry.AskToPerson, actor)
 	return err
 }
 

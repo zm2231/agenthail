@@ -30,7 +30,8 @@ type RequestAction struct {
 // request offers them, deny, and a reply that denies it with the person's
 // message unless the provider takes no reason with a denial. A question that is the
 // request's only question and takes one answer gets a reply that answers it
-// in the person's own words, after one button per option. A
+// in the person's own words, after one button per option, unless the answer is
+// secret: a notification shows what is typed into it. A
 // notification answer carries one choice or one line of text, so several
 // questions, or one that takes several answers, are answered in the app and
 // get none. An MCP server's request is declined from a notification, and a
@@ -75,7 +76,7 @@ func (r Request) Actions() []RequestAction {
 			actions = append(actions, RequestAction{ID: option.ID, Title: actionTitle(option.Label)})
 		}
 	}
-	if r.OptionsOnly {
+	if r.OptionsOnly || r.HidesAnswer(question) {
 		return actions
 	}
 	return append(actions, RequestAction{ID: "reply", Title: "Reply…"})

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -20,7 +21,7 @@ func goalSweepFixture(t *testing.T) (noticeFixture, *goalRelaySurface, *atomic.I
 	f.d.Surfaces = []surface.Surface{goals}
 	f.d.discoverCatalog(context.Background())
 	var desktop atomic.Int32
-	f.d.notifyDesktop = func(_, _, sessionID, _, _ string, _ []surface.RequestAction) error {
+	f.d.notifyDesktop = func(_, _, sessionID, _, _ string, _ notify.Buttons) error {
 		if sessionID == f.worker.ID {
 			desktop.Add(1)
 		}
@@ -108,7 +109,7 @@ func TestANoticeThatFailsToQueueIsQueuedOnTheNextSweep(t *testing.T) {
 	}
 	f.d.discoverCatalog(context.Background())
 	var desktop atomic.Int32
-	f.d.notifyDesktop = func(_, _, sessionID, _, _ string, _ []surface.RequestAction) error {
+	f.d.notifyDesktop = func(_, _, sessionID, _, _ string, _ notify.Buttons) error {
 		if sessionID == loner.ID {
 			desktop.Add(1)
 		}
@@ -150,7 +151,7 @@ func TestAStopWhoseNoticeWasQueuedButWhosePersonWasNotIsToldToThePersonAfterARes
 	key := goalStopNoticeKey(f.worker.ID, goals.goal)
 	restarted := newTestDaemon(t, f.reg, f.d.Surfaces)
 	restarted.notifyDesktop = f.d.notifyDesktop
-	f.d.notifyDesktop = func(string, string, string, string, string, []surface.RequestAction) error {
+	f.d.notifyDesktop = func(string, string, string, string, string, notify.Buttons) error {
 		panic("the daemon stopped before telling the person")
 	}
 	func() {

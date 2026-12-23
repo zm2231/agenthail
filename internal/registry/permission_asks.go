@@ -179,6 +179,24 @@ func waitingOf(open []Ask) *surface.Waiting {
 	return waiting
 }
 
+func (r *Registry) ReopenUndeliveredAnswers(before, now time.Time) ([]string, error) {
+	rows, err := r.db.Query(`UPDATE asks SET state=?,answer_json='',answered_by='',answered_via='',answered_at_ms=0,announced_at_ms=0,routed_at_ms=?
+ WHERE origin=? AND state=? AND applied_at_ms=0 AND answered_at_ms<? RETURNING id`, AskOpen, now.UnixMilli(), AskOriginPermission, AskAnswered, before.UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var reopened []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		reopened = append(reopened, id)
+	}
+	return reopened, rows.Err()
+}
+
 func (r *Registry) MarkAskAnnounced(id string, at time.Time) error {
 	_, err := r.db.Exec(`UPDATE asks SET announced_at_ms=? WHERE id=? AND announced_at_ms=0`, at.UnixMilli(), id)
 	return err
