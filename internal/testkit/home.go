@@ -25,9 +25,9 @@ const (
 // or Codex state, and a killed binary's leftovers sit in one marked folder.
 // It also drops the Claude configuration directory and every variable an agent
 // session sets for its children: with them, a fixture writes into the real
-// configuration directory and takes the enclosing session as its caller. Go's
-// caches stay where they were, or a test that runs the go command downloads
-// every module again.
+// configuration directory and takes the enclosing session as its caller. It
+// drops GOTMPDIR because t.TempDir prefers it to TMPDIR. Go's caches stay where
+// they were, or a test that runs the go command downloads every module again.
 func RunInOwnHome(run func() int) int {
 	if err := keepGoEnv(); err != nil {
 		fmt.Fprintf(os.Stderr, "FAIL: keep the go command's caches: %v\n", err)
@@ -55,7 +55,7 @@ func RunInOwnHome(run func() int) int {
 	}
 	os.Setenv("TMPDIR", tmp)
 	stopGitAt(tmp, base)
-	for _, name := range []string{"CODEX_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"} {
+	for _, name := range []string{"GOTMPDIR", "CODEX_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"} {
 		os.Unsetenv(name)
 	}
 	clearAgentEnv()
