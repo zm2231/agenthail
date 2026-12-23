@@ -346,14 +346,22 @@ pub fn requested_needs(s: &mut App, focused: Option<Target>) {
         let target = Target::Session(id.clone());
         let open: Vec<&feed::catalog::OpenRequest> = requests.iter().filter(|r| !s.is_settled(&r.id)).collect();
         let held = |r: &feed::catalog::OpenRequest| open.iter().any(|o| o.id == r.id);
-        let approved = match need_acts::first_for(s, id).map(|d| d.requests.iter().filter(|r| r.kind != "ask").collect::<Vec<_>>()).filter(|p| !p.is_empty()) {
+        let listed = need_acts::first_for(s, id);
+        let approved = match listed.map(|d| d.requests.iter().filter(|r| r.kind == "approval").collect::<Vec<_>>()).filter(|p| !p.is_empty()) {
             Some(permissions) => permissions.into_iter().all(held),
-            None => open.iter().any(|r| r.kind != "ask"),
+            None => open.iter().any(|r| r.kind == "approval"),
         };
         if !approved {
             needs.retain(|x| x.target != target || x.kind != NeedKind::Approval);
         }
-        match s.ov.d.request_need(id, &open) {
+        let questioned = needs.iter().any(|x| x.target == target && x.kind == NeedKind::Question);
+        let for_you = |r: &feed::catalog::OpenRequest| r.kind == "ask" || r.kind != "approval" && listed.map_or(questioned, |d| d.requests.iter().any(|l| l.id == r.id));
+        let asked: Vec<&feed::catalog::OpenRequest> = open.iter().copied().filter(|r| r.replaced_by.is_empty() && for_you(r)).collect();
+        let unmoved = !asked.is_empty() && asked.iter().all(|r| r.kind != "ask") && listed.is_none_or(|d| !need_acts::stale(s, d));
+        if questioned && unmoved {
+            continue;
+        }
+        match s.ov.d.request_need(id, &asked) {
             Some(n) => {
                 needs.retain(|x| x.target != target || matches!(x.kind, NeedKind::Stopped | NeedKind::Approval));
                 if !needs.iter().any(|x| x.target == target) {

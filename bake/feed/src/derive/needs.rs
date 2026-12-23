@@ -361,7 +361,7 @@ impl World {
 
     pub fn request_need(&self, session: &str, open: &[&crate::catalog::OpenRequest]) -> Option<Need> {
         let x = self.session(session).filter(|x| live(x))?;
-        let asks: Vec<&&crate::catalog::OpenRequest> = open.iter().filter(|r| r.kind == "ask" && r.replaced_by.is_empty()).collect();
+        let asks: Vec<&&crate::catalog::OpenRequest> = open.iter().filter(|r| r.kind != "approval" && r.replaced_by.is_empty()).collect();
         let first = asks.first()?;
         let questions = asks.iter().map(|r| r.questions.as_ref().map_or(1, |q| q.len().max(1))).sum();
         let asked = first.questions.as_ref().and_then(|q| q.first()).map(|q| q.question.as_str());

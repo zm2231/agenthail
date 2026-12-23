@@ -1132,5 +1132,7 @@ fn send_answers_takes_words_typed_for_a_workers_question_in_the_lead_chat() {
     sent_the_words(&actions);
 }
 
+#[path = "question_stays_tests.rs"]
+mod question_stays;
 #[path = "secret_answer_tests.rs"]
 mod secret_answer;
