@@ -92,9 +92,13 @@ pub fn column() -> f32 {
 }
 
 pub fn scroll(page: El) -> El {
+    scroll_as("settings-scroll", true, page)
+}
+
+pub fn scroll_as(key: &str, to_the_end: bool, page: El) -> El {
     let above_the_crease = form::shape().fold.is_some_and(|fold| fold.across);
-    let under = if form::touch() && form::shape().keyboard == 0.0 && !above_the_crease { form::shape().safe[2] } else { 0.0 };
-    crate::shell::beside::scrolls_in::<Prefs>("settings-scroll", None, col().w_full().grow(1.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(col().w_full().px(gutter()).pt(24.0).pb(32.0 + under).child(page.w_full().max_w(column())))
+    let under = if to_the_end && form::touch() && form::shape().keyboard == 0.0 && !above_the_crease { form::shape().safe[2] } else { 0.0 };
+    crate::shell::beside::scrolls_in::<Prefs>(key, None, col().w_full().grow(1.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(col().w_full().px(gutter()).pt(24.0).pb(32.0 + under).child(page.w_full().max_w(column())))
 }
 
 pub fn button(label: impl Into<String>) -> Button {
@@ -127,7 +131,7 @@ pub fn section(title: &str, rows: Vec<El>, footer: Option<String>, k: &Kit) -> E
     }
     let mut out = col().w_full().gap(8.0);
     if !title.is_empty() {
-        out = out.child(text(title.to_string()).font(k.text(TITLE)).color(theme::ink()));
+        out = out.child(told(text(title.to_string()).font(k.text(TITLE)).color(theme::ink())));
     }
     out = out.child(card);
     if let Some(footer) = footer {

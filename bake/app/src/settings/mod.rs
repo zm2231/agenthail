@@ -152,7 +152,7 @@ pub struct Prefs {
 
 impl crate::shell::keep::Screen for Prefs {
     fn screen(&self) -> String {
-        String::new()
+        self.handoffs.shown.page.as_ref().map(|page| format!("{page:?}")).unwrap_or_default()
     }
 }
 
@@ -797,7 +797,7 @@ fn window(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
             None => parts::page().child(parts::reading("settings", &k)),
             Some(_) => parts::page(),
         },
-        overview::TAB | phone::ALERTS | phone::TEXT_SIZE | phone::COMPUTERS if agenthail_ui::form::touch() => phone::page(s, &k),
+        overview::TAB | handoffs::TAB | phone::ALERTS | phone::TEXT_SIZE | phone::COMPUTERS if agenthail_ui::form::touch() => phone::page(s, &k),
         overview::TAB => overview::page(s, &k),
         CLAUDE_TAB => claude::page(s, &mut layer, &k),
         signin::TAB => signin::pages(s, &mut layer, &k),
@@ -808,7 +808,11 @@ fn window(s: &Prefs, cx: &mut Cx<Prefs>) -> El {
         _ => general_pages(s, &mut layer, &k),
     };
     if agenthail_ui::form::touch() {
-        return rune_kit::root(touch::frame(s, cx, page, &k), layer);
+        let form = phone::messages::form(s, &mut layer, &k);
+        if s.tab == handoffs::TAB {
+            phone::messages::sheets(s, &mut layer, &k);
+        }
+        return rune_kit::root(touch::frame(s, cx, page, form, &k), layer);
     }
     let content = col().grow(1.0).min_w(0.0).h_full().fill(theme::ground()).children(unfollowed(s, &k)).child(parts::scroll(page));
     let body = row().w_full().h_full().child(tab_list(s, cx.titlebar_inset() > 0.0, &k)).child(content);

@@ -18,6 +18,8 @@ pub struct Outcome {
     pub label: String,
     pub target: String,
     pub route: String,
+    pub from: Option<String>,
+    pub failed: bool,
     pub detail: Option<String>,
     pub problem: Option<String>,
     pub tone: Tone,
@@ -268,6 +270,8 @@ pub fn outcomes(history: &[Entry]) -> Vec<Outcome> {
         };
         out.push(Outcome {
             id: e.id,
+            from: e.source().map(who),
+            failed: evidence == "failed",
             label: title.to_string(),
             target,
             route,

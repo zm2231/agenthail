@@ -1,6 +1,7 @@
 mod alerts;
 mod apps;
 mod computers;
+pub mod messages;
 mod text_size;
 
 use rune::{El, Icon};
@@ -80,6 +81,7 @@ pub fn page(s: &Prefs, k: &Kit) -> El {
         TEXT_SIZE => text_size::page(s, k),
         COMPUTERS => computers::page(s, k),
         overview::TAB => apps::page(s, k),
+        handoffs::TAB => messages::page(s, k),
         _ => parts::page(),
     }
 }

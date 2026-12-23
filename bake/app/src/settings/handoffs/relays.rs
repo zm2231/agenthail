@@ -10,7 +10,7 @@ use agenthail_ui::theme::{self, BODY, META};
 
 const NO_WORDS: &str = "Say which words to look for.";
 
-fn add(s: &mut Prefs) {
+pub fn add(s: &mut Prefs) {
     let d = draft(s);
     if let Some(p) = d.problem().or(words_missing(&s.handoffs.relay_rule, &s.handoffs.relay_pattern)) {
         return note(s, Section::Relays, Some(p));
@@ -20,7 +20,7 @@ fn add(s: &mut Prefs) {
     }
 }
 
-fn start_edit(s: &mut Prefs, r: &Relay) {
+pub fn start_edit(s: &mut Prefs, r: &Relay) {
     let e = r.edit();
     let (rule, words) = rule_of(&e.pattern);
     let f = &mut s.handoffs;
@@ -39,8 +39,9 @@ fn start_edit(s: &mut Prefs, r: &Relay) {
     edited(s, Section::RelayRows);
 }
 
-fn stop_edit(s: &mut Prefs) {
+pub fn stop_edit(s: &mut Prefs) {
     s.handoffs.editing = None;
+    s.handoffs.shown.page = None;
     s.handoffs.chosen.remove(&Who::EditTo);
     super::forget(s);
     edited(s, Section::RelayRows);
@@ -56,7 +57,7 @@ fn edit_draft(s: &Prefs) -> RelayEdit {
     RelayEdit { to: super::sent(s, Who::EditTo), pattern: rule_pattern(&f.edit_rule, &f.edit_pattern.text, kept), handoff: f.edit_handoff.clone(), once: f.edit_once }
 }
 
-fn save_edit(s: &mut Prefs) {
+pub fn save_edit(s: &mut Prefs) {
     let Some(was) = s.handoffs.editing.clone() else { return stop_edit(s) };
     let e = edit_draft(s);
     if let Some(p) = e.problem(&was.from).or(words_missing(&s.handoffs.edit_rule, &s.handoffs.edit_pattern)) {
@@ -66,6 +67,22 @@ fn save_edit(s: &mut Prefs) {
     if !busy(s) {
         change(s, Section::RelayRows, format!("relay-edit-{}", was.id), move |c| c.relay_edit(body));
     }
+}
+
+pub fn ready(s: &Prefs) -> bool {
+    draft(s).problem().is_none() && words_missing(&s.handoffs.relay_rule, &s.handoffs.relay_pattern).is_none()
+}
+
+pub fn pause(s: &mut Prefs, id: i64, paused: bool) {
+    if paused {
+        change(s, Section::RelayRows, format!("relay-pause-{id}"), move |c| c.relay_pause(id));
+    } else {
+        change(s, Section::RelayRows, format!("relay-resume-{id}"), move |c| c.relay_resume(id));
+    }
+}
+
+pub fn delete(s: &mut Prefs, id: i64) {
+    change(s, Section::RelayRows, format!("relay-remove-{id}"), move |c| c.relay_remove(id));
 }
 
 fn ghost(label: &str, key: String, off: bool, press: impl Fn(&mut Prefs) + 'static, k: &Kit) -> El {
@@ -128,20 +145,14 @@ fn relay(s: &Prefs, r: &Relay, now: OffsetDateTime, off: bool, k: &Kit) -> El {
         let (label, action) = if r.paused { ("Resume", "resume") } else { ("Pause", "pause") };
         let key = format!("relay-{action}-{id}");
         let paused = r.paused;
-        buttons = buttons.child(ghost(label, key.clone(), off || saving(s, &key), move |s| {
-            if paused {
-                change(s, Section::RelayRows, format!("relay-resume-{id}"), move |c| c.relay_resume(id));
-            } else {
-                change(s, Section::RelayRows, format!("relay-pause-{id}"), move |c| c.relay_pause(id));
-            }
-        }, k));
+        buttons = buttons.child(ghost(label, key.clone(), off || saving(s, &key), move |s| pause(s, id, !paused), k));
         if s.handoffs.editing.as_ref().is_none_or(|e| e.id != id) {
             let r = r.clone();
             buttons = buttons.child(ghost("Edit", format!("relay-edit-{id}"), off, move |s| start_edit(s, &r), k));
         }
     }
     let key = format!("relay-remove-{id}");
-    buttons = buttons.child(remove(&key, off || saving(s, &key), move |s| change(s, Section::RelayRows, format!("relay-remove-{id}"), move |c| c.relay_remove(id)), k));
+    buttons = buttons.child(remove(&key, off || saving(s, &key), move |s| delete(s, id), k));
     parts::beside(words, buttons)
 }
 
@@ -183,7 +194,6 @@ pub fn section(s: &Prefs, h: &Handoffs, off: bool, layer: &mut Vec<El>, k: &Kit)
         edited(s, Section::Relays);
     }, k), k));
     rows.extend(status(s, Section::Relays, k));
-    let ready = draft(s).problem().is_none() && words_missing(&f.relay_rule, &f.relay_pattern).is_none();
-    rows.push(row().w_full().px(16.0).py(12.0).child(col().grow(1.0)).child(small("Add handoff", "relay-add", off || !ready, add, k)));
+    rows.push(row().w_full().px(16.0).py(12.0).child(col().grow(1.0)).child(small("Add handoff", "relay-add", off || !ready(s), add, k)));
     parts::section(&format!("Automatic handoffs · {}", h.relays.len()), rows, Some("When one chat finishes a reply you chose, Agenthail sends that reply to another.".into()), k)
 }

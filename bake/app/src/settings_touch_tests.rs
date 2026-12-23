@@ -350,12 +350,16 @@ fn every_settings_page_fits_every_phone_width_with_controls_big_enough_for_a_fin
         for i in pages(&rt) {
             show(&mut rt, i);
             found.append(&mut faults(&mut rt, &format!("page {i}"), size));
-            if let Some(edit) = rt.elements().into_iter().find(|e| !e.exiting && e.role == "button" && e.label.as_deref() == Some("Edit")).filter(|e| !shown(&rt, "settings-relay-edit-cancel") && e.rect[1] > 60.0) {
-                rt.pointer_down(edit.rect[0] + 10.0, edit.rect[1] + 10.0);
-                rt.pointer_up(edit.rect[0] + 10.0, edit.rect[1] + 10.0);
-                settle(&mut rt);
-                assert!(shown(&rt, "settings-relay-edit-cancel"), "the handoff opens for editing");
-                found.append(&mut faults(&mut rt, "editing a handoff", size));
+            if i == 4 {
+                for (open, field) in [("settings-relay-new", "settings-relay-to"), ("settings-channel-new", "settings-channel-name"), ("settings-channel-launch", "settings-channel-member")] {
+                    rt.update(move |_, tx| tx.scroll_into_view(open));
+                    settle(&mut rt);
+                    press(&mut rt, open);
+                    assert!(shown(&rt, field), "{open} opens its form");
+                    found.append(&mut faults(&mut rt, open, size));
+                    press(&mut rt, "settings-form-back");
+                    assert!(!shown(&rt, field) && rt.state.tab == 4);
+                }
             }
         }
     }
@@ -1111,3 +1115,5 @@ mod phone;
 
 #[path = "phone_settings_state_tests.rs"]
 mod state;
+#[path = "phone_messages_tests.rs"]
+mod messages;

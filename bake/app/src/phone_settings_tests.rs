@@ -53,7 +53,7 @@ fn ago(minutes: i64) -> String {
 fn day_to_day(path: &str) -> Option<serde_json::Value> {
     let queued = |id: i64, to: &str, message: &str, status: &str, error: &str| json!({"id": id, "sessionId": format!("s{id}"), "target": to, "message": message, "status": status, "queuedAt": ago(id * 7), "author": "person", "lastError": error, "heldBy": if status == "pending" { "busy" } else { "" }, "evidence": if status == "dead" { "failed" } else { "" }});
     let relay = |id: i64, from: &str, to: &str, paused: bool| json!({"handoff": "turn_complete", "id": id, "from": from, "to": to, "pattern": ".*", "state": if paused { "paused" } else { "active" }, "active": true, "paused": paused, "fireCount": id * 3, "lastFiredAt": ago(id * 31)});
-    let sent = |id: i64, to: &str, message: &str, error: Option<&str>| json!({"id": id, "createdAt": ago(id * 11), "kind": if error.is_some() { "failed" } else { "delivered" }, "sessionId": format!("s{id}"), "target": to, "source": "person", "message": message, "error": error, "evidence": if error.is_some() { "failed" } else { "submitted" }});
+    let sent = |id: i64, to: &str, message: &str, error: Option<&str>| json!({"id": id, "createdAt": ago(id * 11), "kind": if error.is_some() { "failed" } else { "delivered" }, "sessionId": format!("s{id}"), "target": to, "source": "agenthail-person", "message": message, "error": error, "evidence": if error.is_some() { "failed" } else { "submitted" }});
     let meter = |label: &str, percent: i64, hours: i64| json!({"provider": "claude", "kind": label, "label": label, "percent": percent, "severity": if percent > 90 { "critical" } else if percent > 60 { "warning" } else { "ok" }, "resetsAt": ago(-hours * 60), "asOf": ago(2)});
     let account = |id: &str, label: &str, five: i64, week: i64, routed: bool| json!({"id": id, "provider": "claude", "label": label, "status": "active", "preferred": routed, "routed": routed, "meters": [meter("Claude 5h", five, 3), meter("Claude week", week, 71)]});
     let action = |name: &str, default: &str, detail: &str| json!({"name": name, "default": default, "detail": detail});
@@ -350,17 +350,48 @@ fn settings_shot_moving() {
         reshape(&mut rt, to);
         shots.take(&mut rt, to.size(), &format!("{tag}-2-after"));
     }
+}
+
+fn forms(shots: &mut Shots, tag: &str) {
     for screen in Screen::ALL {
+        let keyboard = if matches!(screen, Screen::Cover) { 300.0 } else { 335.0 };
+        for (open, field, name) in [("settings-relay-new", "settings-relay-to", "new-handoff"), ("settings-channel-new", "settings-channel-name", "new-channel"), ("settings-channel-launch", "settings-channel-member", "channel")] {
+            let mut rt = fresh(screen, true);
+            waited(&mut rt);
+            at_page(&mut rt, 4);
+            rt.update(move |_, tx| tx.scroll_into_view(open));
+            settle(&mut rt);
+            press(&mut rt, open);
+            shots.take(&mut rt, screen.size(), &format!("{name}-{tag}-{}", screen.name()));
+            rt.update(move |_, tx| tx.scroll_into_view(field));
+            settle(&mut rt);
+            press(&mut rt, field);
+            rt.set_keyboard_inset(keyboard);
+            settle(&mut rt);
+            shots.take(&mut rt, screen.size(), &format!("{name}-keyboard-{tag}-{}", screen.name()));
+        }
         let mut rt = fresh(screen, true);
         waited(&mut rt);
         at_page(&mut rt, 4);
-        rt.update(|_, tx| tx.scroll_into_view("settings-channel-name".to_string()));
+        rt.update(|_, tx| tx.scroll_into_view("settings-relay-more-1"));
         settle(&mut rt);
-        press(&mut rt, "settings-channel-name");
-        rt.set_keyboard_inset(if matches!(screen, Screen::Cover) { 300.0 } else { 335.0 });
-        settle(&mut rt);
-        shots.take(&mut rt, screen.size(), &format!("keyboard-{}", screen.name()));
+        shots.take(&mut rt, screen.size(), &format!("handoffs-{tag}-{}", screen.name()));
+        press(&mut rt, "settings-relay-more-1");
+        shots.take(&mut rt, screen.size(), &format!("handoff-more-{tag}-{}", screen.name()));
     }
+}
+
+#[test]
+fn settings_shot_forms() {
+    let Some(mut shots) = part("settings_shot_forms", Permission::Allowed) else { return };
+    forms(&mut shots, "normal");
+}
+
+#[test]
+fn settings_shot_forms_largest() {
+    let Some(mut shots) = part("settings_shot_forms_largest", Permission::Allowed) else { return };
+    crate::look::hold_text_scale(Some(1.6));
+    forms(&mut shots, "largest");
 }
 
 #[test]
