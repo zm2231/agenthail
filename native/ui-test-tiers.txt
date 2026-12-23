@@ -1,7 +1,7 @@
 # Every iOS UI test, once, with the tier that runs it. scripts/ios-ui-tests.sh check fails on a test missing here.
 # smoke: every pull request that changes the iOS app. main: also every push to main, and pull requests that
-# change transcript or test-harness paths. nightly: also every night. The ui-all label runs every tier.
-# live: only under cmd/ios-live-harness, in the iOS live nightly run, never in the tiers above.
+# change transcript or test-harness paths. nightly: only with the ui-all label, which runs every tier.
+# live: only under cmd/ios-live-harness, started by hand, never in the tiers above.
 # A third field, alone, marks a test that measures renders or timing: CI runs it by itself after the
 # tests that share the CPU across parallel simulators. Mark every new test that counts renders, times
 # something, or asserts where moving content is after a wait.
