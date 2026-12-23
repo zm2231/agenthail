@@ -96,6 +96,30 @@ fn an_empty_chat_on_a_computer_that_cannot_be_reached_says_it_will_load_when_the
 }
 
 #[test]
+fn a_message_still_being_sent_again_reads_in_plain_ink_and_one_not_sent_in_red() {
+    if !isolated("phone_pages::chat::a_message_still_being_sent_again_reads_in_plain_ink_and_one_not_sent_in_red") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("chat-resending");
+    let mut rt = chat_open(&dir, Screen::Phone, Data::Busy, false, "a", Chat::Short);
+    let now = feed::composer::now_ms();
+    rt.update(move |s, _| s.unsent.add("a", feed::composer::Unsent { session: "a".into(), text: "Can you also check the sideways layout?".into(), key: "k1".into(), maybe_delivered: true, unanswered: true, sent_at: now, tries: 1, error: "the computer didn't answer".into(), ..Default::default() }));
+    settle(&mut rt);
+    let note = |rt: &Runtime<App>| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("composer-note")).and_then(|e| e.text.map(|t| (t, e.text_color)));
+    let (words, color) = note(&rt).expect("the note under the box shows");
+    assert!(words.contains("Sending again automatically"), "the note says it's sending again: {words}");
+    assert_eq!(color, Some(agenthail_ui::theme::ink2()), "a message still being sent isn't a failure, so it isn't red");
+    rt.update(|s, _| {
+        s.unsent.remove("a", "k1");
+        s.unsent.add("a", feed::composer::Unsent { session: "a".into(), text: "Can you also check the sideways layout?".into(), key: "k2".into(), maybe_delivered: false, tries: 3, error: "the computer didn't answer".into(), ..Default::default() });
+    });
+    settle(&mut rt);
+    let (_, color) = note(&rt).expect("the note under the box shows");
+    assert_eq!(color, Some(agenthail_ui::theme::fail()), "a message that wasn't sent is red");
+}
+
+#[test]
 fn on_touch_the_offline_bar_leaves_the_placeholder_plain() {
     if !isolated("phone_pages::chat::on_touch_the_offline_bar_leaves_the_placeholder_plain") {
         return;
