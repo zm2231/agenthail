@@ -430,7 +430,41 @@ fn your_move_on_a_phone_counts_what_the_sidebar_counts() {
     let labels: Vec<[f32; 4]> = rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Your move")).map(|e| e.rect).collect();
     assert_eq!(labels.len(), 1, "only the heading says Your move: {labels:?}");
     assert!(labels[0][1] + labels[0][3] <= row[1], "{labels:?} {row:?}");
+    let named = rt.elements().into_iter().any(|e| !e.exiting && e.text.as_deref() == Some("fe-project-page") && e.rect[1] >= row[1] && e.rect[1] + e.rect[3] <= row[1] + row[3] + 0.5);
+    assert!(named, "the row names the agent it's assigned to");
 }
+
+fn offline(rt: &mut Runtime<App>) {
+    rt.update(|s, _| {
+        s.fixtures = None;
+        s.snapshots = 3;
+        crate::ui::connect::down(s, feed::connect::Problem::NotRunning("http://127.0.0.1:7412".into()));
+    });
+    for _ in 0..10 {
+        rt.update(|s, _| {
+            s.ov.d.rows.insert("p1".into(), feed::derive::Rows::Unavailable);
+        });
+        rt.frame(DT);
+    }
+}
+
+#[test]
+fn work_that_never_loaded_says_so_beside_retry_while_the_bar_says_the_computer_is_offline() {
+    if !isolated("phone_pages::work_that_never_loaded_says_so_beside_retry_while_the_bar_says_the_computer_is_offline") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("phone-offline");
+    let mut rt = opened(&dir, PHONE, |rt| Screen::Phone.shape(rt), Data::Failed, false);
+    offline(&mut rt);
+    assert!(rt.presented("connect-bar").is_some(), "the bar says the computer can't be reached");
+    let row = rt.presented("work-failed").expect("the work section still offers Retry").0;
+    let words: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.rect[1] >= row[1] - 0.5 && e.rect[1] + e.rect[3] <= row[1] + row[3] + 0.5).filter_map(|e| e.text).collect();
+    assert!(words.iter().any(|t| t == "This project's work hasn't loaded."), "Retry says what it retries: {words:?}");
+    assert!(words.iter().any(|t| t == "Retry"), "{words:?}");
+    assert!(!words.iter().any(|t| t.starts_with("Couldn't")), "the bar already says why: {words:?}");
+}
+
 
 fn chat_items() -> Vec<feed::Item> {
     let long = "The cover keeps a column free beside the clock, so the page runs narrower at the top and widens below it. ".repeat(4);

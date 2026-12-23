@@ -27,10 +27,13 @@ pub fn phase_meter(phase: Option<usize>, now: rune::Color, _k: &Kit) -> El {
 
 pub fn work_row(s: &App, w: &Work, meter: bool, k: &Kit) -> El {
     let key = w.key();
-    let whose = s.ov.d.whose_move(w);
+    let mut whose = s.ov.d.whose_move(w);
     let mut step = ui::Step::of(s, w);
     if !meter && step.yours && !crate::over::overview::in_your_move(s, &w.project).contains(&key) {
         step.yours = false;
+        if w.assignee.as_deref() != Some(feed::ledger::PERSON) {
+            whose = s.ov.d.worker(w);
+        }
     }
     let yours = step.yours;
     let now = step.color();
