@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks which changes run the package, app and iPhone jobs, and that every file the package and app jobs' scripts name is one of their inputs.
+# Checks which changes run the package, app and iPhone jobs, and that every file the package and app jobs' scripts name, and every file with iPhone-only code, is one of their inputs.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -122,6 +122,11 @@ covered() {
 }
 covered package-inputs.txt package
 covered app-inputs.txt app-test app-build
+
+git -C "$ROOT" ls-files -- $(sed 's/^/:(glob)/' "$ROOT/scripts/iphone-inputs.txt") >"$WORK/covered"
+while read -r path; do
+	grep -qxF "$path" "$WORK/covered" || fail "$path has code only the iPhone build compiles, which scripts/iphone-inputs.txt does not name"
+done < <(git -C "$ROOT" grep -l 'target_os = "ios"' -- bake)
 
 [ "$failures" -eq 0 ] || exit 1
 echo "ci-inputs ok"

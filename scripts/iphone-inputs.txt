@@ -4,7 +4,13 @@ bake/*/Cargo.lock
 bake/*/Cargo.toml
 bake/app/build.rs
 bake/app/ios/**
+bake/app/src/cookie_store.rs
 bake/app/src/device/**
+bake/app/src/look.rs
+bake/app/src/pairing/mod.rs
+bake/app/src/views.rs
+bake/app/src/web.rs
+bake/feed/src/platform.rs
 bake/rust-toolchain.toml
 native/iOS/Assets.xcassets/**
 scripts/codesign-with-retry.sh
