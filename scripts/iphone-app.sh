@@ -89,6 +89,18 @@ bundle() {
 	plutil -lint "$plist" "$app/PrivacyInfo.xcprivacy" >/dev/null
 }
 
+entitlements_for() {
+	sed -e "s/TEAM_ID/$APPLE_TEAM_ID/g" -e "s/BUNDLE_ID/$IOS_BUNDLE_ID/g" "$ROOT/bake/app/ios/Agenthail.entitlements" >"$1"
+	plutil -lint "$1" >/dev/null
+}
+
+allows_keychain_groups() {
+	local profile="$1" entitlements="$2"
+	jq -en --argjson allowed "$(plutil -extract Entitlements.keychain-access-groups json -o - "$profile")" \
+		--argjson wanted "$(plutil -extract keychain-access-groups json -o - "$entitlements")" \
+		'$wanted | length > 0 and all(. as $group | any($allowed[]; . == $group or (endswith("*") and (.[:-1] as $prefix | $group | startswith($prefix)))))' >/dev/null
+}
+
 import_signing() {
 	: "${APPLE_TEAM_ID:?missing APPLE_TEAM_ID}"
 	: "${RUNNER_TEMP:?missing RUNNER_TEMP}"
@@ -122,8 +134,9 @@ import_signing() {
 	[ "$(value "$plist" Entitlements:beta-reports-active)" = true ] || fail "the profile can't be used for TestFlight"
 	[ "$(value "$plist" Entitlements:aps-environment)" = production ] || fail "the profile has no production notifications"
 	! value "$plist" ProvisionedDevices >/dev/null || fail "the profile lists devices; an App Store profile is required"
-	plutil -extract Entitlements.keychain-access-groups json -o - "$plist" |
-		grep -Fq -e "\"$APPLE_TEAM_ID.*\"" -e "\"$APPLE_TEAM_ID.$IOS_BUNDLE_ID.shared\"" || fail "the profile doesn't allow the shared Keychain group"
+	[ "$(value "$plist" Entitlements:com.apple.developer.team-identifier)" = "$APPLE_TEAM_ID" ] || fail "the profile's team entitlement is wrong"
+	entitlements_for "$RUNNER_TEMP/iphone-entitlements.plist"
+	allows_keychain_groups "$plist" "$RUNNER_TEMP/iphone-entitlements.plist" || fail "the profile doesn't allow every Keychain group the app uses"
 	[[ "$(plutil -extract ExpirationDate raw -o - "$plist")" > "$(date -u '+%Y-%m-%dT%H:%M:%SZ')" ]] || fail "the profile has expired"
 	for index in $(seq 0 $(($(plutil -extract DeveloperCertificates raw -o - "$plist") - 1))); do
 		certificate="$(plutil -extract "DeveloperCertificates.$index" raw -o - "$plist" | base64 --decode | shasum -a 1 | awk '{print toupper($1)}')"
@@ -138,7 +151,7 @@ import_signing() {
 clean() {
 	: "${RUNNER_TEMP:?missing RUNNER_TEMP}"
 	security delete-keychain "$RUNNER_TEMP/agenthail-iphone.keychain-db" 2>/dev/null || true
-	rm -f "$RUNNER_TEMP"/iphone-signing.p12 "$RUNNER_TEMP"/iphone.mobileprovision "$RUNNER_TEMP"/iphone-profile.plist "$RUNNER_TEMP"/iphone.identity
+	rm -f "$RUNNER_TEMP"/iphone-signing.p12 "$RUNNER_TEMP"/iphone.mobileprovision "$RUNNER_TEMP"/iphone-profile.plist "$RUNNER_TEMP"/iphone.identity "$RUNNER_TEMP"/iphone-entitlements.plist
 	if [ -n "${ASC_KEY_ID:-}" ]; then rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"; fi
 }
 
@@ -147,8 +160,7 @@ sign() {
 	: "${APPLE_TEAM_ID:?missing APPLE_TEAM_ID}"
 	: "${RUNNER_TEMP:?missing RUNNER_TEMP}"
 	entitlements="$RUNNER_TEMP/iphone-entitlements.plist"
-	sed -e "s/TEAM_ID/$APPLE_TEAM_ID/g" -e "s/BUNDLE_ID/$IOS_BUNDLE_ID/g" "$ROOT/bake/app/ios/Agenthail.entitlements" >"$entitlements"
-	plutil -lint "$entitlements" >/dev/null
+	entitlements_for "$entitlements"
 	cp "$RUNNER_TEMP/iphone.mobileprovision" "$app/embedded.mobileprovision"
 	chmod 644 "$app/embedded.mobileprovision"
 	"$ROOT/scripts/codesign-with-retry.sh" --force --sign "$(cat "$RUNNER_TEMP/iphone.identity")" --entitlements "$entitlements" --generate-entitlement-der "$app"
@@ -162,7 +174,7 @@ sign() {
 }
 
 verify() {
-	local ipa="$1" version="${2#v}" build="$3" inspect app plist signed shared family
+	local ipa="$1" version="${2#v}" build="$3" inspect app plist signed expected shared family
 	: "${APPLE_TEAM_ID:?missing APPLE_TEAM_ID}"
 	: "${RUNNER_TEMP:?missing RUNNER_TEMP}"
 	inspect="$(mktemp -d "$RUNNER_TEMP/iphone-inspect.XXXXXX")"
@@ -185,15 +197,14 @@ verify() {
 	"$ROOT/scripts/ios-release-plist-check.sh" "$app"
 	same "the binary's platform" "$(xcrun vtool -show-build "$app/Agenthail" | awk '$1 == "platform" {print $2}')" IOS
 	codesign --verify --deep --strict "$app"
-	signed="$inspect/entitlements.plist"
+	signed="$inspect/signed.plist"
+	expected="$inspect/expected.plist"
 	codesign -d --entitlements - --xml "$app" >"$signed" 2>/dev/null
-	[ "$(value "$signed" application-identifier)" = "$APPLE_TEAM_ID.$IOS_BUNDLE_ID" ] || fail "the signed app id is wrong"
-	[ "$(value "$signed" keychain-access-groups:0)" = "$APPLE_TEAM_ID.$IOS_BUNDLE_ID" ] || fail "the first Keychain group isn't the app's own"
-	[ "$(value "$signed" keychain-access-groups:1)" = "$shared" ] || fail "the second Keychain group isn't the shared one"
-	! value "$signed" keychain-access-groups:2 >/dev/null || fail "the app has a Keychain group it doesn't need"
-	same "aps-environment" "$(value "$signed" aps-environment)" production
-	same "get-task-allow" "$(value "$signed" get-task-allow)" false
-	same "beta-reports-active" "$(value "$signed" beta-reports-active)" true
+	entitlements_for "$expected"
+	[ "$(plutil -convert json -o - "$signed" | jq -S .)" = "$(plutil -convert json -o - "$expected" | jq -S .)" ] || fail "the signed entitlements aren't exactly the app's own"
+	cmp -s "$ROOT/bake/app/ios/PrivacyInfo.xcprivacy" "$app/PrivacyInfo.xcprivacy" || fail "the privacy manifest is missing or changed"
+	[ -s "$app/Assets.car" ] || fail "the icon assets are missing"
+	xcrun assetutil --info "$app/Assets.car" | jq -e 'any(.[]; .Name == "AppIcon")' >/dev/null || fail "the assets hold no app icon"
 	rm -rf "$inspect"
 }
 
