@@ -28,7 +28,8 @@ triple() {
 
 bundle() {
 	local kind="$1" app="$2" version="${3#v}" build="$4"
-	local target platform supported sdk_version plist icons binary minimum revision modified
+	local target platform supported sdk_version plist icons binary minimum revision modified entitlements
+	local -a link=()
 	target="$(triple "$kind")"
 	case "$kind" in
 	device) platform=iphoneos supported=iPhoneOS ;;
@@ -38,21 +39,25 @@ bundle() {
 	[[ "$build" =~ ^[0-9]+$ ]] || fail "'$build' is not a build number"
 	plist="$app/Info.plist"
 	minimum="$(value "$ROOT/bake/app/ios/Info.plist" MinimumOSVersion)"
-	revision="$(git -C "$ROOT" rev-parse HEAD)"
-	modified="$([ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no -- bake)" ] && echo false || echo true)"
+	revision="${AGENTHAIL_REVISION:-$(git -C "$ROOT" rev-parse HEAD)}"
+	modified="${AGENTHAIL_MODIFIED:-$([ -z "$(git -C "$ROOT" status --porcelain --untracked-files=no -- bake)" ] && echo false || echo true)}"
+	entitlements="$(mktemp -t iphone-entitlements)"
+	sed -e 's/TEAM_ID\.//' -e "s/BUNDLE_ID/$IOS_BUNDLE_ID/" "$ROOT/bake/app/ios/Agenthail.entitlements" >"$entitlements"
+	if [ "$kind" = simulator ]; then link=(-C "link-arg=-Wl,-sectcreate,__TEXT,__entitlements,$entitlements"); fi
 	(
 		cd "$ROOT/bake/app"
 		IPHONEOS_DEPLOYMENT_TARGET="$minimum" \
 			AGENTHAIL_RELEASE=true AGENTHAIL_VERSION="v$version" AGENTHAIL_REVISION="$revision" AGENTHAIL_MODIFIED="$modified" \
 			CARGO_PROFILE_RELEASE_DEBUG=line-tables-only CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed \
-			cargo build --release --locked --bin agenthail-rune --target "$target" >&2
+			cargo rustc --release --locked --bin agenthail-rune --target "$target" -- ${link[@]+"${link[@]}"} >&2
 	)
+	rm -f "$entitlements"
 	binary="$(target_dir)/$target/release/agenthail-rune"
 	test -x "$binary"
 
 	rm -rf "$app"
 	mkdir -p "$app"
-	cp "$binary" "$app/Agenthail"
+	xcrun strip -x -o "$app/Agenthail" "$binary"
 	cp "$ROOT/bake/app/ios/Info.plist" "$plist"
 	cp "$ROOT/bake/app/ios/PrivacyInfo.xcprivacy" "$app/PrivacyInfo.xcprivacy"
 	printf 'APPL????' >"$app/PkgInfo"
@@ -130,6 +135,13 @@ import_signing() {
 	printf '%s' "$ASC_KEY" | base64 --decode >"$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"
 }
 
+clean() {
+	: "${RUNNER_TEMP:?missing RUNNER_TEMP}"
+	security delete-keychain "$RUNNER_TEMP/agenthail-iphone.keychain-db" 2>/dev/null || true
+	rm -f "$RUNNER_TEMP"/iphone-signing.p12 "$RUNNER_TEMP"/iphone.mobileprovision "$RUNNER_TEMP"/iphone-profile.plist "$RUNNER_TEMP"/iphone.identity
+	if [ -n "${ASC_KEY_ID:-}" ]; then rm -f "$HOME/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8"; fi
+}
+
 sign() {
 	local app="$1" ipa="$2" entitlements stage
 	: "${APPLE_TEAM_ID:?missing APPLE_TEAM_ID}"
@@ -164,7 +176,8 @@ verify() {
 	same "the minimum iOS" "$(value "$plist" MinimumOSVersion)" 18.0
 	family="$(plutil -extract UIDeviceFamily json -o - "$plist")"
 	same "the device family" "$family" "[1,2]"
-	same "the icon" "$(value "$plist" CFBundleIconName)" AppIcon
+	same "the icon" "$(value "$plist" CFBundleIcons:CFBundlePrimaryIcon:CFBundleIconName)" AppIcon
+	same "the iPad icon" "$(value "$plist" CFBundleIcons~ipad:CFBundlePrimaryIcon:CFBundleIconName)" AppIcon
 	same "the encryption answer" "$(value "$plist" ITSAppUsesNonExemptEncryption)" false
 	same "the link scheme" "$(value "$plist" CFBundleURLTypes:0:CFBundleURLSchemes:0)" agenthail
 	[ "$(value "$plist" AgenthailKeychainGroup)" = "$shared" ] || fail "the Keychain group isn't the shared one"
@@ -226,13 +239,14 @@ launch() {
 case "${1:-}" in
 bundle) shift && bundle "$@" ;;
 import) import_signing ;;
+clean) clean ;;
 sign) shift && sign "$@" ;;
 verify) shift && verify "$@" ;;
 validate) shift && validate "$@" ;;
 dsyms) shift && dsyms "$@" ;;
 launch) shift && launch "$@" ;;
 *)
-	echo "usage: $0 bundle device|simulator APP VERSION BUILD | import | sign APP IPA | verify IPA VERSION BUILD | validate IPA | dsyms APP ZIP | launch APP iPhone|iPad SCREENSHOT" >&2
+	echo "usage: $0 bundle device|simulator APP VERSION BUILD | import | clean | sign APP IPA | verify IPA VERSION BUILD | validate IPA | dsyms APP ZIP | launch APP iPhone|iPad SCREENSHOT" >&2
 	exit 2
 	;;
 esac

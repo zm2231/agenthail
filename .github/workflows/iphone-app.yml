@@ -49,6 +49,14 @@ jobs:
           shared-key: iphone-app
       - name: Build the app for iPhone and iPad
         run: scripts/iphone-app.sh bundle device "$RUNNER_TEMP/Agenthail.app" "$VERSION" "$GITHUB_RUN_NUMBER"
+      - name: Package this build's symbols
+        run: scripts/iphone-app.sh dsyms "$RUNNER_TEMP/Agenthail.app" "$RUNNER_TEMP/dsyms/Agenthail-iOS-${VERSION#v}-dSYMs.zip"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: agenthail-ios-dsyms
+          path: ${{ runner.temp }}/dsyms/*.zip
+          if-no-files-found: error
+          retention-days: ${{ github.event_name == 'pull_request' && 7 || 90 }}
       - name: Import signing assets
         if: env.SIGNED == 'true'
         env:
@@ -69,8 +77,11 @@ jobs:
           ASC_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
           ASC_ISSUER_ID: ${{ secrets.APPLE_NOTARY_ISSUER_ID }}
         run: scripts/iphone-app.sh validate "$RUNNER_TEMP/export/Agenthail.ipa"
-      - name: Package the dSYM
-        run: scripts/iphone-app.sh dsyms "$RUNNER_TEMP/Agenthail.app" "$RUNNER_TEMP/dsyms/Agenthail-iOS-${VERSION#v}-dSYMs.zip"
+      - name: Remove the signing assets
+        if: always()
+        env:
+          ASC_KEY_ID: ${{ secrets.APPLE_NOTARY_KEY_ID }}
+        run: scripts/iphone-app.sh clean
       - uses: actions/upload-artifact@v7
         if: github.event_name != 'pull_request'
         with:
@@ -78,13 +89,6 @@ jobs:
           path: ${{ runner.temp }}/export/Agenthail.ipa
           if-no-files-found: error
           retention-days: 7
-      - uses: actions/upload-artifact@v7
-        if: github.event_name != 'pull_request'
-        with:
-          name: agenthail-ios-dsyms
-          path: ${{ runner.temp }}/dsyms/*.zip
-          if-no-files-found: error
-          retention-days: 90
 
   launch:
     strategy:
