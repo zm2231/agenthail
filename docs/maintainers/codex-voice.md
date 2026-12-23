@@ -298,12 +298,33 @@ preparing the operator is kept too. When Call is unavailable, Voice details says
 finished, because it was force-quit or terminated, is labeled
 `process_terminated_or_unknown` on the next launch.
 
+What interrupts a call on the Rust iPhone app, and what happens:
+
+| Event | Result |
+| --- | --- |
+| A phone or FaceTime call is answered | iOS puts the Agenthail call on hold. The microphone is off, the computer is told, and heartbeats go on. The call resumes when iOS ends the hold, or ends if iOS ends it. |
+| The app goes to the background or the phone locks | The call goes on. Heartbeats run from a timer, not from drawing. |
+| Headphones are unplugged | The call goes on through the speaker. |
+| iOS resets its call service | The call ends on the phone and the computer, and the app says the system stopped its audio. |
+| The computer can't be reached | The call ends after 30 seconds without a successful heartbeat, and the app says the connection was lost. |
+| The app is closed or killed | iOS ends its audio and its call. The computer hears no hang-up, so it ends the call after about 40 seconds without a heartbeat. The next launch marks the attempt unfinished. |
+
 The native apps keep a call alive with a heartbeat on the existing voice action
 API: `{"action":"heartbeat","attemptId":"<current attempt>"}` with the paired
 token. The host accepts it only from the call's owner for the current active
 attempt; it renews liveness without calling Codex. The apps send the first
 heartbeat after the host accepts `start`, then one every 10 seconds, and hang up
-locally if none succeeds for 30 seconds. Once a call has sent a heartbeat, state
+locally if none succeeds for 30 seconds. The Mac app and the Rust iPhone app give
+each heartbeat 8 seconds on a new connection and try a failed one again after 2,
+so a call outlives a change of network. Only state reads load the call's
+transcript, so a slow transcript never delays a heartbeat or a hang-up, and a
+heartbeat still waiting after 10 seconds, on a stalled name lookup for example,
+does not hold back the next one. After a hang-up on the iPhone the audio, the
+microphone and the heartbeats stop at once, and the app asks iOS for at most 20
+seconds to have it confirmed. Requests get what is left of those 20 seconds;
+looking up and connecting can add a few more, with nothing kept running for them.
+`start` keeps 30, because a late yes still has to be answered with a stop, even
+after the app gave up. Once a call has sent a heartbeat, state
 reads (`GET`) no longer renew it, so an idle open screen cannot keep a dead call
 alive. The web dashboard does not enroll and keeps using its state reads. An
 unrenewed call is stopped after about 40 seconds with terminal reason
@@ -391,8 +412,15 @@ Read these units in order:
    WebKit audio.
 6. `native/iOS/NativeVoiceAudio.swift`, `NativeVoicePeer.swift`,
    `VoiceSystemCall.swift`, `VoiceCallCoordinator.swift`, `VoiceOperator.swift`:
-   the iPhone's CallKit call, native WebRTC peer, app-lifetime call ownership
-   and call/conversation UI.
+   the Swift iPhone app's CallKit call, native WebRTC peer, app-lifetime call
+   ownership and call/conversation UI.
+7. The Rust iPhone app shares the call's rules with the Mac app
+   (`bake/feed/src/voice.rs`). `bake/app/src/voice/line.rs` drives them on the
+   phone, `bake/app/src/device/call.rs` runs that driver on a main-queue timer
+   that doesn't depend on the app drawing, and `bake/app/ios/Call/` is the Swift
+   library for CallKit, the audio session and the WebRTC peer.
+   `scripts/iphone-app.sh` downloads the WebRTC release pinned by version and
+   checksum in that script, and puts it and its license in the app.
 
 The reusable sheet is `AgenthailVoiceOperatorSheet(model:openSession:)`; it shows
 the app's current call from `VoiceCallCoordinator`. Its callback opens the same
@@ -418,6 +446,11 @@ scripts/ios-simulator.sh iphone run xcodebuild test -project native/Agenthail.xc
   -only-testing:AgenthailIOSTests/VoiceCallDiagnosticsTests CODE_SIGN_IDENTITY=-
 scripts/test-native-helpers.sh
 ```
+
+For the Rust iPhone app, `cargo test` in `bake/feed` and `bake/app` covers the
+call's rules and every way it ends, with a fake device. `scripts/iphone-app.sh
+test-call` builds the Swift library's glue with fake CallKit and WebRTC parts and
+runs it on an iPhone simulator; it needs macOS and Xcode and records nothing.
 
 The renderer regression executes the actual generated JavaScript in Node, including
 flat notifications, target isolation, an empty event ring, and event loss. Media

@@ -77,7 +77,7 @@ mod panel_toggle;
 #[path = "lanes_tests.rs"]
 mod lanes;
 #[path = "phone_tests.rs"]
-mod phone;
+pub(crate) mod phone;
 #[path = "phone_pages_tests.rs"]
 mod phone_pages;
 #[path = "phone_frame_tests.rs"]
@@ -207,13 +207,17 @@ impl Drop for Dir {
 }
 
 fn isolated(test: &str) -> bool {
+    alone(&format!("loop_tests::{test}"))
+}
+
+pub(crate) fn alone(test: &str) -> bool {
     if std::env::var_os("AGENTHAIL_LOOP_CHILD").is_some() {
         return true;
     }
     let home = Dir::new(&format!("home-{test}"));
     let api = crate::api_watch::ApiWatch::new();
     let out = std::process::Command::new(std::env::current_exe().unwrap())
-        .args([&format!("loop_tests::{test}"), "--exact", "--nocapture", "--test-threads=1"])
+        .args([test, "--exact", "--nocapture", "--test-threads=1"])
         .env("AGENTHAIL_LOOP_CHILD", "1")
         .env("HOME", &home.0)
         .env("CFFIXED_USER_HOME", &home.0)

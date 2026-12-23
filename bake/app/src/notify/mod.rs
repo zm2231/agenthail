@@ -255,6 +255,7 @@ fn arrive(s: &mut App, click: &Click) -> Route {
         return route;
     }
     crate::settings::leave();
+    crate::voice::leave();
     crate::pairing::close(s);
     crate::alerts::arrive(s, click.get(HOST_KEY), route)
 }

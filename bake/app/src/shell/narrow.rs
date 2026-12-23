@@ -29,6 +29,16 @@ pub fn measure<S>(cx: &Cx<S>, window: Window) {
     if !form::follows_width() {
         return;
     }
+    sized(cx);
+    let typing = form::shape().keyboard > 0.0;
+    let roots: &[&str] = if window == Window::Main { &["one-page", "wide-page", "half-open"] } else { &["settings-narrow"] };
+    beside::caret(window, typing.then(|| roots.iter().find_map(|root| cx.caret(root))).flatten());
+}
+
+pub fn sized<S>(cx: &Cx<S>) {
+    if !form::follows_width() {
+        return;
+    }
     let size = cx.window_size();
     let fold = cx.display_features().iter().find(|f| f.separating).map(|f| {
         let across = f.orientation == DisplayFeatureOrientation::Horizontal;
@@ -37,9 +47,6 @@ pub fn measure<S>(cx: &Cx<S>, window: Window) {
     });
     let holes = Holes::new(cx.display_features().iter().filter(|f| f.is_occluding() && !f.separating).map(|f| f.bounds));
     form::set(Shape { form: form::for_width(size.0), size, safe: cx.safe_area(), keyboard: cx.keyboard_inset(), fold, holes });
-    let typing = form::shape().keyboard > 0.0;
-    let roots: &[&str] = if window == Window::Main { &["one-page", "wide-page", "half-open"] } else { &["settings-narrow"] };
-    beside::caret(window, typing.then(|| roots.iter().find_map(|root| cx.caret(root))).flatten());
 }
 
 pub fn depth(s: &App) -> usize {

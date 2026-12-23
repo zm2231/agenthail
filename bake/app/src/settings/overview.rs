@@ -133,7 +133,7 @@ fn grant_row(g: &Grant, k: &Kit) -> El {
             parts::button("Open System Settings")
                 .control_size(ControlSize::Small)
                 .help(g.pane.clone())
-                .on_press(move |_: &mut Prefs| crate::open_settings(&url))
+                .on_press(move |_: &mut Prefs| crate::device::open_settings(&url))
                 .build(k)
                 .key(format!("settings-grant-{}", g.id())),
         );

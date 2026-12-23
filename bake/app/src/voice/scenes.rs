@@ -18,6 +18,7 @@ pub const SCENES: &[(&str, Scene)] = &[
     ("occupied", occupied),
     ("elsewhere", elsewhere),
     ("unconfirmed", unconfirmed),
+    ("still-held", still_held),
     ("host-ended", host_ended),
     ("new-conversation", new_conversation),
     ("briefed", briefed),
@@ -63,8 +64,8 @@ pub(super) fn roster(w: &mut Win) {
 fn picker(w: &mut Win) {
     connected(w);
     roster(w);
-    w.route_edit = rune::TextEdit::new("sh");
-    w.route_typed = "sh".into();
+    w.routing = true;
+    w.fill_route("sh", "");
     w.picking = Some(1);
 }
 
@@ -130,7 +131,7 @@ fn state(mut value: Value) -> State {
     State { events, ..feed::reply::parse(value).unwrap_or_default() }
 }
 
-fn job(effects: Vec<Effect>) -> Option<Job> {
+pub(super) fn job(effects: Vec<Effect>) -> Option<Job> {
     effects.into_iter().find_map(|e| if let Effect::Fetch(job) = e { Some(job) } else { None })
 }
 
@@ -145,8 +146,10 @@ fn fresh(w: &mut Win, target: &str, name: &str) {
     super::history::reset();
     w.call = Call::new(target);
     w.name = name.to_string();
-    w.route_edit = rune::TextEdit::new(target);
-    w.route_typed = target.to_string();
+    w.fill_route(target, name);
+    w.menu = false;
+    w.details = false;
+    w.routing = false;
     w.offer = None;
     w.ask = None;
     w.call.peer("ready", "", 0.0);
@@ -266,8 +269,7 @@ fn transferred(w: &mut Win) {
     );
     w.offer = None;
     w.name = "@approver".into();
-    w.route_edit = rune::TextEdit::new("s-approver");
-    w.route_typed = "s-approver".into();
+    w.fill_route("s-approver", "@approver");
 }
 
 fn stop_target(w: &mut Win) {
@@ -307,13 +309,21 @@ fn unconfirmed(w: &mut Win) {
     }
 }
 
+fn still_held(w: &mut Win) {
+    unconfirmed(w);
+    let id = w.call.state.as_ref().and_then(|s| s.attempt_id.clone());
+    w.call.expire(100.0);
+    let refresh = w.call.tick(100.0);
+    answer(&mut w.call, refresh, json!({"phase": "unknown", "attemptId": id}));
+}
+
 fn host_ended(w: &mut Win) {
     fresh(w, "", "");
     let id = dial(w);
     let start = w.call.peer("offer", "v=0", 0.0);
     answer(&mut w.call, start, json!({"phase": "negotiating", "attemptId": id}));
     let refresh = w.call.tick(5.0);
-    answer(&mut w.call, refresh, json!({"phase": "ended", "attemptId": id, "message": "Codex can't start a realtime call with this login. Sign in again with codex login."}));
+    answer(&mut w.call, refresh, json!({"phase": "ended", "attemptId": id, "message": "Codex on this host is not signed in, and voice needs its login."}));
 }
 
 fn new_conversation(w: &mut Win) {

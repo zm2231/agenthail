@@ -1,5 +1,4 @@
 .github/workflows/iphone-app.yml
-.github/workflows/release.yml
 bake/*/Cargo.lock
 bake/*/Cargo.toml
 bake/app/build.rs
@@ -9,13 +8,16 @@ bake/app/src/device/**
 bake/app/src/look.rs
 bake/app/src/pairing/mod.rs
 bake/app/src/views.rs
+bake/app/src/voice/**
 bake/app/src/web.rs
 bake/feed/src/platform.rs
+bake/feed/src/voice.rs
 bake/rust-toolchain.toml
 native/PairedCredential.swift
 native/PushReceipts.swift
 native/RequestNotifications.swift
 native/iOS/Assets.xcassets/**
+native/iOS/WebRTC-LICENSE.txt
 scripts/codesign-with-retry.sh
 scripts/ios-release-plist-check.sh
 scripts/iphone-app.sh

@@ -336,6 +336,9 @@ type actionGate struct {
 	ledgerPullHold atomic.Pointer[snapshotHold]
 	replayHold     atomic.Pointer[snapshotHold]
 	pullsRefused   atomic.Bool
+	digestsRefused atomic.Bool
+	// beforeLedgerRead, when set, runs before this host answers a ledger pull.
+	beforeLedgerRead atomic.Pointer[func(*http.Request)]
 	// snapshotsServed counts the snapshots this host is asked for.
 	snapshotsServed atomic.Int32
 	// streamsEnded counts the catalog streams that have ended, as when the
@@ -649,9 +652,16 @@ func (n *federationNode) serve(t *testing.T, listener net.Listener) {
 		}
 		if r.URL.Path == "/api/v1/ledger/sync/digest" {
 			n.gate.digestRequests.Add(1)
+			if n.gate.digestsRefused.Load() {
+				http.Error(w, "digests refused", http.StatusServiceUnavailable)
+				return
+			}
 		}
 		if n.gate.refusePullsAfterWrite.Load() && r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/api/v1/ledger/") && !strings.HasPrefix(r.URL.Path, "/api/v1/ledger/sync/") {
 			n.gate.pullsRefused.Store(true)
+		}
+		if read := n.gate.beforeLedgerRead.Load(); read != nil && r.URL.Path == "/api/v1/ledger/sync/events" {
+			(*read)(r)
 		}
 		if n.gate.pullsRefused.Load() && r.URL.Path == "/api/v1/ledger/sync/events" {
 			http.Error(w, "pulls refused", http.StatusServiceUnavailable)

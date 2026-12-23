@@ -115,9 +115,9 @@ for suite in failure cancelled ""; do
 	if REASON="no iOS run for a push of $ios_commit passed with its ios job" require false "$suite"; then
 		fail "an unproven release with suite '$suite' was allowed"
 	fi
-	grep -q "### Release left as a draft" "$work/summary" && grep -q "no iOS run for a push of $ios_commit passed with its ios job" "$work/summary" ||
-		fail "suite '$suite': the draft summary does not say why: $(cat "$work/summary")"
-	grep -q "::error::Release left as a draft" "$work/log" || fail "suite '$suite': no error annotation: $(cat "$work/log")"
+	grep -q "### iPhone app not uploaded" "$work/summary" && grep -q "no iOS run for a push of $ios_commit passed with its ios job" "$work/summary" ||
+		fail "suite '$suite': the summary does not say why: $(cat "$work/summary")"
+	grep -q "::error::iPhone app not uploaded" "$work/log" || fail "suite '$suite': no error annotation: $(cat "$work/log")"
 done
 
 echo "release iOS proof tests passed"

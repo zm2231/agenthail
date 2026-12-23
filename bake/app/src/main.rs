@@ -784,12 +784,6 @@ pub fn open_link(url: &str) {
     }
 }
 
-pub fn open_settings(url: &str) {
-    if url.starts_with("x-apple.systempreferences:") {
-        let _ = std::process::Command::new("open").arg(url).spawn();
-    }
-}
-
 pub fn answer_request(s: &mut App, session: &str, request: &str, response: feed::request::Response) {
     settle_request(s, session, request, move |client, id, request| client.answer(id, request, &response));
 }

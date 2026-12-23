@@ -6,17 +6,17 @@ use feed::computers::{self, Keep};
 use feed::connect::Problem;
 use feed::platform::{Convert, Picked, Platform, SignInReturn};
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, Bool};
 use objc2::{class, msg_send};
-use objc2_foundation::NSString;
+use objc2_foundation::{NSDictionary, NSString};
 use rune::{AppHandle, AppSpec, Cx, El};
 
-use agenthail_ui::wake;
+use agenthail_ui::{form, wake};
 
 use super::keychain::Keychain;
 use super::settle::Settle;
 pub use super::camera::camera;
-pub use super::over::with_settings;
+pub use super::over::{hide_call, show_call, with_call, with_settings};
 pub use super::shutter::{take_photo, takes_photos};
 use crate::{AMBIENT_FPS, App, init, link, on_focus, on_key, on_quit, poll, ui};
 
@@ -35,7 +35,7 @@ fn view(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 pub fn run() {
-    agenthail_ui::form::follow_width();
+    form::follow_width();
     let _ = feed::platform::install(Box::new(Phone { name: device_name() }));
     super::blank::explain_a_blank_screen();
     super::scene::handle_every_window();
@@ -118,6 +118,15 @@ pub fn open_url(url: &str) {
             crate::over::say_here(s, "That link couldn't be opened.".into());
         }
     });
+}
+
+pub fn open_settings(url: &str) {
+    let app: Option<Retained<AnyObject>> = unsafe { msg_send![class!(UIApplication), sharedApplication] };
+    let url: Option<Retained<AnyObject>> = unsafe { msg_send![class!(NSURL), URLWithString: &*NSString::from_str(url)] };
+    let (Some(app), Some(url)) = (app, url) else { return };
+    let options = NSDictionary::<AnyObject, AnyObject>::new();
+    let done: Option<&block2::Block<dyn Fn(Bool)>> = None;
+    let _: () = unsafe { msg_send![&*app, openURL: &*url, options: &*options, completionHandler: done] };
 }
 
 // Files opened from the app's own container never pass through Gatekeeper.

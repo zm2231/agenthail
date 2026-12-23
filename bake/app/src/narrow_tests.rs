@@ -553,8 +553,8 @@ fn a_phone_says_sends_as_a_note_once_in_one_line_and_explains_it_when_tapped() {
 }
 
 #[test]
-fn a_phone_offers_no_calls_and_a_window_does() {
-    if !isolated("narrow::a_phone_offers_no_calls_and_a_window_does") {
+fn a_phone_offers_calls_from_home_and_from_a_chat_as_a_window_does() {
+    if !isolated("narrow::a_phone_offers_calls_from_home_and_from_a_chat_as_a_window_does") {
         return;
     }
     let dir = Dir::new("narrow-calls");
@@ -572,7 +572,7 @@ fn a_phone_offers_no_calls_and_a_window_does() {
     let mut desk = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
     assert_eq!(calls(&mut desk), (true, true));
     let mut phone = opened(&dir, PHONE);
-    assert_eq!(calls(&mut phone), (false, false));
+    assert_eq!(calls(&mut phone), (true, true));
 }
 
 #[test]
@@ -1775,5 +1775,68 @@ fn an_ended_chat_on_a_phone_keeps_every_word_inside_the_page() {
         assert!(fix[3] >= 43.5 && fix[0] + fix[2] <= note[0] + note[2], "{size:?}: {fix:?}");
         let past: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.rect[2] > 0.0 && e.text.is_some() && e.rect[0] >= page[0] && e.rect[0] < page[0] + page[2] - 12.0).filter(|e| e.rect[0] + e.rect[2] > page[0] + page[2] - 12.0).map(|e| (e.text, e.rect)).collect();
         assert!(past.is_empty(), "{size:?}: {past:?}");
+    }
+}
+
+#[test]
+fn a_running_call_can_be_reached_from_every_page_and_from_settings() {
+    if !isolated("narrow::a_running_call_can_be_reached_from_every_page_and_from_settings") {
+        return;
+    }
+    use crate::settings::{self, Prefs};
+    use crate::voice::pretend::{RETURNED, STRIP as SHOWN};
+    use crate::voice::touch::{Running, STRIP};
+    fn call(on: bool) {
+        SHOWN.set(on.then(|| Running { title: "Listening".into(), computer: "studio".into(), failed: false }));
+    }
+    fn reached<S: 'static>(rt: &mut Runtime<S>, first: &str, what: &str) {
+        let top = |rt: &Runtime<S>| rt.presented(first).unwrap_or_else(|| panic!("{what}: {first} shows")).0[1];
+        let redraw = |rt: &mut Runtime<S>| {
+            rt.update(|_, _| {});
+            rt.frame(DT);
+        };
+        call(false);
+        redraw(rt);
+        assert!(rt.presented("voice-strip").is_none(), "{what}: no call, no strip");
+        let before = top(rt);
+        call(true);
+        redraw(rt);
+        let strip = rt.presented("voice-strip").unwrap_or_else(|| panic!("{what}: the strip shows")).0;
+        assert_eq!((strip[1], strip[3]), (TOP, STRIP), "{what}");
+        assert_eq!(top(rt), before + STRIP, "{what}: {first} moves down by the strip");
+        let returned = RETURNED.get();
+        let (x, y) = (strip[0] + strip[2] / 2.0, strip[1] + strip[3] / 2.0);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(DT);
+        assert_eq!(RETURNED.get(), returned + 1, "{what}: a tap on the strip opens the call");
+        call(false);
+    }
+    const TOP: f32 = 54.0;
+    let dir = Dir::new("narrow-call-strip");
+    let mut rt = opened(&dir, PHONE);
+    rt.set_safe_area([TOP, 0.0, 34.0, 0.0]);
+    for route in [Route::Home, Route::project("p1"), Route::Apps, Route::NewSession { project: None }, Route::session("a")] {
+        go(&mut rt, route.clone());
+        reached(&mut rt, "page-back", &format!("{route:?}"));
+    }
+    for size in [PHONE, UPRIGHT, SIDEWAYS] {
+        let spec = AppSpec::<Prefs> { poll: None, view: settings::view, ..settings::app() };
+        let mut rt = rune::App::new(spec).headless_runtime(size, Env { system_dark: true, scale: 1.0 });
+        rt.set_safe_area([TOP, 0.0, 34.0, 0.0]);
+        let still = |rt: &mut Runtime<Prefs>| {
+            for _ in 0..90 {
+                rt.frame(DT);
+            }
+        };
+        still(&mut rt);
+        reached(&mut rt, "settings-done", &format!("Settings at {size:?}"));
+        for tab in [0, settings::usage::TAB] {
+            rt.update(move |s, _| settings::touch::opened(s, Some(tab)));
+            still(&mut rt);
+            let first = if size == PHONE { "settings-back" } else { "settings-done" };
+            reached(&mut rt, first, &format!("Settings page {tab} at {size:?}"));
+        }
     }
 }
