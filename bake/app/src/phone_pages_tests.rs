@@ -772,3 +772,46 @@ fn a_chat_on_a_phone_has_one_header_that_grows_with_its_text() {
     crate::look::release_text_scale();
 }
 
+
+#[test]
+fn a_chat_on_the_folded_cover_stays_beside_the_clock_while_the_box_leaves_little_room_and_keeps_its_end() {
+    if !isolated("phone_pages::a_chat_on_the_folded_cover_stays_beside_the_clock_while_the_box_leaves_little_room_and_keeps_its_end") {
+        return;
+    }
+    form::follow_width();
+    let clock_left = COVER.0 - CLOCK;
+    let settle = |rt: &mut Runtime<App>| {
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+    };
+    let words = |rt: &Runtime<App>| {
+        let box_top = rt.presented("composer-box").expect("the message box is on screen").0[1];
+        let view = rt.presented("transcript-a").expect("the chat is on screen").0;
+        let shown = rt.elements().into_iter().filter(|e| !e.exiting && e.text.is_some() && e.path.contains("/rows-a/") && e.rect[1] + e.rect[3] > view[1] && e.rect[1] < view[1] + view[3]).map(|e| e.rect).collect::<Vec<_>>();
+        (box_top, shown)
+    };
+    let check = |rt: &Runtime<App>, narrow: bool, when: &str| {
+        let (box_top, shown) = words(rt);
+        let wide = shown.iter().any(|r| r[0] + r[2] > clock_left + 0.5);
+        assert_eq!(!wide, narrow, "{when}: the chat {} beside the clock (box top {box_top})", if narrow { "stays in the narrow column" } else { "uses the full width" });
+        let last = shown.iter().map(|r| r[1] + r[3]).fold(0.0, f32::max);
+        assert!(rt.presented("jump-to-latest").is_none() && last <= box_top + 0.5 && last >= box_top - 60.0, "{when}: the end of the chat stays at the end, just above the box: last line ends at {last}, box at {box_top}");
+    };
+    let dir = Dir::new("cover-chat-room");
+    let mut rt = chat_open(&dir, Screen::Cover, Data::Busy, false, "a", Chat::Long);
+    check(&rt, false, "at rest");
+    rt.set_keyboard_inset(300.0);
+    settle(&mut rt);
+    check(&rt, true, "with the keyboard up");
+    rt.set_keyboard_inset(0.0);
+    settle(&mut rt);
+    check(&rt, false, "after the keyboard goes");
+    let draft = (0..12).map(|i| format!("Line {i} of a long draft about the folded cover.")).collect::<Vec<_>>().join("\n");
+    rt.update(move |s, _| crate::ui::paste::set_composer(s, &draft));
+    settle(&mut rt);
+    check(&rt, true, "with a tall draft");
+    rt.update(|s, _| crate::ui::paste::set_composer(s, ""));
+    settle(&mut rt);
+    check(&rt, false, "after the draft is cleared");
+}

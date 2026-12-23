@@ -113,11 +113,18 @@ pub fn strip<S: Slides + 'static>(key: &str, wide: f32, under: impl Fn(&S) -> Op
 }
 
 const BAND_FADE: f32 = 24.0;
+const ROOM_LEAST: f32 = 200.0;
 
-pub fn clock_cover(s: &App) -> Option<El> {
+pub fn clock_cover(s: &App, k: &rune_kit::Kit) -> Option<El> {
     let clock = form::beside_clock();
     let chat = matches!(page(s), Some(Under::List(list)) if list.starts_with("transcript-"));
-    (clock > 0.0 && chat).then(|| el().key("clock-band").pin(None, Some(0.0), Some(0.0), None).w(clock).h(form::clock_bottom()).fill(agenthail_ui::theme::ground()).a11y_hidden())
+    if clock <= 0.0 || !chat {
+        return None;
+    }
+    let ground = agenthail_ui::theme::ground();
+    let solid = el().key("clock-band").w(clock).h(form::clock_bottom()).fill(ground);
+    let fade = el().key("clock-band-fade").w(clock).h(k.text(agenthail_ui::theme::BODY).line_px()).linear_gradient(std::f32::consts::PI, vec![(0.0, ground), (1.0, rune::Color { a: 0.0, ..ground })]);
+    Some(rune::col().pin(None, Some(0.0), Some(0.0), None).a11y_hidden().child(solid).child(fade))
 }
 
 pub struct Band {
@@ -125,11 +132,15 @@ pub struct Band {
     pub fade: Option<El>,
 }
 
-pub fn band(view: Option<[f32; 4]>) -> Option<Band> {
+pub fn band(cover: &feed::composer::Cover) -> Option<Band> {
     if form::beside_clock() <= 0.0 {
         return None;
     }
-    let clear = (form::clock_bottom() - view.map_or(0.0, |v| v[1])).max(0.0);
+    let bottom = form::clock_bottom();
+    if cover.composer.is_some_and(|c| c[1] - bottom < ROOM_LEAST) {
+        return None;
+    }
+    let clear = (bottom - cover.view.map_or(0.0, |v| v[1])).max(0.0);
     let ground = agenthail_ui::theme::ground();
     let fade = (clear > 0.0).then(|| {
         el().key("clock-fade").pin(None, Some(0.0), Some(0.0), None).w(BAND_FADE).h(clear).a11y_hidden().linear_gradient(std::f32::consts::FRAC_PI_2, vec![(0.0, rune::Color { a: 0.0, ..ground }), (1.0, ground)])
