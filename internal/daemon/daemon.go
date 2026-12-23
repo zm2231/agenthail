@@ -486,6 +486,7 @@ func (d *Daemon) run(ctx context.Context, closeServers func(*stopSteps)) error {
 	d.startFederation(ctx)
 	viewsBuilt := d.buildFirstViews(ctx)
 	loops.Go(func() { afterFirstViews(ctx, viewsBuilt, d.runCatalog) })
+	loops.Go(func() { afterFirstViews(ctx, viewsBuilt, d.compressMigrationBackups) })
 	loops.Go(func() { d.superviseClaudeHost(ctx) })
 	loops.Go(func() { d.superviseACPHost(ctx) })
 	loops.Go(func() { d.superviseBrowserHost(ctx) })

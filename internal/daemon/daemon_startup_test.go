@@ -3,14 +3,19 @@ package daemon
 import (
 	"bytes"
 	"database/sql"
+	"errors"
 	"fmt"
+	"io/fs"
 	"log"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/registry"
+	"github.com/zm2231/agenthail/internal/registry/registrytest"
+	"github.com/zm2231/agenthail/internal/testkit"
 	_ "modernc.org/sqlite"
 )
 
@@ -55,7 +60,6 @@ func TestTheDaemonLogsWhatAnUpgradeSpent(t *testing.T) {
 		"registry open took 12ms",
 		fmt.Sprintf("registry migrated from schema %d to %s: backup ", schema-1, newest),
 		", migration ",
-		", compress ",
 		"after launch",
 	} {
 		if !strings.Contains(output, want) {
@@ -78,4 +82,23 @@ func TestADaemonOnACurrentRegistryLogsNoMigration(t *testing.T) {
 	if output := logged.String(); !strings.Contains(output, "registry open took") || strings.Contains(output, "migrated") {
 		t.Fatalf("log = %q", output)
 	}
+}
+
+func TestAStartCompressesTheCopyAnEarlierMigrationLeftPlain(t *testing.T) {
+	path := registrytest.Path(t)
+	store, err := registry.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	plain := strings.TrimSuffix(path, ".db") + "-before-v7.db"
+	if _, err := store.WriteDB().Exec(`VACUUM INTO ?`, plain); err != nil {
+		t.Fatal(err)
+	}
+	runDaemon(t, store)
+	testkit.Eventually(t, "the copy is compressed", 15*time.Second, func() bool {
+		_, plainErr := os.Stat(plain)
+		_, compressedErr := os.Stat(plain + ".zst")
+		return errors.Is(plainErr, fs.ErrNotExist) && compressedErr == nil
+	})
 }

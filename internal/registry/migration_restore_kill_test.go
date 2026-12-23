@@ -88,7 +88,9 @@ func TestKillingARestoreAtAnyStepLeavesAnOpenableRegistry(t *testing.T) {
 				t.Fatal(err)
 			}
 			backup.Close()
-			if err := compressMigrationBackups(path); err != nil {
+			plain := migrationBackupPath(path, schemaBackupKey(target))
+			writeCompressed(t, plain, plain+compressedBackupSuffix)
+			if err := os.Remove(plain); err != nil {
 				t.Fatal(err)
 			}
 			aside := filepath.Join(filepath.Dir(path), "registry-v"+strconv.Itoa(schemaVersion)+".db")

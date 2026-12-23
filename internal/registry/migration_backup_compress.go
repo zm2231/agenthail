@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -33,44 +34,92 @@ func existingMigrationBackup(path, key string) string {
 	return ""
 }
 
-func compressMigrationBackups(path string) error {
+// CompressMigrationBackups replaces each plain pre-migration copy beside the
+// registry with a compressed one and reports how many it replaced. A copy it
+// fails on, or that ctx ends during, stays as it was and still restores.
+func (r *Registry) CompressMigrationBackups(ctx context.Context) (int, error) {
 	var failures []error
-	for _, key := range migrationBackups(path) {
-		failures = append(failures, compressBackup(migrationBackupPath(path, key)))
+	compressed := 0
+	for _, key := range migrationBackups(r.diskPath()) {
+		plain := migrationBackupPath(r.diskPath(), key)
+		done, err := r.compressBackup(ctx, plain)
+		if err != nil {
+			err = fmt.Errorf("compress %s: %w", plain, err)
+		}
+		if done {
+			compressed++
+		}
+		failures = append(failures, err)
 	}
-	return errors.Join(failures...)
+	return compressed, errors.Join(failures...)
 }
 
-// A copy for one schema in both forms means a crash after the rename, so the compressed one is whole.
-func compressBackup(plain string) error {
+// A migration replaces and prunes copies under the registry's write lock, so
+// the compressed copy is published under it too, and only for the file it was made from.
+func (r *Registry) compressBackup(ctx context.Context, plain string) (bool, error) {
 	compressed := plain + compressedBackupSuffix
 	temporary := compressed + ".tmp"
 	_ = os.Remove(temporary)
-	if _, err := os.Stat(plain); os.IsNotExist(err) {
-		return nil
+	source, err := os.Open(plain)
+	if os.IsNotExist(err) {
+		return false, nil
 	}
-	if _, err := os.Stat(compressed); err == nil {
-		return os.Remove(plain)
-	}
-	defer os.Remove(temporary)
-	if err := writeCompressedCopy(plain, temporary); err != nil {
-		return fmt.Errorf("compress %s: %w", plain, err)
-	}
-	if err := os.Rename(temporary, compressed); err != nil {
-		return fmt.Errorf("compress %s: %w", plain, err)
-	}
-	if err := syncDirectory(filepath.Dir(compressed)); err != nil {
-		return fmt.Errorf("compress %s: %w", plain, err)
-	}
-	return os.Remove(plain)
-}
-
-func writeCompressedCopy(from, to string) error {
-	source, err := os.Open(from)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer source.Close()
+	defer os.Remove(temporary)
+	if err := writeCompressedCopy(ctx, source, temporary); err != nil {
+		return false, err
+	}
+	// A connection of its own, so a stop ends the wait for another process's migration.
+	db := openSQLite(r.path + r.querySeparator() + "_txlock=immediate")
+	defer db.Close()
+	tx, err := (&writeDB{raw: db, bound: ctx}).Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if same, err := stillAt(source, plain); err != nil || !same {
+		return false, err
+	}
+	if err := os.Rename(temporary, compressed); err != nil {
+		return false, err
+	}
+	if err := syncDirectory(filepath.Dir(compressed)); err != nil {
+		return false, err
+	}
+	return true, os.Remove(plain)
+}
+
+func stillAt(file *os.File, path string) (bool, error) {
+	opened, err := file.Stat()
+	if err != nil {
+		return false, err
+	}
+	current, err := os.Stat(path)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return err == nil && os.SameFile(opened, current), err
+}
+
+type readerUntil struct {
+	ctx context.Context
+	io.Reader
+}
+
+func (r readerUntil) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.Reader.Read(p)
+}
+
+func writeCompressedCopy(ctx context.Context, source io.Reader, to string) error {
 	destination, err := os.OpenFile(to, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
 	if err != nil {
 		return err
@@ -80,7 +129,7 @@ func writeCompressedCopy(from, to string) error {
 	if err != nil {
 		return err
 	}
-	if _, err := io.Copy(encoder, source); err != nil {
+	if _, err := io.Copy(encoder, readerUntil{ctx, source}); err != nil {
 		return errors.Join(err, encoder.Close())
 	}
 	if err := encoder.Close(); err != nil {
