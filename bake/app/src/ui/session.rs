@@ -132,7 +132,12 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
     let input = super::composer_fit::hinted(input, crate::shell::swipe::draft(s), placeholder(s, x), k.text(BODY), agenthail_ui::theme::ink3());
     let (edge, around) = if form::touch() { (space::S4, 0.0) } else { (space::S8, space::S2) };
     let tools = super::composer_fit::Tools { attach: super::attach::button(s, &x.id, k), stop: super::send_bar::stop(s, &x.id, k), steer: super::send_bar::steer(s, x, k), send: send_button };
-    let bar = row().key("composer-row").w_full().gap(space::S8).items_end().px(if tools.stacked() { space::S12 } else { edge }).py(edge);
+    let bar = row().key("composer-row").w_full().gap(space::S8).items_end().py(edge);
+    let bar = match (form::touch(), tools.stacked()) {
+        (true, stacked) => bar.pl(space::S16).pr(if stacked { space::S16 } else { edge }),
+        (false, true) => bar.px(space::S12),
+        (false, false) => bar.px(edge),
+    };
     let (bar, tools) = tools.beside(bar, super::composer_fit::field(input).py(around));
     let bar = super::composer_fit::fit(bar, k.text_size(22.0) + 2.0 * space::S2, space::S8, k);
     let box_el = col()

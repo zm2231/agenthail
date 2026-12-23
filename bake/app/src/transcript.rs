@@ -708,7 +708,7 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
     let today = local_day();
     let count = s.panes.get(id).map(|p| p.blocks.len()).unwrap_or(0);
     let key = id.to_string();
-    let stack = col().key(format!("rows-{id}")).w_full().items_center().growth(GrowthSpec::default()).selection_group(true).pb(s.cover.reserve()).virtual_rows(
+    let stack = col().key(format!("rows-{id}")).w_full().items_center().growth(GrowthSpec::default()).selection_group(true).pb(s.cover.reserve() + if form::touch() { space::S16 } else { 0.0 }).virtual_rows(
         count,
         60.0,
         {
@@ -739,7 +739,8 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
     let stack = stack.on_visible_rows(move |s: &mut App, rows| crate::history::seen_rows(s, &watch, win, rows));
     let scroller = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: true });
     let band = crate::shell::beside::band(&s.cover);
-    let stack = stack.pt(band.as_ref().map_or(0.0, |b| b.clear));
+    let top_fade = form::touch().then(|| k.text(agenthail_ui::theme::BODY).line_px());
+    let stack = stack.pt(band.as_ref().map_or(0.0, |b| b.clear).max(top_fade.unwrap_or(0.0)));
     let mut scroll = crate::shell::beside::scrolls(&format!("transcript-{id}"), scroller, 0.0).scroll_margin(under).chain_scroll_offset(watch_end(id.to_string()));
     if band.is_some() {
         scroll = scroll.pr(0.0);
@@ -749,7 +750,7 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
         scroll = scroll.child(earlier);
     }
     let scroll = scroll.child(stack);
-    let frame = col().w_full().grow(1.0).min_h(0.0).child(scroll).children(band.and_then(|b| b.fade));
+    let frame = col().w_full().grow(1.0).min_h(0.0).child(scroll).children(band.and_then(|b| b.fade)).children(top_fade.map(fade_under_header));
     if !behind(id) {
         return frame;
     }
@@ -770,6 +771,11 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
         .child(icon(&icons::ARROW_DOWN, k.text_size(12.0)).color(agenthail_ui::theme::ink2()))
         .child(text("Jump to latest").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink()));
     frame.child(col().absolute(0.0, 0.0).w_full().h_full().items_end().justify_end().px(28.0).pb(s.cover.reserve() + 12.0).child(jump))
+}
+
+fn fade_under_header(h: f32) -> El {
+    let ground = agenthail_ui::theme::ground();
+    el().key("chat-top-fade").pin(Some(0.0), Some(0.0), Some(0.0), None).h(h).a11y_hidden().linear_gradient(std::f32::consts::PI, vec![(0.0, ground), (1.0, rune::Color { a: 0.0, ..ground })])
 }
 
 pub fn loading(note: String, k: &Kit) -> El {

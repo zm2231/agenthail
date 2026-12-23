@@ -70,7 +70,12 @@ fn disc(key: &str, name: &str, fill: rune::Color, k: &Kit, mark: El) -> El {
     let side = k.text_size(24.0);
     let button = |e: El| e.key(key.to_string()).role("button").label(name.to_string()).press_scale(0.92).motion(SPRING);
     let disc = col().size(side, side).radius(side / 2.0).items_center().justify_center().fill(fill).child(mark);
-    if form::touch() { button(col().size(form::TARGET, form::TARGET).items_center().justify_center().child(disc)) } else { button(disc) }
+    if form::touch() {
+        let slot = form::target(side + agenthail_ui::theme::space::S8);
+        button(col().size(slot, slot).items_center().justify_center().child(disc))
+    } else {
+        button(disc)
+    }
 }
 
 pub(crate) fn stop(s: &App, id: &str, k: &Kit) -> Option<El> {

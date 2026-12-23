@@ -845,3 +845,66 @@ fn nothing_from_a_chat_shows_below_its_message_box() {
     }
     crate::look::release_text_scale();
 }
+
+#[test]
+fn a_chat_on_touch_fades_under_its_header_and_leaves_room_above_its_box() {
+    if !isolated("phone_pages::a_chat_on_touch_fades_under_its_header_and_leaves_room_above_its_box") {
+        return;
+    }
+    form::follow_width();
+    for scale in [None, Some(1.6)] {
+        crate::look::hold_text_scale(scale);
+        for screen in Screen::ALL {
+            let at = format!("{} at {scale:?}", screen.name());
+            let dir = Dir::new("chat-edges");
+            let mut rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Long);
+            let all = rt.elements();
+            let view = rt.presented("transcript-a").expect("the chat is on screen").0;
+            let fade = all.iter().position(|e| !e.exiting && e.key.as_deref() == Some("chat-top-fade")).unwrap_or_else(|| panic!("{at}: the chat fades under its header"));
+            let f = all[fade].rect;
+            assert!((f[1] - view[1]).abs() < 0.5 && f[3] >= 20.0 && f[2] >= view[2].min(f[2]) - 0.5, "{at}: the fade runs along the chat's top edge: {f:?} on {view:?}");
+            let under = all.iter().enumerate().filter(|(i, e)| *i > fade && !e.exiting && e.text.is_some() && e.path.contains("/rows-a/") && e.rect[1] < f[1] + f[3]).count();
+            assert_eq!(under, 0, "{at}: rows passing under the header are drawn beneath the fade");
+            let boxed = rt.presented("composer-box").expect("the message box is on screen").0;
+            let last = all.iter().filter(|e| !e.exiting && e.text.is_some() && e.path.contains("/rows-a/") && e.rect[1] < view[1] + view[3]).map(|e| e.rect[1] + e.rect[3]).fold(0.0, f32::max);
+            assert!(last <= boxed[1] - 20.0, "{at}: the last line has room above the box: line ends {last}, box at {}", boxed[1]);
+            rt.update(|_, tx| tx.scroll_to_y("transcript-a", 0.0));
+            for _ in 0..60 {
+                rt.frame(DT);
+            }
+            let first = top_of(&rt, "Question 0").expect("scrolled to its start, the first message is in view");
+            assert!(first >= f[1] + f[3] - 0.5, "{at}: at the start, the first message sits below the fade: {first}");
+        }
+    }
+    crate::look::release_text_scale();
+}
+
+#[test]
+fn the_message_box_on_touch_starts_its_words_at_16_and_keeps_its_buttons_apart_at_every_text_size() {
+    if !isolated("phone_pages::the_message_box_on_touch_starts_its_words_at_16_and_keeps_its_buttons_apart_at_every_text_size") {
+        return;
+    }
+    form::follow_width();
+    for scale in [None, Some(1.6)] {
+        crate::look::hold_text_scale(scale);
+        for screen in Screen::ALL {
+            for kind in [Chat::Long, Chat::Keyboard] {
+                let at = format!("{} at {scale:?}, draft {}", screen.name(), kind == Chat::Keyboard);
+                let dir = Dir::new("chat-box");
+                let rt = chat_open(&dir, screen, Data::LongName, false, "a", kind);
+                let all = rt.elements();
+                let boxed = rt.presented("composer-box").expect("the message box is on screen").0;
+                let words = if kind == Chat::Keyboard { "composer" } else { "composer-hint" };
+                let w = rt.presented(words).unwrap_or_else(|| panic!("{at}: {words} is shown")).0;
+                assert!((w[0] - boxed[0] - agenthail_ui::theme::space::S16).abs() < 0.5, "{at}: {words} starts 16 in from the box: {w:?} in {boxed:?}");
+                let disc = |name: &str| all.iter().find(|e| !e.exiting && e.path.ends_with(&format!("/{name}/#0"))).unwrap_or_else(|| panic!("{at}: {name} is shown")).rect;
+                let (stop, send) = (disc("stop"), disc("send"));
+                assert!(send[0] - (stop[0] + stop[2]) >= agenthail_ui::theme::space::S8, "{at}: Stop and Send stand apart: {stop:?} {send:?}");
+                for d in [stop, send] {
+                    assert!(d[1] >= boxed[1] + agenthail_ui::theme::space::S4 - 0.5 && d[1] + d[3] <= boxed[1] + boxed[3] - agenthail_ui::theme::space::S4 + 0.5, "{at}: the box grows around its buttons: {d:?} in {boxed:?}");
+                }
+            }
+        }
+    }
+    crate::look::release_text_scale();
+}
