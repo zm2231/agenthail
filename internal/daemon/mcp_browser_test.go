@@ -300,7 +300,7 @@ func TestAnAgentRunsJavaScriptOnlyInItsOwnTabAndWaitsForASelectorOrAnExpression(
 	}
 
 	later := `setTimeout(() => { out.innerHTML = '<b id="late">late</b>'; window.late = true }, 300); 1`
-	for _, until := range []map[string]any{{"selector": "#late"}, {"expression": "window.late === true"}} {
+	for _, until := range []map[string]any{{"selector": "#late"}, {"expression": "window.late === true"}, {"expression": "() => window.late"}} {
 		evaluate(map[string]any{"expression": "out.innerHTML = ''; window.late = false; " + later})
 		until["action"], until["tab"], until["seconds"] = "wait", tab, 10
 		browse(t, f.parent, until)
@@ -312,6 +312,9 @@ func TestAnAgentRunsJavaScriptOnlyInItsOwnTabAndWaitsForASelectorOrAnExpression(
 	long := evaluate(map[string]any{"expression": "'<'.repeat(20000) + 'end'"})
 	if whole, err := os.ReadFile(long["file"].(string)); err != nil || long["truncated"] != true || len(whole) != 20003 {
 		t.Fatalf("a long result: truncated %v, file of %d bytes, err %v", long["truncated"], len(whole), err)
+	}
+	if head := long["result"].(string); !strings.HasPrefix(head, strings.Repeat("<", 1000)) || !strings.HasSuffix(head, "…") {
+		t.Fatalf("a long one-line result begins %.20q and ends %q", head, head[max(len(head)-8, 0):])
 	}
 
 	for expression, want := range map[string]string{
@@ -326,6 +329,17 @@ func TestAnAgentRunsJavaScriptOnlyInItsOwnTabAndWaitsForASelectorOrAnExpression(
 	}
 	if out := evaluate(map[string]any{"expression": "document.title"}); out["result"] != "Counter" {
 		t.Fatalf("the tab after a stuck script = %v", out)
+	}
+	if code := refusalCode(t, f.parent, "agenthail_browser", map[string]any{"action": "wait", "tab": tab, "expression": "() => { for (;;) {} }", "seconds": 1}); code != "timeout" {
+		t.Fatalf("a wait that never returns: code %q", code)
+	}
+	if code := refusalCode(t, f.parent, "agenthail_browser", map[string]any{"action": "act", "tab": tab, "kind": "click", "ref": "e999"}); code != "stale_ref" {
+		t.Fatalf("a click on an old ref: code %q", code)
+	}
+	evaluate(map[string]any{"expression": "out.innerHTML = '<input id=field>'; field.focus(); 1"})
+	browse(t, f.parent, map[string]any{"action": "act", "tab": tab, "kind": "type", "text": "typed"})
+	if out := evaluate(map[string]any{"expression": "field.value"}); out["result"] != "typed" {
+		t.Fatalf("typing into the focused element = %v", out["result"])
 	}
 	if code := refusalCode(t, f.child, "agenthail_browser", map[string]any{"action": "evaluate", "tab": tab, "expression": "1"}); code != "not_found" {
 		t.Fatalf("another session's evaluate: code %q", code)

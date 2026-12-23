@@ -160,7 +160,7 @@ func (input mcpBrowserInput) waitMs() int {
 
 func (input mcpBrowserInput) mcpTimeout() time.Duration {
 	if input.Action == "open" {
-		return 12 * time.Minute
+		return 15 * time.Minute
 	}
 	return time.Minute
 }

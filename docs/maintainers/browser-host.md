@@ -105,9 +105,13 @@ keeps the only record of tabs:
   and not already a file (`exists`). The result's `path` is that real path, the
   one checked against the roots, so it can differ from the path given when a
   folder on the way is a symlink (on macOS, `/var` is `/private/var`).
+- A ref that no longer matches answers `stale_ref` at once; take a new
+  snapshot. An element that is there and cannot be used, such as a covered or
+  disabled button, answers `action_failed` with the reason.
 - `tabs.act` takes a `kind` (`click`, `type`, `select`, `hover`, `drag`,
   `press`, `upload`) and a `ref` from the latest snapshot, with a
-  10-second limit. `tabs.wait` waits for visible text, a ref, a `selector`
+  10-second limit. `type` and `press` without a `ref` go to the element that
+  has focus. `tabs.wait` waits for visible text, a ref, a `selector`
   whose match is visible, an `expression` that becomes true, a URL part or
   network idle, at most 30 seconds.
 - `tabs.open`, `tabs.navigate`, `tabs.act` and `tabs.dialog` return once the
@@ -125,7 +129,7 @@ keeps the only record of tabs:
   person uses.
 - The daemon gives each call a minute, longer than the host's own limits, so a
   caller gets the host's error rather than a cut connection. `tabs.open` gets
-  12 minutes, for the first Chromium download.
+  15 minutes: up to 10 to download Chromium, 3 to start it, then the page.
 - A JavaScript dialog is held until `tabs.dialog` accepts or dismisses it.
   Any page operation (`open` or `navigate` while the page loads, `snapshot`,
   `act`, `wait`, `evaluate`, `resize`) during which one opens returns at once with
@@ -134,7 +138,7 @@ keeps the only record of tabs:
 
 ## Output files
 
-Snapshots, text, link lists and screenshots go under `~/.agenthail/browser-host/out/`, in one
+Snapshots, text, link lists, script results and screenshots go under `~/.agenthail/browser-host/out/`, in one
 directory per owner (named by a hash of the owner id, mode 0700; files 0600).
 Each owner keeps at most 64 MiB: a write removes that owner's oldest files
 beyond it, and a single result larger than that is refused (`too_large`).
