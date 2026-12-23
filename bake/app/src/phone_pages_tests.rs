@@ -293,6 +293,7 @@ fn shot() {
     }
     let Some(mut shots) = Shots::new() else { return };
     form::follow_width();
+    as_phone();
     let small = [Screen::Cover, Screen::Phone];
     phone(&mut shots, &Screen::ALL, Data::Busy, Then::Nothing, "busy");
     phone(&mut shots, &Screen::ALL, Data::Empty, Then::Nothing, "empty");
@@ -631,6 +632,39 @@ fn screenshot_png() -> Vec<u8> {
     out
 }
 
+struct TestPhone;
+
+impl feed::platform::Platform for TestPhone {
+    fn read_picked(&self, path: &std::path::Path, most: u64) -> Result<Vec<u8>, feed::platform::Picked> {
+        feed::platform::read_file(path, most)
+    }
+    fn convert_image(&self, input: &std::path::Path, to: feed::platform::Convert) -> Result<Vec<u8>, String> {
+        feed::platform::desktop::Desktop.convert_image(input, to)
+    }
+    fn device_class(&self) -> &'static str {
+        "phone"
+    }
+    fn device_name(&self) -> String {
+        "Test phone".into()
+    }
+    fn local_socket(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+    fn restart_daemon(&self) -> Result<(), feed::connect::Problem> {
+        Err(feed::connect::Problem::StartFailed("a phone doesn't start Agenthail".into()))
+    }
+    fn starts_daemon(&self) -> bool {
+        false
+    }
+    fn sign_in_return(&self) -> Result<Box<dyn feed::platform::SignInReturn>, String> {
+        Err("no sign-in on a test phone".into())
+    }
+}
+
+fn as_phone() {
+    let _ = feed::platform::install(Box::new(TestPhone));
+}
+
 #[test]
 fn chat_shot() {
     if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated("phone_pages::chat_shot") {
@@ -638,6 +672,7 @@ fn chat_shot() {
     }
     let Some(mut shots) = Shots::new() else { return };
     form::follow_width();
+    as_phone();
     let small = [Screen::Cover, Screen::Phone];
     let cases: [(&str, Data, &'static str, Chat, &[Screen]); 12] = [
         ("one-message", Data::Busy, "a", Chat::One, &small),
@@ -734,7 +769,6 @@ fn top_of(rt: &Runtime<App>, words: &str) -> Option<f32> {
     rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with(words))).map(|e| e.rect[1]).reduce(f32::min)
 }
 
-
 fn offset(rt: &Runtime<App>) -> f32 {
     rt.scroll_offset_f64("transcript-a").expect("the transcript scrolls").1 as f32
 }
@@ -746,6 +780,7 @@ fn cover_chat_shot() {
     }
     let Some(mut shots) = Shots::new() else { return };
     form::follow_width();
+    as_phone();
     for (look, dark) in [("dark", true), ("light", false)] {
         let dir = Dir::new("cover-chat");
         let mut rt = chat_open(&dir, Screen::Cover, Data::Busy, dark, "a", Chat::Long);
@@ -1160,3 +1195,6 @@ fn a_project_page_keeps_its_place_after_going_back_and_through_a_fold() {
         }
     }
 }
+
+#[path = "phone_chat_tests.rs"]
+mod chat;

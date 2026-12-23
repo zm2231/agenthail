@@ -1,0 +1,166 @@
+use agenthail_ui::theme::space;
+
+use super::*;
+
+fn presented(rt: &Runtime<App>, key: &str) -> [f32; 4] {
+    rt.presented(key).unwrap_or_else(|| panic!("{key} is on screen")).0
+}
+
+fn words_of(rt: &Runtime<App>, key: &str) -> [f32; 4] {
+    rt.elements().into_iter().find(|e| !e.exiting && e.text.is_some() && (e.key.as_deref() == Some(key) || e.path.contains(&format!("/{key}/")))).map(|e| e.rect).unwrap_or_else(|| panic!("{key} has words on screen"))
+}
+
+fn settle(rt: &mut Runtime<App>) {
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+}
+
+#[test]
+fn on_touch_the_message_box_and_the_chat_share_their_left_and_right_edges() {
+    if !isolated("phone_pages::chat::on_touch_the_message_box_and_the_chat_share_their_left_and_right_edges") {
+        return;
+    }
+    form::follow_width();
+    for screen in Screen::ALL {
+        let dir = Dir::new("chat-edges-line-up");
+        let rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Long);
+        let boxed = presented(&rt, "composer-box");
+        let line = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("/rows-a/") && e.text.as_deref().is_some_and(|t| t.starts_with("The cover keeps"))).last().map(|e| e.rect).expect("the reply's long paragraph is on screen");
+        assert!((boxed[0] - line[0]).abs() < 0.5 && (boxed[0] + boxed[2] - line[0] - line[2]).abs() < 0.5, "{}: the box {boxed:?} and the text {line:?} share both edges", screen.name());
+    }
+}
+
+#[test]
+fn at_the_largest_text_the_placeholder_sits_on_the_line_of_the_stop_and_send_discs() {
+    if !isolated("phone_pages::chat::at_the_largest_text_the_placeholder_sits_on_the_line_of_the_stop_and_send_discs") {
+        return;
+    }
+    form::follow_width();
+    for scale in [None, Some(1.6)] {
+        crate::look::hold_text_scale(scale);
+        for screen in Screen::ALL {
+            let dir = Dir::new("chat-hint-centre");
+            let rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Long);
+            let hint = presented(&rt, "composer-hint");
+            let send = rt.elements().into_iter().find(|e| !e.exiting && e.path.ends_with("/send/#0")).map(|e| e.rect).expect("Send is shown");
+            let (mid, disc) = (hint[1] + hint[3] / 2.0, send[1] + send[3] / 2.0);
+            assert!((mid - disc).abs() < 1.0, "{} at {scale:?}: the placeholder's middle {mid} is the disc's {disc}", screen.name());
+        }
+    }
+    crate::look::release_text_scale();
+}
+
+#[test]
+fn a_failed_send_on_touch_starts_its_words_and_buttons_at_16_with_retry_first() {
+    if !isolated("phone_pages::chat::a_failed_send_on_touch_starts_its_words_and_buttons_at_16_with_retry_first") {
+        return;
+    }
+    form::follow_width();
+    for screen in [Screen::Cover, Screen::Phone, Screen::Upright] {
+        let dir = Dir::new("chat-failed-send");
+        let rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::FailedSend);
+        let boxed = presented(&rt, "composer-box");
+        let note = words_of(&rt, "composer-note");
+        assert!((note[0] - boxed[0] - space::S16).abs() < 0.5, "{}: the failed note starts 16 in: {note:?} in {boxed:?}", screen.name());
+        let starts: Vec<(&str, f32)> = ["send-retry", "send-put-back", "send-dismiss"].into_iter().filter_map(|key| rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(&format!("/{key}/")) && e.rect[2] > 0.0).map(|e| e.rect[0]).reduce(f32::min).map(|x| (key, x))).collect();
+        assert_eq!(starts.first().map(|l| l.0), Some("send-retry"), "{}: Retry comes first: {starts:?}", screen.name());
+        assert!((starts[0].1 - note[0]).abs() < 0.5, "{}: Retry's icon and words line up with the note: {starts:?} note {note:?}", screen.name());
+        assert!(starts.windows(2).all(|w| w[0].1 < w[1].1), "{}: Retry, then Put back, then Dismiss: {starts:?}", screen.name());
+    }
+}
+
+#[test]
+fn on_touch_the_offline_bar_leaves_the_placeholder_plain() {
+    if !isolated("phone_pages::chat::on_touch_the_offline_bar_leaves_the_placeholder_plain") {
+        return;
+    }
+    form::follow_width();
+    as_phone();
+    let dir = Dir::new("chat-offline-hint");
+    let rt = chat_open(&dir, Screen::Phone, Data::Busy, false, "a", Chat::Offline);
+    assert!(rt.presented("page-link").is_some(), "the connection bar is showing");
+    let hint = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("composer-hint") && e.text.is_some()).and_then(|e| e.text).expect("the placeholder is shown");
+    assert!(hint.starts_with("Message ") && !hint.contains(" · "), "the bar says what's wrong, so the placeholder is plain: {hint}");
+}
+
+#[test]
+fn your_photo_sits_on_the_right_like_your_messages() {
+    if !isolated("phone_pages::chat::your_photo_sits_on_the_right_like_your_messages") {
+        return;
+    }
+    form::follow_width();
+    for screen in [Screen::Cover, Screen::Phone] {
+        let dir = Dir::new("chat-photo-side");
+        let rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Photo);
+        let all = rt.elements();
+        let bubble = all.iter().filter(|e| !e.exiting && e.path.contains("/item:u1/") && e.rect[2] > 0.0).map(|e| e.rect[0] + e.rect[2]).fold(f32::MIN, f32::max);
+        let page = presented(&rt, "transcript-a");
+        let picture = presented(&rt, "image-pic");
+        assert!((picture[0] + picture[2] - bubble).abs() < 0.5 && picture[0] > page[0] + page[2] / 4.0, "{}: the photo {picture:?} sits right, leaving the left side free", screen.name());
+    }
+}
+
+#[test]
+fn on_touch_an_agent_row_puts_its_words_under_its_name_and_the_group_has_even_gaps() {
+    if !isolated("phone_pages::chat::on_touch_an_agent_row_puts_its_words_under_its_name_and_the_group_has_even_gaps") {
+        return;
+    }
+    form::follow_width();
+    for screen in [Screen::Cover, Screen::Phone] {
+        let dir = Dir::new("chat-agent-rows");
+        let rt = chat_open(&dir, screen, Data::Busy, false, "a", Chat::Agents);
+        for id in ["in1", "s1"] {
+            let badge = presented(&rt, &format!("agent-badge-{id}"));
+            let words = presented(&rt, &format!("agent-summary-{id}"));
+            assert!(words[1] >= badge[1] + badge[3] - 0.5, "{}: {id}'s words sit under its name line: {words:?} under {badge:?}", screen.name());
+        }
+        let item = |id: &str| presented(&rt, &format!("item:{id}"));
+        let above = item("in1")[1] - (item("u1")[1] + item("u1")[3]);
+        let below = item("a1")[1] - (item("s1")[1] + item("s1")[3]);
+        assert!((above - below).abs() < 0.5, "{}: the same gap above and below the agent rows: {above} and {below}", screen.name());
+    }
+}
+
+fn ask(id: &str, title: &str) -> feed::catalog::OpenRequest {
+    serde_json::from_value(json!({"id": id, "kind": "ask", "title": title, "questions": [{"question": title, "options": [{"id": format!("{id}-yes"), "label": "Yes"}, {"id": format!("{id}-no"), "label": "No"}]}], "actions": [{"id": format!("{id}-yes"), "title": "Yes"}, {"id": format!("{id}-no"), "title": "No"}]})).unwrap()
+}
+
+const ASKS: [(&str, &str); 3] = [("q1", "Keep the page beside the clock all the way down?"), ("q2", "Ship the cover fade at every text size?"), ("q3", "Run the Duo check before the release?")];
+
+pub(super) fn asking(rt: &mut Runtime<App>, shown: &str) {
+    let shown = shown.to_string();
+    rt.update(move |s, _| {
+        s.requests.insert("x".into(), ASKS.iter().map(|(id, title)| ask(id, title)).collect());
+        s.asks.show("x", &shown);
+    });
+    settle(rt);
+}
+
+#[test]
+fn on_touch_the_waiting_line_is_two_lines_a_finger_tall_and_opens_the_question_it_names() {
+    if !isolated("phone_pages::chat::on_touch_the_waiting_line_is_two_lines_a_finger_tall_and_opens_the_question_it_names") {
+        return;
+    }
+    form::follow_width();
+    for screen in [Screen::Cover, Screen::Phone] {
+        let dir = Dir::new("chat-waiting-line");
+        let mut rt = chat_open(&dir, screen, Data::Busy, false, "x", Chat::Waiting);
+        let line = presented(&rt, "question-line");
+        assert!(line[3] >= form::TARGET - 0.5, "{}: the line is a finger tall: {line:?}", screen.name());
+        let reason = words_of(&rt, "question-line-named");
+        assert!(reason[1] > line[1] + 4.0, "{}: the reason is the second line", screen.name());
+        asking(&mut rt, "q2");
+        let named = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("question-line-named")).and_then(|e| e.text);
+        assert_eq!(named.as_deref(), Some(ASKS[1].1), "{}: with three waiting, the line names the one on show", screen.name());
+        let line = presented(&rt, "question-line");
+        let (x, y) = (line[0] + line[2] / 2.0, line[1] + line[3] / 2.0);
+        rt.touch(3, rune::TouchPhase::Started, x, y, 0.0);
+        rt.touch(3, rune::TouchPhase::Ended, x, y, 0.1);
+        settle(&mut rt);
+        assert!(rt.state.tab == crate::ui::panel_decisions::DECISIONS, "{}: a tap opens Decisions", screen.name());
+        let heading = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("/own-asks/") && e.text.as_deref() == Some(ASKS[1].1)).map(|e| e.rect);
+        let view = presented(&rt, "panel-decisions");
+        assert!(heading.is_some_and(|h| h[1] >= view[1] - 0.5 && h[1] + h[3] <= view[1] + view[3] + 0.5), "{}: the question it named is in view: {heading:?} in {view:?}", screen.name());
+    }
+}

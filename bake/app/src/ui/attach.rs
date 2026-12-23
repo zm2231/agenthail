@@ -489,7 +489,7 @@ pub fn pump(s: &mut App) -> bool {
         let mut seen = HashSet::new();
         for (id, pane) in &s.panes {
             for block in pane.blocks.iter().rev() {
-                if let Kind::Image(a) = &block.kind
+                if let Kind::Image { attachment: a, .. } = &block.kind
                     && seen.insert(a.id.clone())
                     && !s.attach.pictures.contains_key(&a.id)
                 {
@@ -681,7 +681,7 @@ pub fn chips(s: &App, id: &str, k: &Kit) -> Option<El> {
     Some(col().key("attachment-tray").w_full().max_h(CHIP_ROWS_SHOWN * 24.0 + (CHIP_ROWS_SHOWN - 1.0) * 6.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(r))
 }
 
-pub fn image_el(s: &App, session: &str, a: &Attachment, k: &Kit) -> El {
+pub fn image_el(s: &App, session: &str, a: &Attachment, yours: bool, k: &Kit) -> El {
     let picture = s.attach.pictures.get(&a.id);
     let decoded = match picture {
         Some(Picture::Ready(image)) => image.size().filter(|[w, h]| *w > 0 && *h > 0).map(|[w, h]| w as f32 / h as f32),
@@ -712,7 +712,7 @@ pub fn image_el(s: &App, session: &str, a: &Attachment, k: &Kit) -> El {
         }
         _ => frame.child(rune_kit::Loader::new().size(k.text_size(14.0)).color(ink3()).build(k)),
     };
-    row().w_full().child(body)
+    row().w_full().children(yours.then(agenthail_ui::parts::spacer)).child(body)
 }
 
 pub fn file_el(s: &App, session: &str, item: &Item, k: &Kit) -> El {

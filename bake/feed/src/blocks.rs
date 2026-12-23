@@ -30,7 +30,7 @@ pub enum Kind {
     Annotation(String),
     Notice(String),
     Instructions(String),
-    Image(Attachment),
+    Image { attachment: Attachment, yours: bool },
     File(Item),
     Files(Vec<AttachedFile>),
     View { view: ViewRef, latest: bool },
@@ -249,7 +249,7 @@ pub fn build(items: &[Item], options: &Options) -> Vec<Block> {
                     }
                 }
                 let kind = match item.attachment.as_ref().filter(|a| a.is_image()) {
-                    Some(attachment) => Kind::Image(attachment.clone()),
+                    Some(attachment) => Kind::Image { attachment: attachment.clone(), yours: item.role_is("user") },
                     None => Kind::Annotation("Image attached".into()),
                 };
                 blocks.push(Block::new(format!("item:{}", item.id), kind, None));
