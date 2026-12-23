@@ -201,6 +201,71 @@ fn a_computer_that_went_away_says_why_it_cannot_be_called_yet() {
 }
 
 #[test]
+fn an_ended_call_asks_to_call_again_only_when_that_is_possible() {
+    if !alone("an_ended_call_asks_to_call_again_only_when_that_is_possible") {
+        return;
+    }
+    let mut rt = opened(PHONE, "connected");
+    for screen in Screen::ALL {
+        rt.set_viewport(screen.size(), 1.0);
+        screen.shape(&mut rt);
+        for keyboard in [0.0, KEYBOARD] {
+            rt.set_keyboard_inset(0.0);
+            unreachable_ended(&mut rt);
+            rt.set_keyboard_inset(keyboard);
+            settle(&mut rt);
+            let what = format!("{} keyboard {keyboard}", screen.name());
+            let says_whole = |rt: &Runtime<Win>| rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).any(|t| t.contains("Call again"));
+            assert!(rt.state.call.can_hang_up_again() && rect(&rt, "voice-call").is_none(), "{what}");
+            assert!(says(&rt, "Audio disconnected.") && !says_whole(&rt), "{what}: it can't be called yet");
+            rt.update(|w, _| {
+                w.call.connection_error = None;
+                w.call.expire(1000.0);
+            });
+            settle(&mut rt);
+            assert!(rt.state.call.can_call() && rect(&rt, "voice-call").is_some(), "{what}");
+            assert!(says_whole(&rt), "{what}: it can be called again");
+        }
+    }
+}
+
+fn picks_another_chat(rt: &mut Runtime<Win>, keyboard: f32) {
+    rt.set_keyboard_inset(0.0);
+    play(rt, "connected", false);
+    rt.update(|w, _| scenes::roster(w));
+    for key in ["voice-menu", "voice-reroute", "voice-route"] {
+        press(rt, key);
+    }
+    rt.set_keyboard_inset(keyboard);
+    settle(rt);
+    rt.paste("sh");
+    settle(rt);
+}
+
+#[test]
+fn the_chats_that_match_stay_in_view_during_a_call_as_the_keyboard_comes_and_goes() {
+    if !alone("the_chats_that_match_stay_in_view_during_a_call_as_the_keyboard_comes_and_goes") {
+        return;
+    }
+    let mut rt = opened(PHONE, "connected");
+    for screen in Screen::ALL {
+        rt.set_viewport(screen.size(), 1.0);
+        screen.shape(&mut rt);
+        picks_another_chat(&mut rt, KEYBOARD);
+        for keyboard in [KEYBOARD, 0.0, KEYBOARD] {
+            rt.set_keyboard_inset(keyboard);
+            settle(&mut rt);
+            let what = format!("{} keyboard {keyboard}", screen.name());
+            let field = rect(&rt, "voice-route").unwrap();
+            let first = rect(&rt, "voice-pick-shop-lead").unwrap_or_else(|| panic!("{what}: the lead is offered"));
+            let header = rect(&rt, "voice-header").unwrap();
+            let dock = rect(&rt, "voice-controls").unwrap();
+            assert!(field[1] >= header[1] + header[3] - 0.5 && first[1] >= field[1] + field[3] && first[1] + first[3] <= dock[1] + 0.5, "{what}: {field:?} {first:?} between {header:?} and {dock:?}");
+        }
+    }
+}
+
+#[test]
 fn a_silent_microphone_is_named_in_the_title() {
     if !alone("a_silent_microphone_is_named_in_the_title") {
         return;
@@ -230,12 +295,22 @@ fn pictures_of_the_folded_call_screen() {
                 settle(rt);
                 shots.take_as_is(rt, screen.size(), &format!("{}-{look}-{what}", screen.name()));
             };
-            for scene in ["ready", "connected", "second-call", "still-held", "denied", "host-ended", "picker"] {
+            for scene in ["ready", "connected", "second-call", "still-held", "denied", "host-ended"] {
                 play(&mut rt, scene, false);
                 take(&mut rt, scene);
             }
+            picks_another_chat(&mut rt, KEYBOARD);
+            take(&mut rt, "picker-keyboard");
+            rt.set_keyboard_inset(0.0);
+            take(&mut rt, "picker");
+            rt.set_keyboard_inset(0.0);
             unreachable_ended(&mut rt);
             take(&mut rt, "unreachable-ended");
+            rt.update(|w, _| {
+                w.call.connection_error = None;
+                w.call.expire(1000.0);
+            });
+            take(&mut rt, "can-call-again");
             play(&mut rt, "connected", false);
             rt.update(|w, _| w.call.held = true);
             take(&mut rt, "on-hold");

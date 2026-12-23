@@ -599,6 +599,36 @@ fn the_ids_of_old_calls_are_kept_small_and_bounded() {
 }
 
 #[test]
+fn an_error_says_to_call_again_only_once_the_computer_has_ended_the_call() {
+    let errors = [
+        ("Audio disconnected. Call again to resume this conversation.", "Audio disconnected."),
+        ("The connection to studio was lost. Audio has stopped. Call again when it reconnects.", "The connection to studio was lost. Audio has stopped."),
+        ("This phone couldn't set up the call's audio. Call again.", "This phone couldn't set up the call's audio."),
+        ("iOS didn't turn on call audio. Call again once any other call has ended.", "iOS didn't turn on call audio."),
+        ("Codex is signed out.", "Codex is signed out."),
+    ];
+    for (whole, short) in errors {
+        let mut call = ready();
+        let id = connected(&mut call);
+        let notice = format!("{TOOLS_OUTDATED}: choose New conversation.");
+        let stop = only_job(&call.peer("error", &format!("{whole} {notice}"), 0.0));
+        let short = (Some(short.to_string()), Some(notice.clone()));
+        assert!(call.hangup_pending && !call.can_call());
+        assert_eq!(call.said_error(), short, "the computer hasn't answered yet");
+        call.reply(stop, Err("timed out".into()), 1.0);
+        assert!(call.hangup_unconfirmed);
+        assert_eq!(call.said_error(), short, "the computer didn't answer");
+        let read = refresh(&call.tick(60.0));
+        let told = only_job(&call.reply(read, Ok(state(json!({"phase": "connected", "attemptId": id}))), 60.0));
+        assert!(call.left_over().is_some());
+        assert_eq!(call.said_error(), short, "the computer still has the call");
+        call.reply(told, Ok(state(json!({"phase": "ended", "attemptId": id}))), 61.0);
+        assert!(call.can_call());
+        assert_eq!(call.said_error(), (Some(whole.into()), Some(notice)), "it can be called again");
+    }
+}
+
+#[test]
 fn only_one_request_to_hang_up_again_is_on_its_way_at_a_time() {
     let mut call = ready();
     let id = connected(&mut call);

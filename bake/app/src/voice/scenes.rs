@@ -64,6 +64,7 @@ pub(super) fn roster(w: &mut Win) {
 fn picker(w: &mut Win) {
     connected(w);
     roster(w);
+    w.routing = true;
     w.fill_route("sh", "");
     w.picking = Some(1);
 }

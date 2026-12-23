@@ -119,7 +119,7 @@ pub(super) fn reason(w: &Win) -> Option<String> {
     if w.call.mic_denied {
         return Some(MIC_OFF.into());
     }
-    let error = w.call.error.as_deref().and_then(|error| without_tools_notice(error).0);
+    let error = w.call.said_error().0;
     let message = w.call.state.as_ref().and_then(|s| s.message.as_deref()).filter(|_| !put_away(w)).and_then(|m| without_tools_notice(m).0);
     let note = message.map(|m| w.call.note(&m)).filter(|note| note.error).map(|note| note.text);
     error.or(note)
@@ -147,7 +147,7 @@ pub(super) fn trouble(w: &Win, k: &Kit) -> Vec<El> {
                 .child(row().child(settings)),
         );
     }
-    let (error, from_error) = w.call.error.as_deref().filter(|_| !w.call.mic_denied).map(without_tools_notice).unwrap_or_default();
+    let (error, from_error) = if w.call.mic_denied { (None, None) } else { w.call.said_error() };
     if let Some(error) = error {
         said.push(note(error, fail(), k).key("voice-error"));
     }

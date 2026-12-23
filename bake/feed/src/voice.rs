@@ -62,6 +62,10 @@ pub fn without_tools_notice(message: &str) -> (Option<String>, Option<String>) {
     ((!rest.is_empty()).then(|| rest.to_string()), Some(message[at..].trim().to_string()))
 }
 
+fn without_call_again(error: &str) -> String {
+    error.split_once(" Call again").map_or(error, |(happened, _)| happened).to_string()
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct Party {
     #[serde(default)]
@@ -619,6 +623,12 @@ impl Call {
         self.hangup_unconfirmed || self.left_over().is_some()
     }
 
+    pub fn said_error(&self) -> (Option<String>, Option<String>) {
+        let (error, notice) = self.error.as_deref().map(without_tools_notice).unwrap_or_default();
+        let ending = self.hangup_pending || self.can_hang_up_again();
+        (error.map(|error| if ending { without_call_again(&error) } else { error }), notice)
+    }
+
     pub fn elsewhere(&self) -> bool {
         !self.active() && self.state.as_ref().is_some_and(|s| s.has_call() && !s.occupied && !self.hung_up(s))
     }
@@ -788,7 +798,7 @@ impl Call {
             self.fetch(Req::Refresh, None);
         }
         if self.host_has_call && self.attempt.is_some() && now - self.last_beat >= HEARTBEAT_GRACE_SECS {
-            let lost = format!("The connection to {} was lost. Audio has stopped; call again when it reconnects.", self.host());
+            let lost = format!("The connection to {} was lost. Audio has stopped. Call again when it reconnects.", self.host());
             self.error.get_or_insert(lost);
             self.end_call("host_unreachable");
         }

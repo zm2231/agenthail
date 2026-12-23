@@ -196,7 +196,7 @@ fn said_so_far(w: &Win, shape: Shape, under_clock: Option<bool>, k: &Kit) -> El 
     });
     let scroller = col().w_full().grow(1.0).shrink().min_h(0.0).scroll(ScrollSpec { stick_bottom: live && !picking }).scroll_edge_fade(24.0);
     let scroller = if under_clock.is_some() { beside::scrolls_unkept(list, scroller, headed) } else { scroller.key(list) };
-    scroller.child(middle(body.w_full()))
+    scroller.child(middle(body.w_full()).key("voice-words"))
 }
 
 fn routing(w: &Win, k: &Kit) -> Option<El> {
