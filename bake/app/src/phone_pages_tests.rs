@@ -520,39 +520,6 @@ fn screenshot_png() -> Vec<u8> {
     out
 }
 
-struct TestPhone;
-
-impl feed::platform::Platform for TestPhone {
-    fn read_picked(&self, path: &std::path::Path, most: u64) -> Result<Vec<u8>, feed::platform::Picked> {
-        feed::platform::read_file(path, most)
-    }
-    fn convert_image(&self, input: &std::path::Path, to: feed::platform::Convert) -> Result<Vec<u8>, String> {
-        feed::platform::desktop::Desktop.convert_image(input, to)
-    }
-    fn device_class(&self) -> &'static str {
-        "phone"
-    }
-    fn device_name(&self) -> String {
-        "Test phone".into()
-    }
-    fn local_socket(&self) -> Option<std::path::PathBuf> {
-        None
-    }
-    fn restart_daemon(&self) -> Result<(), feed::connect::Problem> {
-        Err(feed::connect::Problem::StartFailed("a phone doesn't start Agenthail".into()))
-    }
-    fn starts_daemon(&self) -> bool {
-        false
-    }
-    fn sign_in_return(&self) -> Result<Box<dyn feed::platform::SignInReturn>, String> {
-        Err("no sign-in on a test phone".into())
-    }
-}
-
-fn as_phone() {
-    let _ = feed::platform::install(Box::new(TestPhone));
-}
-
 #[test]
 fn chat_shot() {
     if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated("phone_pages::chat_shot") {

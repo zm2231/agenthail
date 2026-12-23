@@ -1,3 +1,4 @@
+use feed::push::Handset;
 use rune::{DisplayFeature, DisplayFeatureOrientation, DisplayFeatureState};
 
 use super::*;
@@ -37,7 +38,7 @@ impl Screen {
         }
     }
 
-    pub(super) fn shape(self, rt: &mut Runtime<App>) {
+    pub(super) fn shape<S: 'static>(self, rt: &mut Runtime<S>) {
         let covered = |bounds| DisplayFeature::fold(bounds, DisplayFeatureOrientation::Vertical, DisplayFeatureState::Flat).with_occlusion(rune::DisplayFeatureOcclusion::Full);
         match self {
             Screen::Cover => {
@@ -74,10 +75,10 @@ impl Shots {
         Some(Shots { gpu, renderer, out })
     }
 
-    pub(super) fn scrolled_to(&mut self, rt: &mut Runtime<App>, size: (f32, f32), list: &str, y: f32) {
-        let offset = |rt: &Runtime<App>| rt.scroll_offset_f64(list).unwrap_or_else(|| panic!("{list} scrolls")).1 as f32;
+    pub(super) fn scrolled_to<S: 'static>(&mut self, rt: &mut Runtime<S>, size: (f32, f32), list: &str, y: f32) {
+        let offset = |rt: &Runtime<S>| rt.scroll_offset_f64(list).unwrap_or_else(|| panic!("{list} scrolls")).1 as f32;
         let target = rune::render::Offscreen::new(&self.gpu.device, size.0 as u32, size.1 as u32);
-        let mut frame = |rt: &mut Runtime<App>| {
+        let mut frame = |rt: &mut Runtime<S>| {
             rt.frame(DT);
             self.renderer.render_runtime_to_offscreen(&self.gpu.device, &self.gpu.queue, &target, rt);
         };
@@ -104,12 +105,12 @@ impl Shots {
         }
     }
 
-    pub(super) fn take(&mut self, rt: &mut Runtime<App>, size: (f32, f32), name: &str) {
+    pub(super) fn take<S: 'static>(&mut self, rt: &mut Runtime<S>, size: (f32, f32), name: &str) {
         rt.settle_all();
         self.take_as_is(rt, size, name);
     }
 
-    pub(super) fn take_as_is(&mut self, rt: &mut Runtime<App>, size: (f32, f32), name: &str) {
+    pub(super) fn take_as_is<S: 'static>(&mut self, rt: &mut Runtime<S>, size: (f32, f32), name: &str) {
         let target = rune::render::Offscreen::new(&self.gpu.device, size.0 as u32, size.1 as u32);
         for _ in 0..3 {
             rt.frame(DT);
@@ -119,18 +120,38 @@ impl Shots {
     }
 }
 
-pub(super) fn frames(rt: &mut Runtime<App>) {
+pub(super) fn frames<S: 'static>(rt: &mut Runtime<S>) {
     for _ in 0..60 {
         rt.frame(DT);
     }
 }
 
-pub(super) fn reshape(rt: &mut Runtime<App>, to: Screen) {
-    rt.set_viewport(to.size(), 1.0);
-    to.shape(rt);
-    for _ in 0..60 {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Arrives {
+    Together,
+    SizeFirst,
+    SizeLast,
+}
+
+pub(super) fn reshape<S: 'static>(rt: &mut Runtime<S>, to: Screen) {
+    reshape_as(rt, to, Arrives::Together);
+}
+
+pub(super) fn reshape_as<S: 'static>(rt: &mut Runtime<S>, to: Screen, arrives: Arrives) {
+    if arrives == Arrives::SizeLast {
+        to.shape(rt);
+    } else {
+        rt.set_viewport(to.size(), 1.0);
+    }
+    if arrives != Arrives::Together {
         rt.frame(DT);
     }
+    if arrives == Arrives::SizeLast {
+        rt.set_viewport(to.size(), 1.0);
+    } else {
+        to.shape(rt);
+    }
+    frames(rt);
 }
 
 pub(super) fn daemon_down(rt: &mut Runtime<App>) {
@@ -139,4 +160,64 @@ pub(super) fn daemon_down(rt: &mut Runtime<App>) {
         s.snapshots = 3;
         crate::ui::connect::down(s, feed::connect::Problem::NotRunning("http://127.0.0.1:7412".into()));
     });
+}
+
+struct TestPhone(Option<&'static dyn Handset>);
+
+impl feed::platform::Platform for TestPhone {
+    fn read_picked(&self, path: &std::path::Path, most: u64) -> Result<Vec<u8>, feed::platform::Picked> {
+        feed::platform::read_file(path, most)
+    }
+    fn convert_image(&self, input: &std::path::Path, to: feed::platform::Convert) -> Result<Vec<u8>, String> {
+        feed::platform::desktop::Desktop.convert_image(input, to)
+    }
+    fn device_class(&self) -> &'static str {
+        "phone"
+    }
+    fn device_name(&self) -> String {
+        "Test phone".into()
+    }
+    fn local_socket(&self) -> Option<std::path::PathBuf> {
+        None
+    }
+    fn restart_daemon(&self) -> Result<(), feed::connect::Problem> {
+        Err(feed::connect::Problem::StartFailed("a phone doesn't start Agenthail".into()))
+    }
+    fn starts_daemon(&self) -> bool {
+        false
+    }
+    fn sign_in_return(&self) -> Result<Box<dyn feed::platform::SignInReturn>, String> {
+        Err("no sign-in on a test phone".into())
+    }
+    fn handset(&self) -> Option<&dyn Handset> {
+        self.0
+    }
+}
+
+pub(super) fn as_phone() {
+    as_phone_with(None);
+}
+
+pub(super) fn as_phone_with(handset: Option<&'static dyn Handset>) {
+    let _ = feed::platform::install(Box::new(TestPhone(handset)));
+}
+
+#[test]
+fn a_phone_ends_in_the_same_shape_whichever_of_its_size_and_its_clock_arrives_first() {
+    if !isolated("phone::a_phone_ends_in_the_same_shape_whichever_of_its_size_and_its_clock_arrives_first") {
+        return;
+    }
+    agenthail_ui::form::follow_width();
+    let dir = Dir::new("phone-arrives");
+    let mut rt = runtime(app(sessions(&["a"]), &dir), COVER);
+    for (from, to) in [(Screen::Cover, Screen::Upright), (Screen::Upright, Screen::Cover), (Screen::Upright, Screen::Sideways), (Screen::Sideways, Screen::Phone)] {
+        let ends = [Arrives::Together, Arrives::SizeFirst, Arrives::SizeLast].map(|arrives| {
+            reshape(&mut rt, from);
+            reshape_as(&mut rt, to, arrives);
+            let shape = agenthail_ui::form::shape();
+            assert_eq!(shape.size, to.size(), "{arrives:?}");
+            (shape.safe, agenthail_ui::form::clock_column())
+        });
+        assert!(ends.iter().all(|end| *end == ends[0]), "{} to {}: {ends:?}", from.name(), to.name());
+    }
 }
