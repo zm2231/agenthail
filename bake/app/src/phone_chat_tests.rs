@@ -257,4 +257,12 @@ fn on_touch_open_in_new_window_opens_the_chat_in_the_one_window() {
     settle(&mut rt);
     assert!(rt.state.windows.open.is_empty(), "a phone keeps one window");
     assert!(matches!(rt.state.route(), Some(Route::Session { id }) if id == "b"), "the chat opens where you are");
+    rt.update(|s, _| {
+        let saved = feed::windows::read(&json!([{"session": "a"}, {"session": "b"}]));
+        assert_eq!(saved.len(), 2, "the saved layout lists two chat windows");
+        crate::ui::window::restore(s, &saved);
+    });
+    settle(&mut rt);
+    assert!(rt.state.windows.open.is_empty() && crate::ui::window::take_to_show(&mut rt.state).is_empty(), "windows saved on a computer don't come back on a phone");
+    assert!(matches!(rt.state.route(), Some(Route::Session { id }) if id == "b"), "and the chat on screen stays");
 }

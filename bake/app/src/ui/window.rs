@@ -321,7 +321,7 @@ pub fn take_to_show(s: &mut App) -> Vec<(Id, bool)> {
 
 pub fn restore(s: &mut App, saved: &[Saved]) -> Vec<Id> {
     let mut ids = Vec::new();
-    for w in saved {
+    for w in saved.iter().filter(|_| !agenthail_ui::form::touch()) {
         let id = open(s, &w.session);
         if let Some(o) = s.windows.open.iter_mut().find(|o| o.id == id) {
             o.frame = w.frame;
