@@ -24,14 +24,18 @@ pub fn remember(list: &str) -> impl Fn(ScrollPos) + 'static {
 }
 
 pub fn scrolls(list: &str, scroller: El, inset: f32) -> El {
-    scrolls_rows(list, None, scroller, inset)
+    scrolls_in::<App>(list, None, scroller, inset)
 }
 
 pub fn scrolls_rows(list: &str, rows: Option<&str>, scroller: El, inset: f32) -> El {
+    scrolls_in::<App>(list, rows, scroller, inset)
+}
+
+pub fn scrolls_in<S: 'static>(list: &str, rows: Option<&str>, scroller: El, inset: f32) -> El {
     if !form::touch() {
         return scroller.key(list.to_string());
     }
-    let scroller = super::keep::kept(list, rows, scroller.key(list.to_string()).chain_scroll_offset(remember(list)));
+    let scroller = super::keep::kept::<S>(list, rows, scroller.key(list.to_string()).chain_scroll_offset(remember(list)));
     match form::beside_clock() {
         0.0 => scroller,
         clock => scroller.w(form::column() - inset + clock).shrink_by(0.0).pr(inset + clock),

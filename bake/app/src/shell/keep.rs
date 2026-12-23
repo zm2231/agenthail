@@ -28,6 +28,12 @@ thread_local! {
     static UNREAD: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
 }
 
+#[cfg(test)]
+pub fn forget() {
+    KEPT.with_borrow_mut(HashMap::clear);
+    UNREAD.with_borrow_mut(Vec::clear);
+}
+
 fn steady() -> form::Shape {
     form::Shape { keyboard: 0.0, ..form::shape() }
 }
@@ -36,10 +42,10 @@ fn with<T>(list: &str, f: impl FnOnce(&mut Kept) -> T) -> T {
     KEPT.with_borrow_mut(|kept| f(kept.entry(list.to_string()).or_default()))
 }
 
-pub fn kept(list: &str, rows: Option<&str>, scroller: El) -> El {
+pub fn kept<S: 'static>(list: &str, rows: Option<&str>, scroller: El) -> El {
     let (watched, laid) = (list.to_string(), list.to_string());
     let rows = rows.map(str::to_string);
-    scroller.scroll_anchor().chain_scroll_offset(move |at| watch(&watched, rows.as_deref(), at)).chain_on_layout_tx(move |_: &mut App, r, tx| restore(&laid, r, tx))
+    scroller.scroll_anchor().chain_scroll_offset(move |at| watch(&watched, rows.as_deref(), at)).chain_on_layout_tx(move |_: &mut S, r, tx| restore(&laid, r, tx))
 }
 
 fn watch(list: &str, rows: Option<&str>, at: ScrollPos) {

@@ -194,7 +194,7 @@ fn tab_row(s: &Prefs, tab: usize, whole: bool, k: &Kit) -> El {
 
 fn list(s: &Prefs, whole: bool, under: f32, k: &Kit) -> El {
     let rows = col().w_full().gap(2.0).px(space::S8).pb(space::S12 + under).children(ORDER.map(|tab| tab_row(s, tab, whole, k)));
-    beside::scrolls(TAB_LIST, col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(rows)
+    beside::scrolls_in::<Prefs>(TAB_LIST, None, col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(rows)
 }
 
 fn page_of(s: &Prefs, page: El, k: &Kit) -> El {

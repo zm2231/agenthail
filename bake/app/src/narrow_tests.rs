@@ -740,7 +740,8 @@ fn a_message_box_below_the_clock_is_as_wide_as_the_screen_and_a_long_draft_stays
                 });
                 settle(&mut rt);
                 let [x, y, wide, tall] = rect(&rt, "composer-box");
-                assert_eq!((x, x + wide), (16.0, w - 16.0), "{route:?}");
+                let edge = if matches!(route, Route::Session { .. }) { crate::ui::chat_look::COLUMN_PAD } else { 16.0 };
+                assert_eq!((x, x + wide), (edge, w - edge), "{route:?}: the box shares the page's text edges");
                 assert!(y >= clock_bottom && y + tall <= h - keyboard, "{route:?} with a keyboard of {keyboard}: {y} {tall}");
             }
         }

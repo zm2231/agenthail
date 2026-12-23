@@ -94,7 +94,7 @@ pub fn column() -> f32 {
 pub fn scroll(page: El) -> El {
     let above_the_crease = form::shape().fold.is_some_and(|fold| fold.across);
     let under = if form::touch() && form::shape().keyboard == 0.0 && !above_the_crease { form::shape().safe[2] } else { 0.0 };
-    crate::shell::beside::scrolls("settings-scroll", col().w_full().grow(1.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(col().w_full().px(gutter()).pt(24.0).pb(32.0 + under).child(page.w_full().max_w(column())))
+    crate::shell::beside::scrolls_in::<Prefs>("settings-scroll", None, col().w_full().grow(1.0).min_w(0.0).scroll(ScrollSpec { stick_bottom: false }), 0.0).child(col().w_full().px(gutter()).pt(24.0).pb(32.0 + under).child(page.w_full().max_w(column())))
 }
 
 pub fn button(label: impl Into<String>) -> Button {

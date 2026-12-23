@@ -237,6 +237,7 @@ fn app(sessions: Vec<Session>, dir: &Dir) -> App {
 }
 
 fn runtime(app: App, size: (f32, f32)) -> Runtime<App> {
+    crate::shell::keep::forget();
     let spec = AppSpec::<App> {
         poll: Some(crate::poll),
         on_key: Some(crate::on_key),
