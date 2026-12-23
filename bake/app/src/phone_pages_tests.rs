@@ -301,6 +301,23 @@ fn mac_shot() {
 }
 
 #[test]
+fn mac_chat_shot() {
+    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated("phone_pages::mac_chat_shot") {
+        return;
+    }
+    let Some(mut shots) = Shots::new() else { return };
+    for (look, dark) in [("dark", true), ("light", false)] {
+        for (size, name) in [((1440.0, 900.0), "wide"), (crate::shell::onscreen::MIN_SIZE, "narrowest")] {
+            for (kind, tag) in [(Chat::Long, "long"), (Chat::FailedSend, "failed-send")] {
+                let dir = Dir::new("mac-chat");
+                let mut rt = chat_open_at(&dir, size, |_| {}, 0.0, Data::Busy, dark, "a", kind);
+                shots.take(&mut rt, size, &format!("mac-chat-{tag}-{name}-{look}"));
+            }
+        }
+    }
+}
+
+#[test]
 fn a_phone_page_drawn_from_saved_data_says_when_it_was_saved() {
     if !isolated("phone_pages::a_phone_page_drawn_from_saved_data_says_when_it_was_saved") {
         return;
@@ -388,7 +405,7 @@ fn chat(kind: Chat) -> Vec<feed::Item> {
         ]),
         Chat::Photo => json!([
             {"id": "u1", "kind": "message", "role": "user", "text": "Here's what the cover looks like now."},
-            {"id": "i1", "kind": "attachment", "role": "user", "attachment": {"id": "pic", "mediaType": "image/png", "width": 1179, "height": 2556}},
+            {"id": "i1", "kind": "attachment", "role": "user", "attachment": {"id": "pic", "mediaType": "image/png", "width": 393, "height": 852}},
             {"id": "a1", "kind": "message", "role": "assistant", "text": "The page stays in the narrow column all the way down; only the top needs to avoid the clock."},
         ]),
         Chat::Agents => json!([
@@ -402,13 +419,27 @@ fn chat(kind: Chat) -> Vec<feed::Item> {
 }
 
 fn chat_open(dir: &Dir, screen: Screen, data: Data, dark: bool, id: &'static str, kind: Chat) -> Runtime<App> {
-    let mut rt = opened(dir, screen.size(), |rt| screen.shape(rt), data, dark);
+    let keyboard = if matches!(screen, Screen::Cover) { 300.0 } else { 335.0 };
+    chat_open_at(dir, screen.size(), |rt| screen.shape(rt), keyboard, data, dark, id, kind)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn chat_open_at(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), keyboard: f32, data: Data, dark: bool, id: &'static str, kind: Chat) -> Runtime<App> {
+    let mut rt = opened(dir, size, shape, data, dark);
     rt.update(move |s, _| {
         crate::over::nav::go(s, Route::session(id));
         crate::load_pane(s, id);
         if let Some(pane) = s.panes.get_mut(id) {
             pane.transcript.prepend(chat(kind));
             pane.rebuild(&mut 0);
+        }
+        if kind == Chat::Photo {
+            crate::ui::attach::setup(s, std::sync::Arc::new(|| {}));
+            crate::ui::attach::adopt(s);
+            if let Some(cache) = &s.attach.cache {
+                let picture = crate::ui::attach::Picture::Ready(cache.load_scaled(screenshot_png(), 520.0, 2.0));
+                s.attach.pictures.insert("pic".into(), picture);
+            }
         }
         match kind {
             Chat::Keyboard => crate::ui::paste::set_composer(s, "Can you also check the sideways layout on the folded cover before the release?"),
@@ -417,12 +448,33 @@ fn chat_open(dir: &Dir, screen: Screen, data: Data, dark: bool, id: &'static str
         }
     });
     if kind == Chat::Keyboard {
-        rt.set_keyboard_inset(if matches!(screen, Screen::Cover) { 300.0 } else { 335.0 });
+        rt.set_keyboard_inset(keyboard);
     }
     for _ in 0..60 {
         rt.frame(DT);
     }
+    while kind == Chat::Photo && !matches!(rt.state.attach.pictures.get("pic"), Some(crate::ui::attach::Picture::Ready(image)) if image.size().is_some()) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        rt.frame(DT);
+    }
     rt
+}
+
+fn screenshot_png() -> Vec<u8> {
+    let (w, h) = (393u32, 852u32);
+    let mut pixels = Vec::with_capacity((w * h * 3) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let card = (24..369).contains(&x) && (y % 160) > 40 && (y % 160) < 140;
+            let [r, g, b] = if y < 120 { [30, 34, 44] } else if card { [236, 238, 242] } else { [200 - (y / 8) as u8 % 40, 210, 228] };
+            pixels.extend([r, g, b]);
+        }
+    }
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, w, h);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+    out
 }
 
 #[test]
