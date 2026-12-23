@@ -24,6 +24,9 @@ pub trait Reads: Sized + 'static {
     fn chats(&self) -> Arc<Vec<Session>>;
     fn recorded(&self, file: &str) -> Option<String>;
     fn may_plan(&mut self) -> bool;
+    fn away(&self) -> bool {
+        false
+    }
     fn show(&mut self, chat: &str);
 }
 
@@ -334,7 +337,7 @@ const BAR_LEAST: f32 = 120.0;
 
 fn meter_row<S: Reads>(s: &S, m: &Meter, k: &Kit) -> El {
     let pct = m.percent;
-    let color = if m.critical() { fail() } else if pct >= 60.0 || m.severity == "warning" { you() } else { theme::ink() };
+    let color = if m.critical() { fail() } else { theme::ink() };
     let read = m.as_of.as_deref().and_then(feed::catalog::parse_time).map(|at| ((s.now() - at).whole_seconds() / 60).max(1));
     let resets = match (m.aged, read) {
         (true, Some(minutes)) => format!("read {} ago", span(minutes)),
@@ -398,7 +401,7 @@ fn sessions_on<S: Reads>(s: &S, set: &Set, most: usize, k: &Kit) -> Vec<El> {
                 .px(4.0)
                 .min_h(agenthail_ui::form::target(0.0))
                 .on_press(move |s: &mut S| s.show(&id))
-                .child(el().size(6.0, 6.0).radius(3.0).fill(if x.limit(s.now()).is_some() { you() } else { ink3() }))
+                .child(el().size(6.0, 6.0).radius(3.0).fill(if x.limit(s.now()).is_some() { fail() } else { ink3() }))
                 .child(text(x.title()).font(k.text(META)).color(ink2()).truncate())
         })
         .collect()
@@ -429,7 +432,7 @@ fn account_card<S: Reads>(s: &S, set: &Set, k: &Kit) -> El {
         .child(row().gap(8.0).items_center().child(text(set.title()).font(k.text(BODY_STRONG)).color(theme::ink()).truncate()).child(el().grow(1.0)).child(text(set.host.clone()).font(k.text(META)).color(ink3())));
     c = c.children(set.meters.iter().map(|m| meter_row(s, m, k)));
     if let Some(told) = set.told() {
-        c = c.child(problem(s, format!("{}:{}:{}", set.host_id, set.provider, set.root), told, you(), k));
+        c = c.child(problem(s, format!("{}:{}:{}", set.host_id, set.provider, set.root), told, ink2(), k));
     } else if let Some(proxy) = set.via() {
         c = c.child(text(format!("Runs through the {proxy} proxy; its accounts are below")).font(k.text(META)).color(ink2()).wrap());
     } else if set.meters.is_empty() {
@@ -445,7 +448,7 @@ fn proxy_account<S: Reads>(s: &S, group: &ProxyGroup, a: &ProxyAccount, k: &Kit)
         head = head.child(text("in use").font(k.text(META)).color(pass()));
     }
     if !a.status.is_empty() && a.status != "active" {
-        head = head.child(text(a.status.clone()).font(k.text(META)).color(you()));
+        head = head.child(text(a.status.clone()).font(k.text(META)).color(if a.status == "unavailable" { fail() } else { ink2() }));
     }
     let mut c = col().w_full().gap(6.0).padding(CARD_PAD).radius(8.0).fill(agenthail_ui::theme::tone(0.04)).child(head);
     c = c.children(a.meters.iter().map(|m| meter_row(s, m, k)));
@@ -457,6 +460,7 @@ fn proxy_account<S: Reads>(s: &S, group: &ProxyGroup, a: &ProxyAccount, k: &Kit)
             .variant(if on { ButtonVariant::Contrast } else { ButtonVariant::Neutral })
             .control_size(ControlSize::Small)
             .help(help)
+            .disabled(s.away())
             .on_press(move |s: &mut S| preview(s, toggle.clone()))
             .build(k)
             .key(format!("prefer-{}-{}", group.proxy.id, a.id)),
@@ -468,6 +472,7 @@ fn proxy_account<S: Reads>(s: &S, group: &ProxyGroup, a: &ProxyAccount, k: &Kit)
                 .variant(ButtonVariant::Ghost)
                 .control_size(ControlSize::Small)
                 .help(format!("Prefers this account and turns off the other {} accounts on this proxy", a.provider))
+                .disabled(s.away())
                 .on_press(move |s: &mut S| preview(s, only.clone()))
                 .build(k)
                 .key(format!("prefer-only-{}-{}", group.proxy.id, a.id)),
@@ -480,6 +485,7 @@ fn proxy_account<S: Reads>(s: &S, group: &ProxyGroup, a: &ProxyAccount, k: &Kit)
             .variant(ButtonVariant::Ghost)
             .control_size(ControlSize::Small)
             .help(help)
+            .disabled(s.away())
             .on_press(move |s: &mut S| preview(s, status.clone()))
             .build(k)
             .key(format!("status-{}-{}", group.proxy.id, a.id)),
@@ -492,7 +498,7 @@ fn proxy_account<S: Reads>(s: &S, group: &ProxyGroup, a: &ProxyAccount, k: &Kit)
 
 pub fn page<S: Reads>(s: &S, k: &Kit) -> El {
     let mut body = col().w_full().gap(10.0);
-    if let Some(error) = &s.accounts().refresh_error {
+    if let Some(error) = s.accounts().refresh_error.as_ref().filter(|_| !s.away()) {
         let stale = "Couldn't refresh usage, so these readings may be out of date";
         let mut told = Told::or(error, || format!("{stale}."));
         if told.detail.is_none() {
@@ -502,6 +508,7 @@ pub fn page<S: Reads>(s: &S, k: &Kit) -> El {
     }
     match &s.accounts().sets {
         None => body = body.child(text("Reading usage…").font(k.text(META)).color(ink2())),
+        Some(Err(_)) if s.away() => {}
         Some(Err(error)) => body = body.child(problem(s, "refresh".into(), Told::or(error, || "Couldn't read usage right now.".into()), fail(), k)),
         Some(Ok(sets)) => {
             let plain = prefer::accounts(sets);
@@ -512,7 +519,7 @@ pub fn page<S: Reads>(s: &S, k: &Kit) -> El {
                 body = body.child(text(group.heading()).font(k.text(BODY_STRONG)).color(theme::ink()).pt(4.0));
                 body = body.children(group.accounts.iter().map(|a| proxy_account(s, &group, a, k)));
                 if let Some(told) = group.told() {
-                    body = body.child(problem(s, format!("proxy:{}", if group.proxy.id.is_empty() { &group.host } else { &group.proxy.id }), told, you(), k));
+                    body = body.child(problem(s, format!("proxy:{}", if group.proxy.id.is_empty() { &group.host } else { &group.proxy.id }), told, ink2(), k));
                 }
             }
             if let Some(holder) = &s.accounts().pool {
