@@ -85,8 +85,11 @@ fn watch(list: &str, rows: Option<&str>, at: ScrollPos) {
         Some(_) if at.max[1] - at.offset[1] < AT_END => Some(Place::End),
         Some(_) => None,
     };
+    let by_hand = matches!(at.source, ScrollSource::Direct | ScrollSource::Momentum | ScrollSource::EdgeReturn);
     with(list, |k| {
-        if k.shape != Some(steady()) {
+        if by_hand {
+            k.shape = Some(steady());
+        } else if k.shape != Some(steady()) {
             return;
         }
         k.moves += 1;

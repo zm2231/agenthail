@@ -1067,6 +1067,7 @@ fn a_rightward_drag_on_a_wide_block_scrolls_it_and_only_the_edge_or_a_block_that
             assert!(!pulls_page(&mut rt, (mid, y), mid + 120.0), "{}: a rightward drag on the {part} at its left end does not go back", screen.name());
             let now = if part == "code" { wide_parts(&rt).3 } else { wide_parts(&rt).1 };
             assert!((now[0] - inner[0]).abs() < 1.0 && matches!(rt.state.route(), Some(Route::Session { .. })), "{}: the {part} stays at its left end in the chat", screen.name());
+            assert!(!rt.state.open.iter().any(|k| k.starts_with("tools:")), "{}: a rightward drag on the {part} is not a tap, so the message's actions stay closed", screen.name());
             assert!(pulls_page(&mut rt, (10.0, y), 130.0), "{}: a drag from within 24 of the edge over the {part} goes back", screen.name());
         }
         let dir = Dir::new("chat-fits-back");
@@ -1105,6 +1106,7 @@ fn a_wide_table_and_a_long_code_line_on_a_phone_scroll_sideways_instead_of_wrapp
             let moved = if name == "code" { wide_parts(&rt).3 } else { wide_parts(&rt).1 };
             assert!(moved[0] < inner[0] - 60.0, "{}: a sideways drag on the {name} scrolls it: {inner:?} -> {moved:?}", screen.name());
             assert!(rt.presented("transcript-a").is_some() && matches!(rt.state.route(), Some(Route::Session { .. })), "{}: the drag stays in the chat", screen.name());
+            assert!(!rt.state.open.iter().any(|k| k.starts_with("tools:")), "{}: a sideways drag on the {name} is not a tap, so the message's actions stay closed", screen.name());
         }
     }
 }
@@ -1158,6 +1160,68 @@ fn a_chat_keeps_its_place_through_a_fold_and_a_turn() {
                     reshape(&mut rt, screen);
                     assert!(rt.presented("jump-to-latest").is_none() && rt.presented("item:a5").is_some(), "{at}: at the end, the chat stays at its end on the {}", screen.name());
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_chat_scrolled_up_after_a_fold_keeps_that_place_through_the_next_fold() {
+    if !isolated("phone_pages::a_chat_scrolled_up_after_a_fold_keeps_that_place_through_the_next_fold") {
+        return;
+    }
+    form::follow_width();
+    for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Phone, Screen::Upright), (Screen::Upright, Screen::Sideways)] {
+        for how in ["together", "size first", "rest first", "camera late"] {
+            let at = format!("{} -> {} -> {}, {how}", from.name(), to.name(), from.name());
+            let dir = Dir::new("chat-refold");
+            let mut rt = chat_open(&dir, from, Data::Busy, false, "a", Chat::Long);
+            rt.update(|s, _| crate::over::nav::catalog(s));
+            rt.frame(DT);
+            let (w, h) = from.size();
+            drag(&mut rt, (w / 2.0, h * 0.3), (w / 2.0, h * 0.7), |rt| {
+                rt.frame(DT);
+            });
+            for _ in 0..60 {
+                rt.frame(DT);
+            }
+            let held = middle_row(&rt, "transcript-a", "/rows-a/").unwrap_or_else(|| panic!("{at}: a message is in the middle of the chat"));
+            for screen in [to, from] {
+                match how {
+                    "size first" => {
+                        rt.set_viewport(screen.size(), 1.0);
+                        rt.frame(DT);
+                        reshape(&mut rt, screen);
+                    }
+                    "rest first" => {
+                        screen.shape(&mut rt);
+                        rt.frame(DT);
+                        reshape(&mut rt, screen);
+                    }
+                    _ => reshape(&mut rt, screen),
+                }
+            }
+            if how == "camera late" {
+                let island = DisplayFeature::fold([from.size().0 / 2.0 - 63.0, 11.0, 126.0, 37.0], DisplayFeatureOrientation::Vertical, DisplayFeatureState::Flat).with_occlusion(rune::DisplayFeatureOcclusion::Full);
+                rt.set_display_features([island]);
+                for _ in 0..30 {
+                    rt.frame(DT);
+                }
+            }
+            for _ in 0..3 {
+                drag(&mut rt, (w / 2.0, h * 0.3), (w / 2.0, h * 0.7), |rt| {
+                    rt.frame(DT);
+                });
+            }
+            for _ in 0..60 {
+                rt.frame(DT);
+            }
+            assert!(rt.presented("jump-to-latest").is_some(), "{at}: scrolled up, away from the end");
+            let row = middle_row(&rt, "transcript-a", "/rows-a/").unwrap_or_else(|| panic!("{at}: a message is in the middle of the chat"));
+            for screen in [to, from] {
+                reshape(&mut rt, screen);
+                assert!(row_in_view(&rt, "transcript-a", &row), "{at}: {row} stays in view on the {}", screen.name());
+                assert!(held == row || middle_row(&rt, "transcript-a", "/rows-a/").as_ref() != Some(&held), "{at}: the chat shows {row}, not {held} from the fold before, on the {}", screen.name());
             }
         }
     }
