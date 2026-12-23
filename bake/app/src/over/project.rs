@@ -15,7 +15,7 @@ fn name_most(s: &App) -> f32 {
 pub(crate) fn page(s: &App, key: &str, body: El, k: &Kit) -> Page {
     let name = s.ov.d.project(key).map(|p| p.name.clone()).unwrap_or_default();
     let one_page = agenthail_ui::form::one_page();
-    let trailing = row().key("project-trailing").gap(10.0).items_center().children(crate::over::ui::needs_button(s, k).filter(|_| !one_page)).children(crate::over::panel::shown(s).map(|_| crate::over::panel::button(s, k))).children(one_page.then(|| crate::over::projects::menu_button(key, k)));
+    let trailing = row().key("project-trailing").gap(10.0).items_center().children(crate::over::ui::needs_button(s, k).filter(|_| !agenthail_ui::form::touch())).children(crate::over::panel::shown(s).map(|_| crate::over::panel::button(s, k))).children(one_page.then(|| crate::over::projects::menu_button(key, k)));
     if let Some(strip) = crate::ui::tabs::strip(s, k) {
         return Page::new(body).title(crate::over::nav::lead_wide(s, k, strip)).actions(trailing);
     }
@@ -111,6 +111,7 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
                 .w_full()
                 .gap(8.0)
                 .padding(if resting { 8.0 } else { 12.0 })
+                .px(if agenthail_ui::form::touch() { agenthail_ui::theme::space::S16 } else if resting { 8.0 } else { 12.0 })
                 .radius(14.0)
                 .backdrop_blur(agenthail_ui::theme::paint().blur)
                 .fill(agenthail_ui::theme::glass())

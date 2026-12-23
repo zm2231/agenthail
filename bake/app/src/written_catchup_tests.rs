@@ -74,6 +74,18 @@ fn a_written_catch_up_shows_its_age_changes_since_and_text() {
 }
 
 #[test]
+fn a_catch_up_written_this_minute_says_just_now_and_offers_no_empty_changes_link() {
+    if !isolated("written_catchup::a_catch_up_written_this_minute_says_just_now_and_offers_no_empty_changes_link") {
+        return;
+    }
+    let dir = Dir::new("written-catchup-now");
+    let rt = written_at(&dir, "2026-11-27T10:00:00Z");
+    let shown = texts(&rt);
+    assert!(shown.iter().any(|t| t == "written just now"), "{shown:?}");
+    assert!(rt.presented("catchup-changes").is_none(), "nothing changed since, so there is nothing to jump to: {shown:?}");
+}
+
+#[test]
 fn a_catch_up_older_than_a_day_folds_to_its_heading_and_catch_me_up_again() {
     if !isolated("written_catchup::a_catch_up_older_than_a_day_folds_to_its_heading_and_catch_me_up_again") {
         return;
@@ -122,7 +134,7 @@ fn with_nothing_changed_catch_me_up_shows_once_in_the_header() {
     let mut rt = runtime(app, SIZE);
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::project("p1")));
     settle(&mut rt);
-    assert!(rt.find("catchup-quiet").is_some(), "the Overview says nothing changed");
+    assert!(rt.find("catchup-quiet").is_none() && rt.find(crate::over::overview::catchup::DIGEST).is_none(), "the Overview says nothing when nothing changed");
     let offers: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Catch me up")).map(|e| e.path).collect();
     assert_eq!(offers.len(), 1, "Catch me up shows once: {offers:?}");
     assert!(offers[0].contains("overview-catch-me-up"), "in the header: {offers:?}");

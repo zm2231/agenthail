@@ -76,6 +76,7 @@ export default function (ah: any) {
     return alone(input?.project, async (project) => {
       if (!store.saved(project)) throw refuse("not_found", `${text(input?.project)} is not set up`);
       store.removeConfig(project);
+      deps.ledger.forget(project);
       badge();
       return { removed: project };
     });

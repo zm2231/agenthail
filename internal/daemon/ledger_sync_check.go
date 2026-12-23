@@ -14,19 +14,26 @@ type ledgerLogCheck struct {
 	At              time.Time
 	Through         int64
 	Match           bool
+	Differs         bool
 	FirstDifference int64
+	Stopped         string
+	Held            string
+	Reused          []ledger.ReusedID
 	Error           string
+	owner, local    ledger.LogDigest
+	shared          int64
 	localBefore     string
 	localAt         string
 }
 
-func (d *Daemon) checkLedgerLog(ctx context.Context, host *pairedHost, key string, owner *ledger.LogDigest) ledgerLogCheck {
+// prefixKnown: this pass already saw the owner's log unchanged through this host's cursor, so an earlier first difference still stands.
+func (d *Daemon) checkLedgerLog(ctx context.Context, host *pairedHost, key string, owner *ledger.LogDigest, head int64, prefixKnown bool) ledgerLogCheck {
 	check := ledgerLogCheck{At: time.Now()}
 	if owner == nil {
 		check.Error = host.record.Name + " sent no log digest with its last page"
 		return check
 	}
-	check.Through = owner.Through
+	check.Through, check.owner = owner.Through, *owner
 	store := d.ledgerStore()
 	local, err := d.runningLedgerDigest(key, owner.Through)
 	if err == nil && local != *owner {
@@ -36,27 +43,40 @@ func (d *Daemon) checkLedgerLog(ctx context.Context, host *pairedHost, key strin
 		check.Error = err.Error()
 		return check
 	}
-	if local == *owner {
+	check.local = local
+	shared, err := store.LastShared(key)
+	if err != nil {
+		check.Error = err.Error()
+		return check
+	}
+	check.shared = shared
+	if local == *owner && shared <= max(head, owner.Through) {
 		check.Match = true
 		return check
 	}
-	first := int64(0)
-	if last, ok := d.ledgerSync.last(key); ok && last.Check.FirstDifference > 0 && last.Check.FirstDifference <= owner.Through {
-		first = last.Check.FirstDifference
-	}
-	if first > 0 {
-		before, at, err := localAround(store, key, first)
-		if err != nil {
-			check.Error = err.Error()
-			return check
+	check.Differs = true
+	last, _ := d.ledgerSync.last(key)
+	if was := last.Check; was.Differs && was.FirstDifference > 0 && was.Error == "" {
+		if was.owner == *owner && was.local == local && was.shared == shared {
+			was.At = check.At
+			return was
 		}
-		if last, _ := d.ledgerSync.last(key); before == last.Check.localBefore && at == last.Check.localAt {
-			check.FirstDifference, check.localBefore, check.localAt = first, before, at
-			return check
+		if prefixKnown && was.FirstDifference <= owner.Through {
+			before, at, err := localAround(store, key, was.FirstDifference)
+			if err != nil {
+				check.Error = err.Error()
+				return check
+			}
+			if before == was.localBefore && at == was.localAt {
+				was.At, was.Through, was.owner, was.local, was.shared = check.At, check.Through, check.owner, check.local, shared
+				return was
+			}
 		}
 	}
-	if first, err = d.firstLedgerDifference(ctx, host, key, owner.Through); err != nil {
-		check.Error = "the logs differ through owner position " + strconv.FormatInt(owner.Through, 10) + "; locating the first difference failed: " + err.Error()
+	through := max(owner.Through, shared)
+	first, err := d.firstLedgerDifference(ctx, host, key, through)
+	if err != nil {
+		check.Error = "the logs differ through owner position " + strconv.FormatInt(through, 10) + "; locating the first difference failed: " + err.Error()
 		return check
 	}
 	check.FirstDifference = first
@@ -74,7 +94,7 @@ func (d *Daemon) runningLedgerDigest(key string, through int64) (ledger.LogDiges
 	return digest, err
 }
 
-// localAround is this host's digest just before and at the first difference; the owner's prefix through it never changes, so equal values here mean the difference is still there.
+// localAround is this host's digest just before and at the first difference.
 func localAround(store *ledger.Store, key string, first int64) (string, string, error) {
 	before, err := store.LogDigest(key, first-1)
 	if err != nil {
@@ -89,8 +109,8 @@ func (d *Daemon) firstLedgerDifference(ctx context.Context, host *pairedHost, ke
 	agree, differ := int64(0), through
 	for differ-agree > 1 {
 		mid := agree + (differ-agree)/2
-		var owner ledger.LogDigest
-		if err := d.ledgerHostCall(ctx, host, http.MethodGet, "/api/v1/ledger/sync/digest", url.Values{"projectKey": {key}, "through": {strconv.FormatInt(mid, 10)}}, nil, &owner); err != nil {
+		owner, err := d.ownerLedgerDigest(ctx, host, key, mid)
+		if err != nil {
 			return 0, err
 		}
 		local, err := store.LogDigest(key, mid)
@@ -104,6 +124,12 @@ func (d *Daemon) firstLedgerDifference(ctx context.Context, host *pairedHost, ke
 		}
 	}
 	return differ, nil
+}
+
+func (d *Daemon) ownerLedgerDigest(ctx context.Context, host *pairedHost, key string, through int64) (ledger.LogDigest, error) {
+	var owner ledger.LogDigest
+	err := d.ledgerHostCall(ctx, host, http.MethodGet, "/api/v1/ledger/sync/digest", url.Values{"projectKey": {key}, "through": {strconv.FormatInt(through, 10)}}, nil, &owner)
+	return owner, err
 }
 
 func (d *Daemon) apiLedgerSyncDigestHandler(w http.ResponseWriter, r *http.Request) {

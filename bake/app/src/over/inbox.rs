@@ -16,6 +16,8 @@ use rune::TextEdit;
 
 use agenthail_ui::wake::{channel, to_thread};
 
+pub const COULDNT_ASK: &str = "Couldn't ask: ";
+
 const OLD_RECHECK: Duration = Duration::from_secs(300);
 
 type Acted = Result<Option<(WorkKey, String, String)>, (RespondError, String)>;
@@ -460,7 +462,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                         } else if e.maybe_delivered {
                             format!("Asked, not confirmed: {}", e.message)
                         } else {
-                            format!("Couldn't ask: {}", e.message)
+                            format!("{COULDNT_ASK}{}", e.message)
                         });
                         b.failed = true;
                     }

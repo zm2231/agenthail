@@ -242,6 +242,37 @@ export class FakeLedger {
     return item.timeline.filter((e) => e.kind === "comment" && e.actor === "extension:linear").map((e) => e.text);
   }
 
+  beforeRead: ((args: any) => void) | null = null;
+  private feed = "feed1";
+  private revision = 0;
+  private served = new Map<string, { raw: string; revision: number }>();
+  private removed = new Map<string, number>();
+
+  // As when the daemon starts again: no version it gave before is known.
+  restart() {
+    this.feed = `feed${Number(this.feed.slice(4)) + 1}`;
+    this.revision = 0;
+    this.served.clear();
+    this.removed.clear();
+  }
+
+  private refresh() {
+    const next = this.revision + 1;
+    for (const [id, item] of this.items) {
+      const raw = JSON.stringify(item);
+      if (this.served.get(id)?.raw === raw) continue;
+      this.served.set(id, { raw, revision: next });
+      this.removed.delete(id);
+      this.revision = next;
+    }
+    for (const id of [...this.served.keys()]) {
+      if (this.items.has(id)) continue;
+      this.served.delete(id);
+      this.removed.set(id, next);
+      this.revision = next;
+    }
+  }
+
   private project(selector: unknown): void {
     if (selector !== this.key && selector !== this.name) throw refusal("capability_missing", `not granted ${selector}`);
   }
@@ -256,11 +287,20 @@ export class FakeLedger {
         return { kind: "work", item: { item: structuredClone(item) } };
       }
       if (args.view === "work") {
-        const all = [...this.items.values()];
-        const start = args.cursor ? all.findIndex((i) => i.id === args.cursor) + 1 : 0;
-        const page = all.slice(start, start + (args.limit ?? 25));
-        const result: any = { work: page.map((i) => structuredClone(i)) };
-        if (start + page.length < all.length) result.nextCursor = page[page.length - 1].id;
+        this.beforeRead?.(args);
+        this.refresh();
+        const [feed, revision] = String(args.since ?? "").split(".");
+        const partial = feed === this.feed && Number(revision) <= this.revision;
+        const after = partial ? Number(revision) : 0;
+        const number = (id: string) => Number(id.slice(1));
+        const all = [...this.served].filter(([, row]) => row.revision > after).sort(([a], [b]) => number(a) - number(b));
+        const rest = all.filter(([id]) => !args.cursor || number(id) > number(args.cursor));
+        const page = rest.slice(0, args.limit ?? 25);
+        const result: any = { work: page.map(([, row]) => JSON.parse(row.raw)), version: `${this.feed}.${this.revision}` };
+        if (args.since) result.partial = partial;
+        const removed = [...this.removed].filter(([, at]) => at > after).map(([id]) => id);
+        if (partial && !args.cursor && removed.length) result.removed = removed;
+        if (page.length < rest.length) result.nextCursor = page[page.length - 1][0];
         this.reads.push(args.limit);
         if (JSON.stringify(result).length > this.outputLimit) throw refusal("invalid", `The result exceeds ${this.outputLimit} bytes; ask for a smaller limit.`);
         return result;

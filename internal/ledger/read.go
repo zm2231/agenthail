@@ -49,8 +49,10 @@ type SorterHealth struct {
 
 // SyncHealth is what the caller's host last saw syncing a ledger kept on another host. It holds no times, so a sync that changes nothing leaves the read the same.
 type SyncHealth struct {
-	OwnerHead int64
-	Error     string
+	OwnerHead       int64
+	Error           string
+	FirstDifference int64
+	Held            string
 }
 
 type ledgerEntry struct {
@@ -159,7 +161,15 @@ func (s *Store) readBoard(projectKey string, board *Board, req ReadRequest, resu
 	syncView := map[string]any{"owner": sync.Owner, "cursor": sync.Cursor, "unreplayed": sync.Unreplayed}
 	if h := req.Sync; h != nil && sync.Owner != "" {
 		if h.OwnerHead > 0 {
-			syncView["ownerHead"], syncView["behind"] = h.OwnerHead, max(0, h.OwnerHead-sync.Cursor)
+			syncView["ownerHead"] = h.OwnerHead
+		}
+		if h.FirstDifference > 0 {
+			syncView["log"], syncView["firstDifference"] = "mismatch", h.FirstDifference
+		} else if h.OwnerHead > 0 {
+			syncView["behind"] = max(0, h.OwnerHead-sync.Cursor)
+		}
+		if h.Held != "" {
+			syncView["held"] = h.Held
 		}
 		if h.Error != "" {
 			syncView["error"] = h.Error

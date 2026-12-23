@@ -41,7 +41,7 @@ type ledgerSyncView struct {
 	OwnerState string     `json:"ownerState"`
 	Cursor     int64      `json:"cursor"`
 	OwnerHead  int64      `json:"ownerHead"`
-	Lag        int64      `json:"lag"`
+	Lag        *int64     `json:"lag,omitempty"`
 	Unreplayed int        `json:"unreplayed"`
 	SyncedAt   *time.Time `json:"syncedAt,omitzero"`
 	LastError  string     `json:"lastError,omitempty"`
@@ -49,6 +49,11 @@ type ledgerSyncView struct {
 	LogThrough int64      `json:"logThrough,omitempty"`
 	FirstDiff  int64      `json:"firstDifference,omitempty"`
 	LogError   string     `json:"logError,omitempty"`
+	Stopped    string     `json:"stopped,omitempty"`
+	Held       string     `json:"held,omitempty"`
+
+	ReusedIDs []ledger.ReusedID `json:"reusedIds,omitempty"`
+	SetAside  []ledger.SetAside `json:"setAside,omitempty"`
 }
 
 type ledgerOwnerRequest struct {
@@ -170,7 +175,10 @@ func (d *Daemon) ledgerSyncViews() ([]ledgerSyncView, error) {
 			if !last.SyncedAt.IsZero() {
 				synced := last.SyncedAt
 				view.SyncedAt, view.OwnerHead = &synced, last.Head
-				view.Lag = max(0, last.Head-status.Cursor)
+				if !last.Check.Differs {
+					lag := max(0, last.Head-status.Cursor)
+					view.Lag = &lag
+				}
 			}
 			switch check := last.Check; {
 			case check.At.IsZero():
@@ -180,7 +188,11 @@ func (d *Daemon) ledgerSyncViews() ([]ledgerSyncView, error) {
 				view.Log, view.LogThrough = "match", check.Through
 			default:
 				view.Log, view.LogThrough, view.FirstDiff = "mismatch", check.Through, check.FirstDifference
+				view.Stopped, view.Held, view.ReusedIDs = check.Stopped, check.Held, check.Reused
 			}
+		}
+		if view.SetAside, err = d.ledgerSetAsides(key); err != nil {
+			view.LogError = "reading what was set aside: " + err.Error()
 		}
 		views = append(views, view)
 	}

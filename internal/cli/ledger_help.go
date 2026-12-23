@@ -178,6 +178,9 @@ const ledgerHelp = `Intent ledger (agenthail ledger <command>; agenthail ledger 
   ledger disable [@session]      Capture nothing in this project, or take back a session's grant
   ledger owner [<host>]          Keep this project's ledger on a paired host, which then plans every write and
                                  syncs its log back; without a host, show the owner, sync cursor and replay backlog
+  ledger owner --accept          Take the owner's version where this host's log differs from it. Says how many
+                                 events leave this host and which file keeps them, then asks; only you can run
+                                 it, from a terminal outside every session
   ledger import td [<path>] [--all] [--dry-run] [--project <project>] [--from <session>] [--json]
                                  Bring a td database's open issues over as found work, with their comments,
                                  logs, handoffs, reviews and dependencies; --all adds closed ones as done.

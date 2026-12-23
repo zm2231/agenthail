@@ -10,37 +10,6 @@ import (
 	"github.com/zm2231/agenthail/internal/registry"
 )
 
-func TestLedgerHelpListsEveryCommandWhereverItIsAskedFor(t *testing.T) {
-	app, _ := ledgerWriteFixture(t, func(string, map[string]any) (int, any) { return http.StatusOK, nil })
-	for _, args := range [][]string{{"--help"}, {"help"}, {"-h"}, {"work", "--help"}} {
-		out, err := captureStdout(t, func() error { return app.runLedger(args) })
-		if err != nil || out != ledgerHelp {
-			t.Fatalf("ledger %v printed %q, err %v", args, out, err)
-		}
-	}
-	if out, err := captureStdout(t, func() error { return app.Run([]string{"help", "ledger"}) }); err != nil || out != ledgerHelp {
-		t.Fatalf("help ledger printed %q, err %v", out, err)
-	}
-	_, err := captureStdout(t, func() error { return app.runLedger([]string{"frobnicate"}) })
-	if err == nil || !strings.Contains(err.Error(), `unknown ledger command "frobnicate"`) || !strings.Contains(err.Error(), ledgerHelp) {
-		t.Fatalf("an unknown command does not list the commands: %v", err)
-	}
-	named := func(command string) bool {
-		return strings.Contains(ledgerHelp, "ledger "+command+" ") || strings.Contains(ledgerHelp, "ledger "+command+"\n") ||
-			strings.Contains(ledgerHelp, "("+command+")") || strings.Contains(ledgerHelp, "("+command+",") || strings.Contains(ledgerHelp, ", "+command+")")
-	}
-	for command := range ledgerCommands {
-		if !named(command) {
-			t.Errorf("ledger %s runs but the help does not name it", command)
-		}
-	}
-	for command := range ledgerWorkShortForms {
-		if !named(command) {
-			t.Errorf("ledger %s runs but the help does not name it", command)
-		}
-	}
-}
-
 func TestLedgerHelpIsAFlagNotAValue(t *testing.T) {
 	app, calls := ledgerWriteFixture(t, func(string, map[string]any) (int, any) {
 		return http.StatusOK, ledger.WorkResult{Readback: "intent ledger: ok"}

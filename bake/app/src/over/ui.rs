@@ -348,6 +348,10 @@ pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_ki
     }
 }
 
+pub fn bottom_bar_covered() -> bool {
+    form::shape().fold.is_none() && matches!(form::now(), Form::Window | Form::Wide) && form::shape().keyboard > 0.0
+}
+
 pub fn filter_wide(control: SegmentedControl) -> SegmentedControl {
     if form::compact() { control.width(Some(form::column() - 2.0 * form::gutter(0.0))) } else { control.fit() }
 }
@@ -388,7 +392,7 @@ pub fn split(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_ki
         .reduced_motion(cx.is_reduced_motion())
         .build(&k);
     let bar = if form::touch() { crate::ui::connect::bar(s, main_kit).map(|b| row().key("page-link").w_full().px(16.0).py(4.0).child(b)) } else { Some(crate::shell::status::bar(s, &k, main_kit)) };
-    let bar = bar.filter(|_| form::shape().keyboard == 0.0).map(|bar| {
+    let bar = bar.filter(|_| !bottom_bar_covered()).map(|bar| {
         let size = form::shape().size;
         match form::beside_holes(size.1 - form::shape().safe[2] - form::TARGET, size.1) {
             (0.0, 0.0) => bar,

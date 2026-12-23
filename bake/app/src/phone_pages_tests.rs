@@ -1,0 +1,604 @@
+use agenthail_ui::form;
+use agenthail_ui::nav::Route;
+use rune::{DisplayFeature, DisplayFeatureOrientation, DisplayFeatureState};
+
+use super::*;
+
+const COVER: (f32, f32) = (466.0, 678.0);
+const PHONE: (f32, f32) = (402.0, 874.0);
+const UPRIGHT: (f32, f32) = (669.0, 951.0);
+const SIDEWAYS: (f32, f32) = (951.0, 669.0);
+const CLOCK: f32 = 84.0;
+
+#[derive(Clone, Copy)]
+enum Screen {
+    Cover,
+    Phone,
+    Upright,
+    Sideways,
+}
+
+impl Screen {
+    const ALL: [Screen; 4] = [Screen::Cover, Screen::Phone, Screen::Upright, Screen::Sideways];
+
+    fn name(self) -> &'static str {
+        match self {
+            Screen::Cover => "cover",
+            Screen::Phone => "phone",
+            Screen::Upright => "upright",
+            Screen::Sideways => "sideways",
+        }
+    }
+
+    fn size(self) -> (f32, f32) {
+        match self {
+            Screen::Cover => COVER,
+            Screen::Phone => PHONE,
+            Screen::Upright => UPRIGHT,
+            Screen::Sideways => SIDEWAYS,
+        }
+    }
+
+    fn shape(self, rt: &mut Runtime<App>) {
+        let covered = |bounds| DisplayFeature::fold(bounds, DisplayFeatureOrientation::Vertical, DisplayFeatureState::Flat).with_occlusion(rune::DisplayFeatureOcclusion::Full);
+        match self {
+            Screen::Cover => {
+                rt.set_safe_area([0.0, CLOCK, 34.0, 0.0]);
+                rt.set_display_features([covered([400.0, 29.0, 37.0, 37.0]), covered([COVER.0 - CLOCK, 0.0, CLOCK, 174.0])]);
+            }
+            Screen::Phone => {
+                rt.set_safe_area([62.0, 0.0, 34.0, 0.0]);
+                rt.set_display_features([]);
+            }
+            Screen::Upright => {
+                rt.set_safe_area([24.0, 0.0, 20.0, 0.0]);
+                rt.set_display_features([]);
+            }
+            Screen::Sideways => {
+                rt.set_safe_area([20.0, 0.0, 20.0, 0.0]);
+                rt.set_display_features([covered([SIDEWAYS.0 - CLOCK, 0.0, CLOCK, 174.0])]);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Data {
+    Busy,
+    Empty,
+    LeadWorking,
+    LeadIdle,
+    NoLead,
+    Loading,
+    Failed,
+    LongName,
+    FourCards,
+    Fresh,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Then {
+    Nothing,
+    CatchUp,
+    Written,
+    Unanswered,
+    Changes,
+    Keyboard,
+}
+
+fn items(data: Data) -> serde_json::Value {
+    let at = |m: u32| format!("2026-11-27T{:02}:{:02}:00Z", 9 - (m / 60).min(9), 59 - m % 60);
+    let building = [
+        ("Keep the sidebar width when the window is resized below the minimum width", "build"),
+        ("Show the decision count in the dock badge and on the phone's home screen icon", "review"),
+        ("Retry a failed ledger read after the daemon restarts", "verify"),
+        ("Move the usage meters into the status menu", "build"),
+        ("Let the composer keep a separate draft for every chat, across a quit and a computer switch", "scope"),
+    ];
+    let mut out = Vec::new();
+    for (i, (text, phase)) in building.iter().enumerate() {
+        out.push(json!({"id": format!("p1-W{}", 10 + i), "text": text, "type": "task", "priority": "P1", "state": "in_progress", "phase": phase, "assignee": if i % 2 == 0 { "a" } else { "b" }, "timeline": [{"at": at(i as u32 * 17), "actor": "a", "kind": "state", "state": "in_progress", "text": "started"}]}));
+    }
+    if data != Data::LeadIdle {
+        out.push(json!({"id": "p1-W20", "text": "Answer a lone question from the phone, including one that asks for a password", "type": "bug", "priority": "P1", "state": "in_review", "phase": "check", "assignee": "a"}));
+    }
+    if data == Data::FourCards {
+        out.push(json!({"id": "p1-W21", "text": "Keep a half-typed answer when the app switches to another computer", "type": "bug", "priority": "P1", "state": "in_review", "phase": "check", "assignee": "b"}));
+        out.push(json!({"id": "p1-W22", "text": "Hide the switcher picture of a secret answer", "type": "bug", "priority": "P1", "state": "in_review", "phase": "check", "assignee": "a"}));
+    }
+    for i in 0..12 {
+        let taken = if i == 1 { json!("b") } else { json!(null) };
+        out.push(json!({"id": format!("p1-W{}", 30 + i), "text": format!("Queued follow-up {} from the visual audit of the installed app on the folding phone", i + 1), "type": if i % 3 == 0 { "bug" } else { "task" }, "priority": format!("P{}", 1 + i % 3), "state": "open", "assignee": taken}));
+    }
+    for i in 0..4 {
+        out.push(json!({"id": format!("p1-W{}", 60 + i), "text": format!("Shipped change {} for the phone layout", i + 1), "type": "task", "priority": "P2", "state": "done", "phase": "ship", "timeline": [{"at": at(60 + i * 40), "actor": "a", "kind": "state", "state": "done", "text": "done"}]}));
+    }
+    serde_json::Value::Array(out)
+}
+
+const CATCH_UP: &str = "The sidebar width fix is in build and the dock badge is in review.\n\n- Two answers from the phone wait on you\n- Nothing is blocked\n- The usage meters move next";
+
+const LONG_NAME: &str = "The phone and folding phone layout audit for the installed app";
+
+fn opened(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), data: Data, dark: bool) -> Runtime<App> {
+    opened_from(dir, size, shape, data, dark, false)
+}
+
+fn opened_from(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), data: Data, dark: bool, saved: bool) -> Runtime<App> {
+    let lead_extra = match data {
+        Data::LeadWorking => json!({"name": "Product lead", "status": "busy", "display": {"kind": "working", "label": "Working"}, "endTurn": {"headline": "Moving the usage meters into the status menu, then checking the folded cover, the unfolded phone and the phone on its side before the release"}}),
+        Data::LeadIdle => json!({"name": "Product lead"}),
+        _ => json!({"name": "Product lead", "attention": {"kind": "question", "reason": "Which layout should the folded cover use?"}}),
+    };
+    let place = json!({"id": "p1", "name": "Agenthail Phone"});
+    let worker = if data == Data::LongName { "phone-layout-audit-of-the-installed-app-on-the-folding-phone" } else { "fe-project-page" };
+    let crew = || vec![session("a", 2, json!({"name": worker, "status": "busy", "display": {"kind": "working", "label": "Working"}, "project": place})), session("b", 9, json!({"name": "phone-swipe-back", "project": place}))];
+    let sessions = match data {
+        Data::Empty | Data::Loading | Data::Failed => vec![session("x", 0, json!({"name": "Product lead"}))],
+        Data::NoLead => crew(),
+        Data::Fresh => Vec::new(),
+        _ => [vec![session("x", 0, lead_extra)], crew()].concat(),
+    };
+    let mut raw = recorded(1, sessions);
+    raw.projects[0].display_name = if data == Data::LongName { LONG_NAME.into() } else { "Agenthail Phone".into() };
+    raw.projects[0].ledger_key = "shared:p1".into();
+    if !matches!(data, Data::NoLead | Data::Fresh) {
+        raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "x", "sessionId": "x", "surface": "claude"}])).unwrap();
+    }
+    if !matches!(data, Data::Empty | Data::Loading | Data::Failed | Data::Fresh) {
+        raw.ledgers.insert("p1".into(), serde_json::from_value(items(data)).unwrap());
+    }
+    let ov = if saved { Overview::last_seen(raw, None, HashMap::new()) } else { Overview::recorded(raw) };
+    let mut app = crate::empty(ov, false);
+    app.sessions = app.ov.d.sessions.clone();
+    app.now = app.ov.d.now;
+    app.fixtures = Some(Fixtures { dir: dir.path(), streams: HashMap::new(), speed: 1.0 });
+    app.status = "fixtures".into();
+    let mut rt = runtime(app, size);
+    rt.set_system_dark(dark);
+    shape(&mut rt);
+    if form::follows_width() {
+        rt.update(|s, _| crate::shell::narrow::launched(s));
+    }
+    rt.update(|s, _| crate::over::nav::go(s, Route::project("p1")));
+    let rows = match data {
+        Data::Loading => Some(feed::derive::Rows::Loading),
+        Data::Failed => Some(feed::derive::Rows::Unavailable),
+        _ => None,
+    };
+    for _ in 0..90 {
+        if let Some(r) = rows {
+            rt.update(move |s, _| {
+                s.ov.d.rows.insert("p1".into(), r);
+            });
+        }
+        rt.frame(DT);
+    }
+    rt
+}
+
+fn then(rt: &mut Runtime<App>, then: Then, keyboard: f32) {
+    match then {
+        Then::Nothing => {}
+        Then::CatchUp | Then::Written | Then::Unanswered => rt.update(move |s, _| {
+            let mut b = crate::over::inbox::BriefState::default();
+            match then {
+                Then::Written => {
+                    b.asked = Some(feed::derive::brief_reply::Asked { session: "x".into(), who: "Product lead".into(), at: "2026-11-27T09:55:00Z".into(), notice: String::new(), queued: false, found: None, prior: None, stamp: None });
+                    b.replied = Some(feed::derive::brief_reply::Reply::Replied { who: "Product lead".into(), text: CATCH_UP.into() });
+                }
+                Then::Unanswered => {
+                    b.failed = true;
+                    b.notice = Some(format!("{}The lead's chat can't be reached.", crate::over::inbox::COULDNT_ASK));
+                }
+                _ => b.asking = true,
+            }
+            s.ov.inbox.briefs.insert("p1".into(), b);
+        }),
+        Then::Changes => {
+            rt.update(|s, _| {
+                s.ov.open_lanes.insert("p1/digest-all".into());
+            });
+            rt.frame(DT);
+            rt.update(|_, tx| tx.scroll_into_view(crate::over::overview::catchup::DIGEST.to_string()));
+        }
+        Then::Keyboard => {
+            rt.set_keyboard_inset(keyboard);
+            rt.update(|s, _| crate::ui::paste::set_composer(s, "Can you move the usage meters into the status menu before the release, and check the sideways layout on the folded cover too?"));
+        }
+    }
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+}
+
+struct Shots {
+    gpu: rune::render::Gpu,
+    renderer: rune::render::Renderer,
+    out: std::path::PathBuf,
+}
+
+impl Shots {
+    fn new() -> Option<Shots> {
+        let out = std::path::PathBuf::from(std::env::var_os("AGENTHAIL_SHOT_DIR")?);
+        let gpu = rune::render::Gpu::headless();
+        let renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);
+        Some(Shots { gpu, renderer, out })
+    }
+
+    fn take(&mut self, rt: &mut Runtime<App>, size: (f32, f32), name: &str) {
+        let target = rune::render::Offscreen::new(&self.gpu.device, size.0 as u32, size.1 as u32);
+        rt.settle_all();
+        for _ in 0..3 {
+            rt.frame(DT);
+            self.renderer.render_runtime_to_offscreen(&self.gpu.device, &self.gpu.queue, &target, rt);
+        }
+        rune::render::write_png(&self.out.join(format!("{name}.png")), size.0 as u32, size.1 as u32, &target.read(&self.gpu.device)).unwrap();
+    }
+}
+
+fn phone(shots: &mut Shots, screens: &[Screen], data: Data, after: Then, tag: &str) {
+    for (look, dark) in [("dark", true), ("light", false)] {
+        for &screen in screens {
+            let dir = Dir::new("phone-pages");
+            let mut rt = opened(&dir, screen.size(), |rt| screen.shape(rt), data, dark);
+            let keyboard = if matches!(screen, Screen::Cover) { 300.0 } else { 335.0 };
+            then(&mut rt, after, keyboard);
+            shots.take(&mut rt, screen.size(), &format!("project-{tag}-{}-{look}", screen.name()));
+            if data == Data::Busy && after == Then::Nothing {
+                rt.update(|_, tx| tx.scroll_into_view("overview-side".to_string()));
+                shots.take(&mut rt, screen.size(), &format!("project-{tag}-{}-{look}-end", screen.name()));
+            }
+        }
+    }
+}
+
+#[test]
+fn shot() {
+    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated("phone_pages::shot") {
+        return;
+    }
+    let Some(mut shots) = Shots::new() else { return };
+    form::follow_width();
+    let small = [Screen::Cover, Screen::Phone];
+    phone(&mut shots, &Screen::ALL, Data::Busy, Then::Nothing, "busy");
+    phone(&mut shots, &Screen::ALL, Data::Empty, Then::Nothing, "empty");
+    for (data, tag) in [(Data::Fresh, "fresh"), (Data::LeadWorking, "lead-working"), (Data::LeadIdle, "lead-idle"), (Data::NoLead, "no-lead"), (Data::Loading, "loading"), (Data::Failed, "failed"), (Data::LongName, "long-name")] {
+        phone(&mut shots, &small, data, Then::Nothing, tag);
+    }
+    for (after, tag) in [(Then::CatchUp, "catch-me-up-asking"), (Then::Written, "catch-me-up-written"), (Then::Unanswered, "catch-me-up-failed")] {
+        phone(&mut shots, &[Screen::Cover], Data::FourCards, after, tag);
+    }
+    for (data, tag) in [(Data::LeadWorking, "saved-lead-working"), (Data::Empty, "saved-empty")] {
+        for (look, dark) in [("dark", true), ("light", false)] {
+            for screen in small {
+                let dir = Dir::new("phone-pages");
+                let mut rt = opened_from(&dir, screen.size(), |rt| screen.shape(rt), data, dark, true);
+                shots.take(&mut rt, screen.size(), &format!("project-{tag}-{}-{look}", screen.name()));
+            }
+        }
+    }
+    phone(&mut shots, &small, Data::Busy, Then::Changes, "changes-open");
+    phone(&mut shots, &small, Data::Busy, Then::Keyboard, "keyboard");
+    crate::look::hold_text_scale(Some(1.6));
+    phone(&mut shots, &small, Data::LongName, Then::Nothing, "largest-text");
+    crate::look::release_text_scale();
+}
+
+#[test]
+fn mac_shot() {
+    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated("phone_pages::mac_shot") {
+        return;
+    }
+    let Some(mut shots) = Shots::new() else { return };
+    for (look, dark) in [("dark", true), ("light", false)] {
+        for (size, name) in [((1440.0, 900.0), "wide"), (crate::shell::onscreen::MIN_SIZE, "narrowest")] {
+            for (data, tag) in [(Data::Busy, "busy"), (Data::Empty, "empty")] {
+                let dir = Dir::new("mac-pages");
+                let mut rt = opened(&dir, size, |_| {}, data, dark);
+                shots.take(&mut rt, size, &format!("mac-{tag}-{name}-{look}"));
+            }
+            for (after, tag) in [(Then::CatchUp, "catch-me-up-asking"), (Then::Unanswered, "catch-me-up-failed")] {
+                let dir = Dir::new("mac-pages");
+                let mut rt = opened(&dir, size, |_| {}, Data::Busy, dark);
+                then(&mut rt, after, 0.0);
+                shots.take(&mut rt, size, &format!("mac-{tag}-{name}-{look}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn mac_chat_shot() {
+    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated("phone_pages::mac_chat_shot") {
+        return;
+    }
+    let Some(mut shots) = Shots::new() else { return };
+    for (look, dark) in [("dark", true), ("light", false)] {
+        for (size, name) in [((1440.0, 900.0), "wide"), (crate::shell::onscreen::MIN_SIZE, "narrowest")] {
+            for (kind, tag) in [(Chat::Long, "long"), (Chat::FailedSend, "failed-send")] {
+                let dir = Dir::new("mac-chat");
+                let mut rt = chat_open_at(&dir, size, |_| {}, 0.0, Data::Busy, dark, "a", kind);
+                shots.take(&mut rt, size, &format!("mac-chat-{tag}-{name}-{look}"));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_phone_page_drawn_from_saved_data_says_when_it_was_saved() {
+    if !isolated("phone_pages::a_phone_page_drawn_from_saved_data_says_when_it_was_saved") {
+        return;
+    }
+    form::follow_width();
+    for data in [Data::LeadWorking, Data::Empty] {
+        let dir = Dir::new("phone-saved");
+        let rt = opened_from(&dir, COVER, |rt| Screen::Cover.shape(rt), data, false, true);
+        let at = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("overview-saved-at")).expect("a saved page says when it was saved");
+        assert!(at.text.as_deref().is_some_and(|t| t.starts_with("as of ")), "{:?}", at.text);
+        assert!(at.rect[2] > 0.0 && at.rect[0] + at.rect[2] < COVER.0 - CLOCK - 16.0, "drawn whole at its own width, clear of the clock: {:?}", at.rect);
+        if let Some(line) = rt.presented("overview-sentence") {
+            assert!(line.0[3] > 30.0, "the lead's line fills two lines in this test: {:?}", line.0);
+            assert!(at.rect[1] >= line.0[1] + line.0[3] - 0.5, "the time sits under the lead's line, which can't push it out: {:?} {:?}", at.rect, line.0);
+        }
+        let dir = Dir::new("phone-live");
+        let rt = opened(&dir, COVER, |rt| Screen::Cover.shape(rt), data, false);
+        assert!(rt.presented("overview-saved-at").is_none(), "a live page has no time");
+    }
+}
+
+#[test]
+fn catch_me_up_answers_above_your_move_on_a_phone() {
+    if !isolated("phone_pages::catch_me_up_answers_above_your_move_on_a_phone") {
+        return;
+    }
+    form::follow_width();
+    for (after, key) in [(Then::CatchUp, "catchup-asking"), (Then::Written, "catchup-written"), (Then::Unanswered, "catchup-failed")] {
+        let dir = Dir::new("phone-catchup");
+        let mut rt = opened(&dir, COVER, |rt| Screen::Cover.shape(rt), Data::FourCards, false);
+        then(&mut rt, after, 0.0);
+        let (answer, buttons, cards) = (rt.presented(key).expect(key).0, rt.presented("overview-actions").unwrap().0, rt.presented("overview-your-move").unwrap().0);
+        assert!(answer[1] > buttons[1] && answer[1] + answer[3] <= cards[1], "{key} {answer:?} sits between the buttons {buttons:?} and Your move {cards:?}");
+        let inside = |r: [f32; 4]| r[1] >= answer[1] - 0.5 && r[1] + r[3] <= answer[1] + answer[3] + 0.5;
+        let named: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && inside(e.rect)).filter_map(|e| e.text).filter(|t| t.contains("Product lead")).collect();
+        assert!(named.len() <= 1, "{key} names the lead once: {named:?}");
+        let words: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && inside(e.rect)).filter_map(|e| e.text).collect();
+        assert!(!words.iter().any(|t| t.contains(": Couldn't")), "{key} doesn't glue one error onto another: {words:?}");
+        if after == Then::Unanswered {
+            assert!(words.iter().any(|t| t == "Couldn't ask Product lead for a catch-up: the lead's chat can't be reached."), "one plain sentence: {words:?}");
+        }
+    }
+}
+
+#[test]
+fn a_project_with_nothing_in_it_offers_new_chat_and_set_lead_once_on_a_phone() {
+    if !isolated("phone_pages::a_project_with_nothing_in_it_offers_new_chat_and_set_lead_once_on_a_phone") {
+        return;
+    }
+    form::follow_width();
+    for screen in [Screen::Cover, Screen::Phone] {
+        let dir = Dir::new("phone-fresh");
+        let rt = opened(&dir, screen.size(), |rt| screen.shape(rt), Data::Fresh, false);
+        assert!(rt.presented("overview-fresh").is_some(), "the project shows as new");
+        let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
+        for label in ["New chat", "Set lead…"] {
+            assert_eq!(texts.iter().filter(|t| *t == label).count(), 1, "{label} once on {}: {texts:?}", screen.name());
+        }
+    }
+}
+
+#[test]
+fn a_review_waiting_on_you_shows_once_even_while_the_ledger_still_says_it_is_in_build() {
+    if !isolated("phone_pages::a_review_waiting_on_you_shows_once_even_while_the_ledger_still_says_it_is_in_build") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("phone-once");
+    let mut rt = opened(&dir, PHONE, |rt| Screen::Phone.shape(rt), Data::Busy, false);
+    let review = feed::decisions::Decision { key: "review:shared:p1:p1-W10".into(), group: "review".into(), work_item: "p1-W10".into(), work_title: "Keep the sidebar width".into(), ledger_key: "shared:p1".into(), project_id: "p1".into(), since: "2026-11-27T10:00:00Z".into(), ..Default::default() };
+    rt.update(move |s, _| s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![review], read: vec![String::new()], decided: vec![String::new()], ..Default::default() }));
+    crate::rebuild(&mut rt.state);
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let w10 = feed::derive::WorkKey::new("shared:p1", "p1-W10");
+    assert!(rt.state.ov.needs.iter().any(|n| n.target == feed::derive::needs::Target::Work(w10.clone())), "the review is a need");
+    let rows: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key).filter(|k| k.starts_with("work-row-") && k.ends_with("-p1-W10")).collect();
+    assert!(rows.is_empty(), "under Your move only, not again as a work row: {rows:?}");
+}
+
+#[test]
+fn your_move_on_a_phone_counts_what_the_sidebar_counts() {
+    if !isolated("phone_pages::your_move_on_a_phone_counts_what_the_sidebar_counts") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("phone-count");
+    let mut rt = opened(&dir, PHONE, |rt| Screen::Phone.shape(rt), Data::Busy, false);
+    let review = feed::decisions::Decision { key: "review:shared:p1:p1-W10".into(), group: "review".into(), work_item: "p1-W10".into(), work_title: "Keep the sidebar width".into(), ledger_key: "shared:p1".into(), project_id: "p1".into(), since: "2026-11-27T10:00:00Z".into(), ..Default::default() };
+    rt.update(move |s, _| s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![review], read: vec![String::new()], decided: vec![String::new()], ..Default::default() }));
+    crate::rebuild(&mut rt.state);
+    for _ in 0..30 {
+        rt.frame(DT);
+    }
+    let w20 = rt.state.ov.d.board("p1").lanes[0].iter().any(|w| w.id == "p1-W20");
+    assert!(w20, "the ledger alone would put p1-W20 on you, with no decision from the computer");
+    let counted = rt.state.ov.needs_in("p1").expect("the computer's decisions are in");
+    let shown = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("your-move-count")).and_then(|e| e.text);
+    assert_eq!(shown, Some(counted.to_string()), "Your move counts what the sidebar and Home count");
+    let row = rt.presented("work-row-shared:p1-p1-W20").expect("p1-W20 still shows with the work").0;
+    let labels: Vec<[f32; 4]> = rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Your move")).map(|e| e.rect).collect();
+    assert_eq!(labels.len(), 1, "only the heading says Your move: {labels:?}");
+    assert!(labels[0][1] + labels[0][3] <= row[1], "{labels:?} {row:?}");
+    let named = rt.elements().into_iter().any(|e| !e.exiting && e.text.as_deref() == Some("fe-project-page") && e.rect[1] >= row[1] && e.rect[1] + e.rect[3] <= row[1] + row[3] + 0.5);
+    assert!(named, "the row names the agent it's assigned to");
+}
+
+fn offline(rt: &mut Runtime<App>) {
+    rt.update(|s, _| {
+        s.fixtures = None;
+        s.snapshots = 3;
+        crate::ui::connect::down(s, feed::connect::Problem::NotRunning("http://127.0.0.1:7412".into()));
+    });
+    for _ in 0..10 {
+        rt.update(|s, _| {
+            s.ov.d.rows.insert("p1".into(), feed::derive::Rows::Unavailable);
+        });
+        rt.frame(DT);
+    }
+}
+
+#[test]
+fn work_that_never_loaded_says_so_beside_retry_while_the_bar_says_the_computer_is_offline() {
+    if !isolated("phone_pages::work_that_never_loaded_says_so_beside_retry_while_the_bar_says_the_computer_is_offline") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("phone-offline");
+    let mut rt = opened(&dir, PHONE, |rt| Screen::Phone.shape(rt), Data::Failed, false);
+    offline(&mut rt);
+    assert!(rt.presented("connect-bar").is_some(), "the bar says the computer can't be reached");
+    let row = rt.presented("work-failed").expect("the work section still offers Retry").0;
+    let words: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.rect[1] >= row[1] - 0.5 && e.rect[1] + e.rect[3] <= row[1] + row[3] + 0.5).filter_map(|e| e.text).collect();
+    assert!(words.iter().any(|t| t == "This project's work hasn't loaded."), "Retry says what it retries: {words:?}");
+    assert!(words.iter().any(|t| t == "Retry"), "{words:?}");
+    assert!(!words.iter().any(|t| t.starts_with("Couldn't")), "the bar already says why: {words:?}");
+}
+
+
+fn chat_items() -> Vec<feed::Item> {
+    let long = "The cover keeps a column free beside the clock, so the page runs narrower at the top and widens below it. ".repeat(4);
+    let reply = format!("Here is where the sidebar width goes wrong.\n\n```rust\nfn clamp(width: f32, least: f32) -> f32 {{\n    width.max(least)\n}}\n```\n\n| Screen | Width | Fits |\n|---|---|---|\n| Cover | 466 | yes |\n| Phone | 402 | yes |\n| Unfolded | 669 | two columns |\n\n{long}");
+    let mut out = Vec::new();
+    for i in 0..6 {
+        out.push(json!({"id": format!("u{i}"), "kind": "message", "role": "user", "text": format!("Question {i}: can you check the folded cover layout and tell me what still breaks?")}));
+        out.push(json!({"id": format!("a{i}"), "kind": "message", "role": "assistant", "text": if i == 5 { reply.clone() } else { format!("Checked step {i}. The project page fits; the chat header still shows the name twice.") }}));
+    }
+    serde_json::from_value(serde_json::Value::Array(out)).unwrap()
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Chat {
+    Long,
+    Short,
+    Waiting,
+    Keyboard,
+    Photo,
+    Agents,
+    FailedSend,
+}
+
+fn chat(kind: Chat) -> Vec<feed::Item> {
+    let items = match kind {
+        Chat::Long | Chat::Keyboard | Chat::FailedSend => return chat_items(),
+        Chat::Short | Chat::Waiting => json!([
+            {"id": "u1", "kind": "message", "role": "user", "text": "Which layout should the folded cover use?"},
+            {"id": "a1", "kind": "message", "role": "assistant", "text": "Two options: keep the page beside the clock all the way down, or only at the top. Which do you want?"},
+        ]),
+        Chat::Photo => json!([
+            {"id": "u1", "kind": "message", "role": "user", "text": "Here's what the cover looks like now."},
+            {"id": "i1", "kind": "attachment", "role": "user", "attachment": {"id": "pic", "mediaType": "image/png", "width": 393, "height": 852}},
+            {"id": "a1", "kind": "message", "role": "assistant", "text": "The page stays in the narrow column all the way down; only the top needs to avoid the clock."},
+        ]),
+        Chat::Agents => json!([
+            {"id": "u1", "kind": "message", "role": "user", "text": "Check in with the swipe-back session."},
+            {"id": "in1", "kind": "message", "role": "user", "text": "Swipe back holds the release; your Duo run comes right after.", "agent": {"direction": "in", "kind": "peer", "peer": "forge-agents::@rune-phone", "summary": "Swipe back holds the release; your Duo run comes right after."}},
+            {"id": "s1", "kind": "toolCall", "title": "mcp__agenthail__agenthail_send", "callId": "k1", "text": "{\"message\":\"Thanks, I'll wait.\"}", "agent": {"direction": "out", "kind": "send", "peer": "forge-agents::@rune-phone", "summary": "Thanks, I'll wait."}},
+            {"id": "a1", "kind": "message", "role": "assistant", "text": "The swipe-back session will run the folding check after its release."},
+        ]),
+    };
+    serde_json::from_value(items).unwrap()
+}
+
+fn chat_open(dir: &Dir, screen: Screen, data: Data, dark: bool, id: &'static str, kind: Chat) -> Runtime<App> {
+    let keyboard = if matches!(screen, Screen::Cover) { 300.0 } else { 335.0 };
+    chat_open_at(dir, screen.size(), |rt| screen.shape(rt), keyboard, data, dark, id, kind)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn chat_open_at(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), keyboard: f32, data: Data, dark: bool, id: &'static str, kind: Chat) -> Runtime<App> {
+    let mut rt = opened(dir, size, shape, data, dark);
+    rt.update(move |s, _| {
+        crate::over::nav::go(s, Route::session(id));
+        crate::load_pane(s, id);
+        if let Some(pane) = s.panes.get_mut(id) {
+            pane.transcript.prepend(chat(kind));
+            pane.rebuild(&mut 0);
+        }
+        if kind == Chat::Photo {
+            crate::ui::attach::setup(s, std::sync::Arc::new(|| {}));
+            crate::ui::attach::adopt(s);
+            if let Some(cache) = &s.attach.cache {
+                let picture = crate::ui::attach::Picture::Ready(cache.load_scaled(screenshot_png(), 520.0, 2.0));
+                s.attach.pictures.insert("pic".into(), picture);
+            }
+        }
+        match kind {
+            Chat::Keyboard => crate::ui::paste::set_composer(s, "Can you also check the sideways layout on the folded cover before the release?"),
+            Chat::FailedSend => s.unsent.add(id, feed::composer::Unsent { session: id.into(), text: "Can you also check the sideways layout?".into(), key: "k1".into(), maybe_delivered: false, tries: 3, error: "the computer didn't answer".into(), ..Default::default() }),
+            _ => {}
+        }
+    });
+    if kind == Chat::Keyboard {
+        rt.set_keyboard_inset(keyboard);
+    }
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+    while kind == Chat::Photo && !matches!(rt.state.attach.pictures.get("pic"), Some(crate::ui::attach::Picture::Ready(image)) if image.size().is_some()) {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        rt.frame(DT);
+    }
+    rt
+}
+
+fn screenshot_png() -> Vec<u8> {
+    let (w, h) = (393u32, 852u32);
+    let mut pixels = Vec::with_capacity((w * h * 3) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let card = (24..369).contains(&x) && (y % 160) > 40 && (y % 160) < 140;
+            let [r, g, b] = if y < 120 { [30, 34, 44] } else if card { [236, 238, 242] } else { [200 - (y / 8) as u8 % 40, 210, 228] };
+            pixels.extend([r, g, b]);
+        }
+    }
+    let mut out = Vec::new();
+    let mut encoder = png::Encoder::new(&mut out, w, h);
+    encoder.set_color(png::ColorType::Rgb);
+    encoder.write_header().unwrap().write_image_data(&pixels).unwrap();
+    out
+}
+
+#[test]
+fn chat_shot() {
+    if std::env::var_os("AGENTHAIL_SHOT_DIR").is_none() || !isolated("phone_pages::chat_shot") {
+        return;
+    }
+    let Some(mut shots) = Shots::new() else { return };
+    form::follow_width();
+    let small = [Screen::Cover, Screen::Phone];
+    let cases: [(&str, Data, &'static str, Chat, &[Screen]); 9] = [
+        ("long", Data::Busy, "a", Chat::Long, &Screen::ALL),
+        ("short", Data::Busy, "a", Chat::Short, &small),
+        ("waiting", Data::Busy, "x", Chat::Waiting, &small),
+        ("keyboard", Data::Busy, "a", Chat::Keyboard, &small),
+        ("long-name", Data::LongName, "a", Chat::Short, &small),
+        ("photo", Data::Busy, "a", Chat::Photo, &small),
+        ("agents", Data::Busy, "a", Chat::Agents, &small),
+        ("failed-send", Data::Busy, "a", Chat::FailedSend, &small),
+        ("largest-text", Data::LongName, "a", Chat::Long, &small),
+    ];
+    for (tag, data, id, kind, screens) in cases {
+        if tag == "largest-text" {
+            crate::look::hold_text_scale(Some(1.6));
+        }
+        for (look, dark) in [("dark", true), ("light", false)] {
+            for &screen in screens {
+                let dir = Dir::new("phone-chat");
+                let mut rt = chat_open(&dir, screen, data, dark, id, kind);
+                shots.take(&mut rt, screen.size(), &format!("chat-{tag}-{}-{look}", screen.name()));
+            }
+        }
+    }
+    crate::look::release_text_scale();
+}

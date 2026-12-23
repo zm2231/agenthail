@@ -320,7 +320,8 @@ pub fn arrows(s: &App, k: &Kit) -> Option<El> {
     let forward = arrow(&agenthail_ui::icons::CHEVRON_RIGHT, "Forward", "goForward", can_forward(s)).on_press(|s: &mut App| {
         forward(s);
     });
-    Some(row().key("nav-arrows").gap(ARROW_GAP).items_center().child(back.build(k).key("nav-back")).child(forward.build(k).key("nav-forward")).on_layout(|s: &mut App, r: [f32; 4]| super::ui::keep_width(s, MEASURED, r[2])))
+    let forward = (!agenthail_ui::form::touch()).then(|| forward.build(k).key("nav-forward"));
+    Some(row().key("nav-arrows").gap(ARROW_GAP).items_center().child(back.build(k).key("nav-back")).children(forward).on_layout(|s: &mut App, r: [f32; 4]| super::ui::keep_width(s, MEASURED, r[2])))
 }
 
 pub fn lead(s: &App, k: &Kit, content: El) -> El {

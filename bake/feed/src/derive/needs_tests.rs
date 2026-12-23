@@ -810,6 +810,8 @@ fn a_sessions_open_asks_make_the_need_its_card_shows() {
     let approval = request(json!({"id": "r1", "kind": "approval", "title": "Run git push"}));
     assert!(w.request_need("lead", &[&approval]).is_none(), "a permission's route is the daemon's to say, so a card read doesn't make one a need");
     assert_eq!(w.request_need("lead", &[&approval, &two]).map(|n| n.title), Some("Which story first?".into()), "beside an ask, the need is the ask");
+    let question = request(json!({"id": "q1", "kind": "question", "questions": [{"question": "Which plan?"}]}));
+    assert_eq!(w.request_need("lead", &[&approval, &question]).map(|n| (n.kind, n.title)), Some((NeedKind::Question, "Which plan?".into())), "a question asked mid-turn is a question too");
     let replaced = request(json!({"id": "a3", "kind": "ask", "title": "Old", "replacedBy": "lead2"}));
     assert!(w.request_need("lead", &[&replaced]).is_none(), "a replaced lead's request no longer needs the person");
     let ask = request(json!({"id": "a2", "kind": "ask", "title": "Which plan?"}));

@@ -1,14 +1,17 @@
 package daemon
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -120,6 +123,184 @@ func TestAfterARestartTheAppsFirstReadsAnswerFromTheSavedViewsBeforeAnyBuild(t *
 		testkit.Eventually(t, name+" current once its build lands", 15*time.Second, func() bool {
 			return !readSavedViews(t, getSnapshot(t, restarted, path, "")).stale()
 		})
+	}
+}
+
+func restartWithSavedOverview(t *testing.T, builtAgo time.Duration) (*Daemon, *dashboardServer, http.Handler, *eventFollower) {
+	t.Helper()
+	d, _, _, before, handler, _ := baseFixture(t)
+	d.publishEvent("settings.updated", "", nil)
+	getSnapshot(t, handler, "/api/v1/snapshot", "")
+	before.stateMu.Lock()
+	before.state.UpdatedAt = time.Now().Add(-builtAgo).UTC()
+	before.stateMu.Unlock()
+	d.saveViews(before)
+	dashboard := restart(d)
+	d.events = newEventHub(d.Registry)
+	_, events, _ := d.events.subscribe(0)
+	t.Cleanup(events.Cancel)
+	return d, dashboard, d.dashboardHandler(dashboard), events
+}
+
+func rereadsAsked(t *testing.T, events *eventFollower) int {
+	t.Helper()
+	select {
+	case <-events.Wake:
+	case <-time.After(15 * time.Second):
+		t.Fatal("no event told the apps to read the built overview")
+	}
+	published, _ := events.read()
+	asked := 0
+	for _, event := range published {
+		if event.Type == "state.changed" && event.EntityID == "" {
+			asked++
+		}
+	}
+	return asked
+}
+
+func buildsStarted(dashboard *dashboardServer) uint64 {
+	dashboard.builds.mu.Lock()
+	defer dashboard.builds.mu.Unlock()
+	return dashboard.builds.round
+}
+
+func TestAfterARestartTheSavedOverviewAnswersAtOnceAndOneEventAsksForTheBuiltOne(t *testing.T) {
+	d, dashboard, restarted, events := restartWithSavedOverview(t, time.Minute)
+	d.catalogView.mu.Lock()
+	release := sync.OnceFunc(d.catalogView.mu.Unlock)
+	defer release()
+	for _, path := range []string{"/api/v1/snapshot", "/api/v1/snapshot?sessions=none", "/api/v1/snapshot"} {
+		asked := time.Now()
+		if !readSavedViews(t, getSnapshot(t, restarted, path, "")).stale() {
+			t.Fatalf("%s is not marked stale while its build is held", path)
+		}
+		if took := time.Since(asked); took >= dashboardStaleWait {
+			t.Fatalf("%s took %s; want the saved overview without the wait for a build", path, took)
+		}
+	}
+	release()
+	if asked := rereadsAsked(t, events); asked != 1 {
+		t.Fatalf("%d events asked for a reread; want 1", asked)
+	}
+	started := buildsStarted(dashboard)
+	if readSavedViews(t, getSnapshot(t, restarted, "/api/v1/snapshot", "")).stale() || buildsStarted(dashboard) != started {
+		t.Fatal("the read the event asked for was not answered from the overview just built")
+	}
+}
+
+func TestAnAppThatFollowsOnlyAfterTheBuildStillGetsTheEventThatAsksForIt(t *testing.T) {
+	d, _, restarted, events := restartWithSavedOverview(t, time.Minute)
+	d.catalogView.mu.Lock()
+	release := sync.OnceFunc(d.catalogView.mu.Unlock)
+	defer release()
+	var saved struct {
+		EventCursor uint64 `json:"eventCursor"`
+	}
+	response := getSnapshot(t, restarted, "/api/v1/snapshot", "")
+	if err := json.Unmarshal(response.Body.Bytes(), &saved); err != nil || !readSavedViews(t, response).stale() || saved.EventCursor == 0 {
+		t.Fatalf("saved overview: cursor=%d err=%v; want a stale one with the cursor of its own build", saved.EventCursor, err)
+	}
+	release()
+	rereadsAsked(t, events)
+
+	server := httptest.NewServer(restarted)
+	defer server.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, fmt.Sprintf("%s/api/v1/events?after=%d", server.URL, saved.EventCursor), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Authorization", "Bearer secret")
+	stream, err := server.Client().Do(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Body.Close()
+	lines := bufio.NewScanner(stream.Body)
+	for lines.Scan() {
+		if lines.Text() == "event: state.changed" {
+			return
+		}
+	}
+	t.Fatalf("following from the saved overview's cursor never gave the event published before the app followed: %v", lines.Err())
+}
+
+func TestAfterARestartAFreshReadWaitsForItsBuild(t *testing.T) {
+	d, dashboard, restarted, _ := restartWithSavedOverview(t, time.Minute)
+	d.catalogView.mu.Lock()
+	release := sync.OnceFunc(d.catalogView.mu.Unlock)
+	defer release()
+	answered := make(chan struct{})
+	go func() {
+		defer close(answered)
+		getSnapshot(t, restarted, "/api/v1/snapshot?fresh=1", "")
+	}()
+	testkit.Eventually(t, "the fresh read to start its build", 15*time.Second, func() bool { return buildsStarted(dashboard) > 0 })
+	select {
+	case <-answered:
+		t.Fatal("a fresh read was answered without waiting for its build")
+	case <-time.After(dashboardStaleWait / 4):
+	}
+	release()
+	<-answered
+}
+
+func TestAfterALongStopTheOverviewWaitsForItsBuild(t *testing.T) {
+	d, _, restarted, events := restartWithSavedOverview(t, 2*savedOverviewLife)
+	d.catalogView.mu.Lock()
+	release := sync.OnceFunc(d.catalogView.mu.Unlock)
+	defer release()
+	asked := time.Now()
+	if !readSavedViews(t, getSnapshot(t, restarted, "/api/v1/snapshot", "")).stale() {
+		t.Fatal("the overview is not marked stale while its build is held")
+	}
+	if took := time.Since(asked); took < dashboardStaleWait {
+		t.Fatalf("an overview built %s before the start was given after %s; want the wait for a new one", 2*savedOverviewLife, took)
+	}
+	release()
+	if asked := rereadsAsked(t, events); asked != 1 {
+		t.Fatalf("%d events asked for a reread; want 1", asked)
+	}
+}
+
+func TestTheRereadIsStillAskedForOnceABuildSucceedsAfterOneFailed(t *testing.T) {
+	_, dashboard, restarted, events := restartWithSavedOverview(t, time.Minute)
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := filepath.Join(home, ".agenthail", "dashboard.json")
+	kept, keptErr := os.ReadFile(config)
+	if err := os.WriteFile(config, []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	read := func() bool {
+		return readSavedViews(t, getSnapshot(t, restarted, "/api/v1/snapshot", "")).stale()
+	}
+	if !read() {
+		t.Fatal("the read is not marked stale while no build can succeed")
+	}
+	testkit.Eventually(t, "the build to fail", 15*time.Second, func() bool {
+		dashboard.builds.mu.Lock()
+		defer dashboard.builds.mu.Unlock()
+		return dashboard.builds.failed > 0
+	})
+	if !read() {
+		t.Fatal("the read after the failed build is not marked stale")
+	}
+	if keptErr == nil {
+		err = os.WriteFile(config, kept, 0o600)
+	} else {
+		err = os.Remove(config)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	testkit.Eventually(t, "a later read to be current", 15*time.Second, func() bool { return !read() })
+	if asked := rereadsAsked(t, events); asked != 1 {
+		t.Fatalf("%d events asked for a reread; want 1", asked)
 	}
 }
 

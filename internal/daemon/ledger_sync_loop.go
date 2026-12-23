@@ -1,12 +1,14 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -33,17 +35,43 @@ type ledgerSyncResult struct {
 	SyncedAt time.Time
 	Head     int64
 	Check    ledgerLogCheck
+	News     []ledgerNews
 }
 
-func (h *ledgerSyncHealth) recordCheck(key string, check ledgerLogCheck) {
+type ledgerNews struct {
+	deliveryKey, message string
+}
+
+func (h *ledgerSyncHealth) addNews(key string, news ledgerNews) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.byProject == nil {
 		h.byProject = map[string]ledgerSyncResult{}
 	}
 	result := h.byProject[key]
+	result.News = append(slices.Clone(result.News), news)
+	h.byProject[key] = result
+}
+
+func (h *ledgerSyncHealth) told(key string, news ledgerNews) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	result := h.byProject[key]
+	result.News = slices.DeleteFunc(slices.Clone(result.News), func(n ledgerNews) bool { return n == news })
+	h.byProject[key] = result
+}
+
+func (h *ledgerSyncHealth) recordCheck(key string, check ledgerLogCheck) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.byProject == nil {
+		h.byProject = map[string]ledgerSyncResult{}
+	}
+	result := h.byProject[key]
+	changed := result.Check.Differs != check.Differs || result.Check.Stopped != check.Stopped || result.Check.FirstDifference != check.FirstDifference
 	result.Check = check
 	h.byProject[key] = result
+	return changed
 }
 
 // record reports whether what a read shows of the sync, its error and the owner's head, changed.
@@ -122,6 +150,7 @@ func (d *Daemon) syncLedgerHost(ctx context.Context, host *pairedHost) {
 	for _, key := range keys {
 		head, err := d.syncLedgerProject(ctx, host, key)
 		d.recordLedgerSync(key, head, err)
+		d.tellLedgerLead(host, key)
 	}
 }
 
@@ -136,25 +165,38 @@ func (d *Daemon) syncLedgerProject(ctx context.Context, host *pairedHost, key st
 			return 0, err
 		}
 	}
+	head, err := d.pullLedger(ctx, host, key)
+	if last, _ := d.ledgerSync.last(key); last.Check.Differs {
+		return head, err
+	}
+	// Until one pull went through, a restored registry may still give new events numbers the owner knows, and the owner drops those.
+	if !host.ledgerPulled[key] {
+		return head, err
+	}
+	sent, sendErr := d.sendRecordedEvents(ctx, host, key)
+	if err != nil || sendErr != nil || !sent {
+		return head, cmp.Or(err, sendErr)
+	}
+	return d.pullLedger(ctx, host, key)
+}
+
+func (d *Daemon) sendRecordedEvents(ctx context.Context, host *pairedHost, key string) (sent bool, err error) {
 	store := d.ledgerStore()
 	for {
 		pending, err := store.PendingReplay(key, ledgerReplayBatch)
 		if err != nil || len(pending) == 0 {
-			if err != nil {
-				return 0, err
-			}
-			break
+			return sent, err
 		}
 		batch := replayBatch(pending)
 		var answer ledgerReplayResponse
 		if err := d.ledgerHostCall(ctx, host, http.MethodPost, "/api/v1/ledger/sync/replay", nil, ledgerReplayRequest{ProjectKey: key, Events: ledger.ToWire(batch)}, &answer); err != nil {
-			return 0, err
+			return sent, err
 		}
 		if err := store.MarkReplayed(key, batch, answer.OwnerSeqs); err != nil {
-			return 0, err
+			return sent, err
 		}
+		sent = true
 	}
-	return d.pullLedger(ctx, host, key)
 }
 
 func replayBatch(pending []ledger.Event) []ledger.Event {
@@ -170,24 +212,69 @@ func replayBatch(pending []ledger.Event) []ledger.Event {
 
 func (d *Daemon) pullLedger(ctx context.Context, host *pairedHost, key string) (int64, error) {
 	store := d.ledgerStore()
+	if last, _ := d.ledgerSync.last(key); last.Check.Stopped != "" {
+		theirs, err := d.ownerLedgerDigest(ctx, host, key, last.Check.Through)
+		if err != nil {
+			return last.Head, err
+		}
+		if theirs == last.Check.owner {
+			return last.Head, ledgerStopped{last.Check.Stopped}
+		}
+	}
+	compared, unchanged, repaired := false, false, false
 	for {
 		_, cursor, err := store.Owner(key)
 		if err != nil {
 			return 0, err
 		}
-		query := url.Values{"projectKey": {key}, "after": {strconv.FormatInt(cursor, 10)}, "limit": {strconv.Itoa(ledgerPullPage)}}
-		var page ledgerEventsResponse
-		if err := d.ledgerHostCall(ctx, host, http.MethodGet, "/api/v1/ledger/sync/events", query, nil, &page); err != nil {
+		page, err := d.ledgerEventsAfter(ctx, host, key, cursor)
+		if err != nil {
 			return 0, err
 		}
+		if len(page.Events) > 0 && !compared && cursor > 0 {
+			digest, err := d.ownerLedgerDigest(ctx, host, key, cursor)
+			if last, _ := d.ledgerSync.last(key); err != nil && last.Check.Differs {
+				return page.Head, err
+			}
+			if err == nil {
+				again, err := d.settleLedgerLog(ctx, host, key, &digest, page.Head, false, repaired)
+				if err != nil {
+					return page.Head, err
+				}
+				if again {
+					repaired = true
+					continue
+				}
+				unchanged = true
+			}
+		}
+		compared = true
 		if err := store.ApplyPulled(key, host.record.ID, ledger.FromWire(key, page.Events)); err != nil {
 			return 0, err
 		}
 		if len(page.Events) < ledgerPullPage {
-			d.ledgerSync.recordCheck(key, d.checkLedgerLog(ctx, host, key, page.Digest))
-			return page.Head, nil
+			if host.ledgerPulled == nil {
+				host.ledgerPulled = map[string]bool{}
+			}
+			host.ledgerPulled[key] = true
+			again, err := d.settleLedgerLog(ctx, host, key, page.Digest, page.Head, unchanged, repaired)
+			if err != nil || !again {
+				return page.Head, err
+			}
+			compared, unchanged, repaired = false, false, true
 		}
 	}
+}
+
+func (d *Daemon) ledgerEventsAfter(ctx context.Context, host *pairedHost, key string, after int64) (ledgerEventsResponse, error) {
+	query := url.Values{"projectKey": {key}, "after": {strconv.FormatInt(after, 10)}, "limit": {strconv.Itoa(ledgerPullPage)}}
+	var page ledgerEventsResponse
+	err := d.ledgerHostCall(ctx, host, http.MethodGet, "/api/v1/ledger/sync/events", query, nil, &page)
+	var status hosts.StatusError
+	if errors.As(err, &status) && status.Status == http.StatusConflict {
+		delete(host.ledgerConfirmed, key)
+	}
+	return page, err
 }
 
 func (d *Daemon) ledgerHostCall(ctx context.Context, host *pairedHost, method, path string, query url.Values, body, out any) error {

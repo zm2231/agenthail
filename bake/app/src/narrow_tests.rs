@@ -804,11 +804,16 @@ fn a_finger_beside_the_clock_scrolls_the_page_and_a_tap_there_does_nothing() {
     };
     let pages = [
         (Route::Home, "home-page"),
-        (Route::project("p1"), "board"),
         (Route::Work { key: zk("p1", "W1") }, "work-p1-W1"),
         (Route::session("a"), "transcript-a"),
         (Route::Sessions { filter: Default::default(), project: None }, "sessions"),
     ];
+    go(&mut rt, Route::project("p1"));
+    let [_, y, wide, tall] = rect(&rt, "board");
+    assert_eq!(wide, w, "the project page runs below the clock to the edge");
+    let before = rt.scroll_offset_f64("board").unwrap().1;
+    stroke(&mut rt, y + tall * 0.6, y + tall * 0.1);
+    assert!((rt.scroll_offset_f64("board").unwrap().1 - before).abs() > 20.0, "the project page scrolls from beside the clock");
     let mut tried = |rt: &mut Runtime<App>, list: &str| {
         let [x, y, wide, tall] = rect(rt, list);
         assert_eq!(x + wide, w, "{list} takes a finger as far as the edge");
@@ -1195,6 +1200,173 @@ fn a_swipe_from_the_edge_carries_the_page_with_the_finger_over_the_one_before() 
     assert_eq!(rt.state.composer.text, "a draft for a");
 }
 
+fn deep(rt: &mut Runtime<App>) -> (String, String) {
+    go(rt, Route::project("p1"));
+    go(rt, Route::session("a"));
+    let deep = crate::shell::narrow::depth(&rt.state);
+    (format!("page-{deep}"), format!("page-{}", deep - 1))
+}
+
+#[test]
+fn a_swipe_from_the_middle_of_a_page_goes_back_folded_and_unfolded() {
+    if !isolated("narrow::a_swipe_from_the_middle_of_a_page_goes_back_folded_and_unfolded") {
+        return;
+    }
+    let dir = Dir::new("narrow-swipe-middle");
+    for (size, fold) in [(PHONE, None), (UPRIGHT, None), (SIDEWAYS, None), (UPRIGHT, Some(true)), (SIDEWAYS, Some(false)), (UPRIGHT, Some(false))] {
+        let what = format!("{size:?} {fold:?}");
+        let mut rt = opened(&dir, size);
+        if let Some(across) = fold {
+            bend(&mut rt, size, across);
+        }
+        let mut finger = Finger(0.0);
+        let (front, under) = deep(&mut rt);
+        rt.update(|s, _| crate::ui::paste::set_composer(s, "a draft for a"));
+        settle(&mut rt);
+        let [x, y, w, h] = rect(&rt, &front);
+        let (from, at) = (x + w * 0.4, y + h * 0.4);
+
+        finger.pull(&mut rt, from, from + 100.0, at);
+        assert!((rect(&rt, &front)[0] - x - 100.0).abs() < 1.0, "{what}: the page is under the finger: {:?} from {x}", rect(&rt, &front));
+        assert!(rect(&rt, &under)[0] < x, "{what}: the page before shows from behind");
+        finger.touch(&mut rt, rune::TouchPhase::Moved, from + 20.0, at, 0.1);
+        finger.lift(&mut rt, from + 20.0, at);
+        assert_eq!((rt.state.route(), rect(&rt, &front)[0], shown(&rt, &under)), (Some(&Route::session("a")), x, false), "{what}: it stays when the finger comes back");
+
+        finger.pull(&mut rt, from, from + 100.0, at);
+        finger.lift(&mut rt, from + 100.0, at);
+        assert_eq!((rt.state.route(), rect(&rt, &under)[0], shown(&rt, &front)), (Some(&Route::project("p1")), x, false), "{what}");
+        go(&mut rt, Route::session("a"));
+        assert_eq!(rt.state.composer.text, "a draft for a", "{what}");
+
+        let own = form::one_page() && fold.is_none();
+        for bar in [(own || fold.is_some()).then_some(if own { y + 20.0 } else { y - 16.0 }), rt.presented("session-header").map(|(r, _)| r[1] + r[3] / 2.0)].into_iter().flatten() {
+            finger.pull(&mut rt, from, from + 100.0, bar);
+            assert!((rect(&rt, &front)[0] - x - 100.0).abs() < 1.0, "{what}: the page follows a finger on its bar at {bar}");
+            finger.lift(&mut rt, from + 100.0, bar);
+            assert_eq!(rt.state.route(), Some(&Route::project("p1")), "{what}: from the bar at {bar}");
+            go(&mut rt, Route::session("a"));
+        }
+        for (at_x, at_y) in [(x - 200.0, 300.0), (from, y + h + 60.0)] {
+            if at_x > 0.0 && at_y < size.1 {
+                finger.pull(&mut rt, at_x, at_x + 100.0, at_y);
+                assert!(!crate::shell::swipe::sliding(&rt.state), "{what}: a finger beside the page leaves it");
+                finger.lift(&mut rt, at_x + 100.0, at_y);
+            }
+        }
+    }
+}
+
+#[test]
+fn the_outline_round_an_unfolded_page_shows_at_rest_and_during_a_swipe() {
+    if !isolated("narrow::the_outline_round_an_unfolded_page_shows_at_rest_and_during_a_swipe") {
+        return;
+    }
+    let dir = Dir::new("narrow-swipe-outline");
+    let mut rt = opened(&dir, SIDEWAYS);
+    let mut finger = Finger(0.0);
+    let (front, _) = deep(&mut rt);
+    let [x, y, w, h] = rect(&rt, "main-pane");
+    let mut screen = super::text_scale::Capture::sized(SIDEWAYS);
+    let mut outlined = |rt: &mut Runtime<App>, when: &str| {
+        let rgba = screen.pixels(rt);
+        let at = |x: f32, y: f32| {
+            let i = (y as usize * SIDEWAYS.0 as usize + x as usize) * 4;
+            [rgba[i], rgba[i + 1], rgba[i + 2]]
+        };
+        let (middle, low) = (x + w / 2.0, y + h - 60.0);
+        for (side, line, inside) in [("left", at(x + 0.5, low), at(x + 2.5, low)), ("right", at(x + w - 0.5, low), at(x + w - 2.5, low)), ("bottom", at(middle, y + h - 0.5), at(middle, y + h - 2.5))] {
+            assert_ne!(line, inside, "{when}: the {side} outline shows");
+        }
+        (at(x + 0.5, low), at(x + w - 0.5, low), at(middle, y + h - 0.5))
+    };
+    let rest = outlined(&mut rt, "at rest");
+    let from = x + w * 0.4;
+    finger.pull(&mut rt, from, from + 100.0, 300.0);
+    assert!(rect(&rt, &front)[0] > x + 90.0);
+    assert_eq!(outlined(&mut rt, "during a swipe"), rest);
+}
+
+#[test]
+fn only_a_finger_going_sideways_takes_the_page_and_the_edge_alone_pulls_a_sidebar_over_it() {
+    if !isolated("narrow::only_a_finger_going_sideways_takes_the_page_and_the_edge_alone_pulls_a_sidebar_over_it") {
+        return;
+    }
+    let dir = Dir::new("narrow-swipe-only");
+    for size in [PHONE, UPRIGHT, SIDEWAYS] {
+        let mut rt = opened(&dir, size);
+        let mut finger = Finger(0.0);
+        let (x, y) = (size.0 * 0.6, 300.0);
+        finger.pull(&mut rt, x, x + 120.0, y);
+        assert_eq!(crate::shell::swipe::sliding(&rt.state), size == PHONE, "{size:?}: the first page");
+        finger.lift(&mut rt, x + 120.0, y);
+        assert_eq!(rt.state.ov.drawer.open, size == PHONE, "{size:?}: the first page");
+
+        let mut rt = opened(&dir, size);
+        let (front, _) = deep(&mut rt);
+        let whole = rect(&rt, &front);
+        finger.touch(&mut rt, rune::TouchPhase::Started, x, y, 1.0);
+        for i in 1..=10 {
+            finger.touch(&mut rt, rune::TouchPhase::Moved, x + 3.0 * i as f32, y + 12.0 * i as f32, 0.05);
+        }
+        assert!(!crate::shell::swipe::sliding(&rt.state), "{size:?}: a finger going down scrolls");
+        finger.lift(&mut rt, x + 30.0, y + 120.0);
+        finger.pull(&mut rt, x + 100.0, x - 60.0, y);
+        assert!(!crate::shell::swipe::sliding(&rt.state), "{size:?}: a finger going left leaves the page");
+        finger.lift(&mut rt, x - 60.0, y);
+        rt.pointer_move(x, y);
+        rt.pointer_down(x, y);
+        for i in 1..=10 {
+            rt.pointer_move(x + 15.0 * i as f32, y);
+            rt.frame(DT);
+        }
+        assert!(!crate::shell::swipe::sliding(&rt.state), "{size:?}: a mouse selects");
+        rt.pointer_up(x + 150.0, y);
+        settle(&mut rt);
+        assert_eq!((rt.state.route(), rect(&rt, &front)), (Some(&Route::session("a")), whole), "{size:?}");
+    }
+}
+
+#[test]
+fn a_swipe_that_turned_round_or_outlived_its_screen_leaves_everything_as_it_was() {
+    if !isolated("narrow::a_swipe_that_turned_round_or_outlived_its_screen_leaves_everything_as_it_was") {
+        return;
+    }
+    let dir = Dir::new("narrow-swipe-turned");
+    for (size, other) in [(PHONE, UPRIGHT), (UPRIGHT, PHONE), (SIDEWAYS, UPRIGHT)] {
+        let mut rt = opened(&dir, size);
+        let mut finger = Finger(0.0);
+        let (front, _) = deep(&mut rt);
+        rt.update(|s, _| crate::ui::paste::set_composer(s, "a draft for a"));
+        settle(&mut rt);
+        let [x, _, w, _] = rect(&rt, &front);
+        let from = x + w * 0.4;
+
+        finger.pull(&mut rt, from, from - 60.0, 300.0);
+        for i in 1..=10 {
+            finger.touch(&mut rt, rune::TouchPhase::Moved, from - 60.0 + 20.0 * i as f32, 300.0, 0.02);
+            assert_eq!(rect(&rt, &front)[0], x, "{size:?}: a finger that set off the other way never takes the page");
+        }
+        finger.lift(&mut rt, from + 140.0, 300.0);
+        assert_eq!(rt.state.route(), Some(&Route::session("a")), "{size:?}");
+
+        finger.pull(&mut rt, from, from + 140.0, 300.0);
+        finger.touch(&mut rt, rune::TouchPhase::Cancelled, from + 140.0, 300.0, 0.01);
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        settle(&mut rt);
+        assert_eq!((rt.state.route(), rect(&rt, &front)[0]), (Some(&Route::session("a")), x), "{size:?}: taken away by the system");
+
+        finger.pull(&mut rt, from, from + 140.0, 300.0);
+        rt.set_viewport(other, 1.0);
+        settle(&mut rt);
+        assert!(!crate::shell::swipe::sliding(&rt.state), "{size:?}: folding ends the swipe");
+        finger.touch(&mut rt, rune::TouchPhase::Moved, from + 150.0, 300.0, 0.05);
+        assert!(!crate::shell::swipe::sliding(&rt.state), "{size:?}: and the finger doesn't pick it up again");
+        finger.lift(&mut rt, from + 150.0, 300.0);
+        assert_eq!((rt.state.route(), rt.state.composer.text.as_str()), (Some(&Route::session("a")), "a draft for a"), "{size:?}");
+    }
+}
+
 #[test]
 fn a_swipe_on_the_first_page_pulls_the_sidebar_in_and_an_open_sheet_follows_its_grip() {
     if !isolated("narrow::a_swipe_on_the_first_page_pulls_the_sidebar_in_and_an_open_sheet_follows_its_grip") {
@@ -1367,11 +1539,11 @@ fn a_phone_on_its_side_has_no_usage_bar_and_shows_two_pieces_of_work_over_the_me
         assert!(!shown(&rt, "status-bar") && !shown(&rt, "usage-meters"));
         let (side, foot) = (rect(&rt, "sidebar-list"), rect(&rt, "offline-computers"));
         assert!(foot[0] < side[0] + side[2] && foot[1] + foot[3] <= SIDEWAYS.1 - 20.0, "{foot:?} is at the foot of the sidebar {side:?}");
-        let end = rect(&rt, "lead-line")[1];
+        let end = rect(&rt, "composer-box")[1];
         let mut rows: Vec<[f32; 4]> = rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("work-row-"))).map(|e| e.rect).collect();
         rows.sort_by(|a, b| a[1].total_cmp(&b[1]));
         assert!(rows.len() >= 2 && rows[1][1] + rows[1][3] <= end, "{changes} changes: two whole rows above {end}: {rows:?}");
-        assert_eq!(shown(&rt, "digest-show-all"), changes > 2, "{changes} changes: the rest are one tap away");
+        assert!(shown(&rt, "digest-line"), "{changes} changes: one line says what changed");
 
         go(&mut rt, Route::session("lead"));
         rt.update(|s, _| s.ov.inspector.set_open(true));

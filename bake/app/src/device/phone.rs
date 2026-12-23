@@ -91,6 +91,10 @@ fn remember() -> Option<String> {
     unread
 }
 
+pub fn page_starts(x: f32) {
+    super::edge::starts(f64::from(x));
+}
+
 pub fn in_window(slot: &rune::NativeView) -> bool {
     let shown = slot.in_window();
     if shown {

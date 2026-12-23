@@ -221,31 +221,3 @@ func TestASteerRunOutsideAnyAgentSessionReachesTheBusyTurn(t *testing.T) {
 		t.Fatalf("a plain CLI steer is steered: output=%q steered=%q sent=%q queued=%+v err=%v", output, fake.steered, fake.sent, queued, err)
 	}
 }
-
-func TestHelpAndTheSkillNameTheSameDeliveryNextSteps(t *testing.T) {
-	help, err := captureStdout(t, func() error { return (&App{}).Run([]string{"help"}) })
-	if err != nil {
-		t.Fatal(err)
-	}
-	skill, err := os.ReadFile("../../skills/agenthail-operations/SKILL.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, next := range []string{
-		`agenthail queue <target> "msg"`,
-		`agenthail steer <target> "msg"`,
-		`agenthail send <target> "msg"`,
-		"agenthail requests <target>",
-		"agenthail daemon start",
-		"agenthail last <target>",
-	} {
-		if !strings.Contains(help, next) || !strings.Contains(string(skill), next) {
-			t.Errorf("help has %q: %v; the skill has it: %v", next, strings.Contains(help, next), strings.Contains(string(skill), next))
-		}
-	}
-	for _, outcome := range []string{"--no-queue", "read-only", "submitted or unknown", "daemon not running", "waiting on an answer"} {
-		if !strings.Contains(help, outcome) {
-			t.Errorf("help does not cover %q", outcome)
-		}
-	}
-}

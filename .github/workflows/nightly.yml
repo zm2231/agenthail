@@ -1,0 +1,68 @@
+name: Nightly
+
+on:
+  schedule:
+    - cron: "23 8 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  due:
+    if: github.repository == 'zm2231/agenthail'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      due: ${{ steps.due.outputs.due }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts
+      - id: due
+        env:
+          EVENT: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-nightly-due.sh
+
+  tests:
+    needs: due
+    if: needs.due.outputs.due == 'true'
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    with:
+      nightly: true
+
+  report:
+    needs: [due, tests]
+    if: always() && github.ref == 'refs/heads/main' && needs.due.result != 'skipped' && needs.due.outputs.due != 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          sparse-checkout: scripts
+      - name: Open, update or close the nightly issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE_ASSIGNEE: ${{ github.repository_owner }}
+          RESULT: ${{ needs.tests.result }}
+        run: |
+          ISSUE_DETAILS="$(gh api "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" --jq '.jobs[] | select(.conclusion != null and .conclusion != "success" and .conclusion != "skipped") | "\(.name): \(.conclusion)"' || true)"
+          export ISSUE_DETAILS
+          scripts/ci-failure-issue.sh "$RESULT" "Nightly tests on main are failing" "nightly test run"

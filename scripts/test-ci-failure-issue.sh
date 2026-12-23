@@ -49,6 +49,15 @@ calls="$(report failure "$similar")"
 calls="$(report cancelled '[]' '')"
 [[ "$calls" == *"\`cancelled\`: $run"*"No test results were saved"* ]] || fail "a run that stopped before its results is reported with the reason: $calls"
 
+calls="$(
+	: >"$work/calls"
+	PATH="$work/bin:$PATH" CALLS="$work/calls" OPEN='[]' GH_REPO=owner/repo ISSUE_DETAILS="TestFlight upload: skipped" \
+		GITHUB_SERVER_URL=https://github.com GITHUB_REPOSITORY=owner/repo GITHUB_RUN_ID=42 \
+		env -u ARTIFACT_URL "$ROOT/scripts/ci-failure-issue.sh" skipped "$title" "TestFlight upload of a release" >/dev/null
+	sed 1d "$work/calls"
+)"
+[[ "$calls" == *"TestFlight upload: skipped"* && "$calls" != *"No test results"* ]] || fail "a run that never has test results does not say they are missing: $calls"
+
 calls="$(report success "$matching")"
 [ "$calls" = "issue close 7 --comment Passing again: $run" ] || fail "a passing run closes the open issue: $calls"
 

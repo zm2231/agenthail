@@ -1,0 +1,18 @@
+name: Go on Linux
+description: Installs the Go release go.mod pins and restores the modules and builds the Linux build cache workflow saved on main.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@v6
+      with:
+        go-version-file: go.mod
+        cache: false
+    - uses: actions/cache/restore@v5
+      with:
+        path: |
+          ~/go/pkg/mod
+          ~/.cache/go-build
+        key: go-linux-${{ hashFiles('go.sum') }}-${{ github.run_id }}
+        restore-keys: |
+          go-linux-${{ hashFiles('go.sum') }}-
+          go-linux-

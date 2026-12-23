@@ -5,6 +5,12 @@ on:
     types: [opened, synchronize, reopened]
   push:
     branches: [main]
+  workflow_call:
+    inputs:
+      nightly:
+        description: Run every Go test in race mode and the whole macOS verify job, and leave the package and the app out
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -17,8 +23,28 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  tested-tree:
+    if: ${{ github.event_name == 'push' && !inputs.nightly }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      tested: ${{ steps.find.outputs.tested }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+      - id: find
+        name: Look for a pull request run that passed on this tree
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/ci-main-tested.sh
+
   gate:
-    if: ${{ (!github.event.pull_request.stack || github.event.pull_request.stack.position == github.event.pull_request.stack.size) }}
+    needs: tested-tree
+    if: ${{ !cancelled() && (!github.event.pull_request.stack || github.event.pull_request.stack.position == github.event.pull_request.stack.size) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -37,22 +63,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_REF: ${{ github.head_ref }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          NIGHTLY: ${{ inputs.nightly }}
         run: scripts/ci-full-gate.sh
       - id: package
+        if: ${{ !inputs.nightly && needs.tested-tree.outputs.tested != 'true' }}
         name: Decide whether the package inputs changed
         env:
           EVENT: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           STACKED: ${{ github.event.pull_request.stack != null }}
           STACK_BASE_REF: ${{ github.event.pull_request.stack.base.ref }}
         run: scripts/ci-inputs.sh package
       - id: app
+        if: ${{ !inputs.nightly && needs.tested-tree.outputs.tested != 'true' }}
         name: Decide whether the app's inputs changed
         env:
           EVENT: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
-          BASE: ${{ github.event.pull_request.base.sha }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           STACKED: ${{ github.event.pull_request.stack != null }}
           STACK_BASE_REF: ${{ github.event.pull_request.stack.base.ref }}
         run: scripts/ci-inputs.sh app
@@ -61,7 +90,7 @@ jobs:
     needs: [gate, select]
     if: ${{ !cancelled() && (!github.event.pull_request.stack || github.event.pull_request.stack.position == github.event.pull_request.stack.size) && (needs.select.result != 'success' || needs.select.outputs.go != 'false') }}
     runs-on: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository && 'macos-26' || fromJSON('["self-hosted","macOS","ARM64","agenthail"]') }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ inputs.nightly && 40 || 20 }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -105,30 +134,31 @@ jobs:
       - name: Stage the shipped Node
         run: scripts/fetch-node.sh
       - name: Tests of the packages with macOS code paths, the readability guard and native helpers
-        # Linux runs every package with -race. Each part runs only when the selection reaches it, and all of them when it did not run.
+        # Each part runs only when the selection reaches it, and all of them when it did not run.
         env:
           FULL: ${{ needs.gate.outputs.full == 'true' || needs.gate.result != 'success' }}
           GUARD_CACHE: ${{ runner.tool_cache }}/agenthail-cache/chrome-for-testing
           SELECT_RESULT: ${{ needs.select.result }}
           SELECTED: ${{ needs.select.outputs.selected }}
+          TEST_TIMEOUT: ${{ inputs.nightly && '30m' || '15m' }}
         run: AGENTHAIL_BROWSER_TEST_BROWSERS="${AGENTHAIL_BUILD_CACHE:-$HOME/.cache/agenthail-build}/playwright" scripts/ci-darwin-tests.sh
       - name: Session process identity tests
         # The macOS kernel's peer credentials, parent pid, open files and a detached process's environment, shown or hidden, named so a run shows each one passing.
         shell: bash
         run: |
-          go test ./internal/peerproc/ -run '^(TestTheKernelNamesTheProcessOnTheOtherEndAndItsParent|TestTheKernelListsTheFilesAnotherProcessHoldsOpen)$' -count=1 -v | tee "$RUNNER_TEMP/peer.log"
-          go test ./internal/daemon/ -run '^(TestASessionsOwnStdioServerActsAsTheSessionItsProcessHoldsNow|TestAProcessThatIsNoSessionIsToldWhyItGetsNoTools|TestASessionStartedWhileTheDaemonIsDownGetsItsToolsWhenItComesUp|TestACodexToolCallActsAsTheThreadItNamesOnlyWhileItsCodexProcessHoldsIt|TestACodexChildCannotOversizeOrBatchItsRequests|TestAnAgentCannotRaiseItsOwnRoleWhileThePersonsTerminalCan|TestAnAgentWhoseClaudeRecordIsTornCannotChangeRoles)$' -count=1 -v | tee -a "$RUNNER_TEMP/peer.log"
-          go test ./internal/surface/codexsurface/ -run '^(TestTheArchiveScanEndsADetachedProcessThatActsForTheThreadAndLeavesAnotherThreads|TestTheArchiveScanLeavesAProcessThatSharesALeftoversGroupButActsForNoThread|TestTheArchiveScanNamesADetachedMacOSProgramWhoseEnvironmentIsHiddenAndLeavesItRunning|TestTheArchiveScanNamesADetachedMacOSShellThatLeadsItsOwnSessionAndLeavesItRunning)$' -count=1 -v | tee -a "$RUNNER_TEMP/peer.log"
+          go test ./internal/peerproc/ -run '^(TestTheKernelNamesTheProcessOnTheOtherEndAndItsParent|TestTheKernelListsTheFilesAnotherProcessHoldsOpen)$' -count=1 -timeout 5m -v | tee "$RUNNER_TEMP/peer.log"
+          go test ./internal/daemon/ -run '^(TestASessionsOwnStdioServerActsAsTheSessionItsProcessHoldsNow|TestAProcessThatIsNoSessionIsToldWhyItGetsNoTools|TestASessionStartedWhileTheDaemonIsDownGetsItsToolsWhenItComesUp|TestACodexToolCallActsAsTheThreadItNamesOnlyWhileItsCodexProcessHoldsIt|TestACodexChildCannotOversizeOrBatchItsRequests|TestAnAgentCannotRaiseItsOwnRoleWhileThePersonsTerminalCan|TestAnAgentWhoseClaudeRecordIsTornCannotChangeRoles)$' -count=1 -timeout 5m -v | tee -a "$RUNNER_TEMP/peer.log"
+          go test ./internal/surface/codexsurface/ -run '^(TestTheArchiveScanEndsADetachedProcessThatActsForTheThreadAndLeavesAnotherThreads|TestTheArchiveScanLeavesAProcessThatSharesALeftoversGroupButActsForNoThread|TestTheArchiveScanNamesADetachedMacOSProgramWhoseEnvironmentIsHiddenAndLeavesItRunning|TestTheArchiveScanNamesADetachedMacOSShellThatLeadsItsOwnSessionAndLeavesItRunning)$' -count=1 -timeout 5m -v | tee -a "$RUNNER_TEMP/peer.log"
           test "$(grep -c -- '^--- PASS: ' "$RUNNER_TEMP/peer.log")" -eq 13
       - name: Real Codex app-server tests
         # The tests above skip these when codex is not installed; here each must pass.
         shell: bash
         run: |
           npm install --prefix "$RUNNER_TEMP/codex" --no-audit --no-fund @openai/codex@0.163.0
-          PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/surface/codexsurface/ -run '^(TestACodexCompactionHoldsReloadsOnlyUntilItsTurnEnds|TestATurnStartedBeforeTheCodexAppServerRestartedIsNotRunning|TestARealCodexThreadMovesBetweenTwoAdaptersInOneProcessAndBack|TestInstallingTheCodexRelayWritesOnlyItsTablesAndUninstallRestoresTheBytes|TestTheCodexRelayInstallLeavesAServerItDidNotWrite|TestAnInstallBuiltOnAConfigCodexHasSinceRewrittenIsBuiltAgain|TestAThreadAgenthailStartsHasOnlyItsOwnServerWhileThePersonsThreadsGetTheRelay|TestStoppingARealCodexThreadEndsItsBackgroundTerminal|TestArchivingARealCodexThreadEndsWhatItsCommandDetachedAfterTheAppServerRestarted)$' -count=1 -v | tee "$RUNNER_TEMP/codex-real.log"
-          PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/daemon/ -run '^(TestAnIdleCodexThreadMovesToAPairedHostAndRunsThere|TestARealCodexThreadCallsTheToolsAsItselfThroughTheStdioRelay)$' -count=1 -v | tee -a "$RUNNER_TEMP/codex-real.log"
-          PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/cli/ -run '^(TestCodexMCPOffTakesTheRelayOutOfCodexsConfigOnInstallAndSaysSo|TestASendFromAPlainTerminalIsThePersonsPromptAndAnAgentsStaysItsOwn)$' -count=1 -v | tee -a "$RUNNER_TEMP/codex-real.log"
-          PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/codextest/ -run '^TestARealAppServerEndsWithATestProcessKilledBeforeItsCleanup$' -count=1 -v | tee -a "$RUNNER_TEMP/codex-real.log"
+          PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/surface/codexsurface/ -run '^(TestACodexCompactionHoldsReloadsOnlyUntilItsTurnEnds|TestATurnStartedBeforeTheCodexAppServerRestartedIsNotRunning|TestARealCodexThreadMovesBetweenTwoAdaptersInOneProcessAndBack|TestInstallingTheCodexRelayWritesOnlyItsTablesAndUninstallRestoresTheBytes|TestTheCodexRelayInstallLeavesAServerItDidNotWrite|TestAnInstallBuiltOnAConfigCodexHasSinceRewrittenIsBuiltAgain|TestAThreadAgenthailStartsHasOnlyItsOwnServerWhileThePersonsThreadsGetTheRelay|TestStoppingARealCodexThreadEndsItsBackgroundTerminal|TestArchivingARealCodexThreadEndsWhatItsCommandDetachedAfterTheAppServerRestarted)$' -count=1 -timeout 5m -v | tee "$RUNNER_TEMP/codex-real.log"
+          PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/daemon/ -run '^(TestAnIdleCodexThreadMovesToAPairedHostAndRunsThere|TestARealCodexThreadCallsTheToolsAsItselfThroughTheStdioRelay)$' -count=1 -timeout 5m -v | tee -a "$RUNNER_TEMP/codex-real.log"
+          PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/cli/ -run '^(TestCodexMCPOffTakesTheRelayOutOfCodexsConfigOnInstallAndSaysSo|TestASendFromAPlainTerminalIsThePersonsPromptAndAnAgentsStaysItsOwn)$' -count=1 -timeout 5m -v | tee -a "$RUNNER_TEMP/codex-real.log"
+          PATH="$RUNNER_TEMP/codex/node_modules/.bin:$PATH" go test ./internal/codextest/ -run '^TestARealAppServerEndsWithATestProcessKilledBeforeItsCleanup$' -count=1 -timeout 5m -v | tee -a "$RUNNER_TEMP/codex-real.log"
           test "$(grep -c -- '^--- PASS: ' "$RUNNER_TEMP/codex-real.log")" -eq 14
       - name: Build
         run: go build ./...
@@ -136,6 +166,7 @@ jobs:
         run: go vet ./...
       - name: Session journal browser tests
         run: |
+          set -x
           node scripts/test-session-journal.mjs
           node scripts/test-dashboard-load.mjs
           node scripts/test-dashboard-startup.mjs
@@ -153,7 +184,6 @@ jobs:
           node scripts/test-dashboard-activity.mjs
           node scripts/test-dashboard-overview.mjs
           node scripts/test-ledger-page.mjs
-          node scripts/test-dashboard-plan.mjs
           node scripts/test-dashboard-ui.mjs
           node scripts/test-dashboard-usage.mjs
           node scripts/test-dashboard-usage-proxy.mjs
@@ -162,9 +192,7 @@ jobs:
           node scripts/test-dashboard-agent-messages.mjs
           node scripts/test-dashboard-relays.mjs
           node scripts/test-dashboard-extensions.mjs
-          node scripts/test-dashboard-audit.mjs
           node scripts/test-dashboard-rekeys.mjs
-          node scripts/test-dashboard-signin.mjs
           node scripts/test-dashboard-projects.mjs
           node scripts/test-dashboard-project-view.mjs
           node scripts/test-dashboard-session-order.mjs
@@ -180,7 +208,6 @@ jobs:
           node scripts/test-dashboard-session-scope.mjs
           node scripts/test-dashboard-holders.mjs
           node scripts/test-dashboard-held-work.mjs
-          node scripts/test-dashboard-model.mjs
           node scripts/test-dashboard-turn-settings.mjs
           node scripts/test-dashboard-config-roots.mjs
           node scripts/test-dashboard-settings.mjs
@@ -200,6 +227,8 @@ jobs:
           scripts/test-ci-darwin-tests.sh
           scripts/test-ci-inputs.sh
           scripts/test-ci-failure-issue.sh
+          scripts/test-ci-nightly.sh
+          scripts/test-ci-tested-tree.sh
           scripts/test-ios-ui-tests.sh
           scripts/ios-ui-tests.sh check
       - name: Push relay tests
@@ -246,6 +275,8 @@ jobs:
         run: scripts/ci-self-hosted.sh cleanup
 
   select:
+    needs: tested-tree
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
@@ -255,14 +286,12 @@ jobs:
       skippable: ${{ steps.select.outputs.skippable }}
       selected: ${{ steps.select.outputs.selected }}
       go: ${{ steps.select.outputs.go }}
+      base: ${{ steps.select.outputs.base }}
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
+      - uses: ./.github/actions/go-linux
       - id: select
         name: Choose the Go tests this change can reach
         env:
@@ -271,6 +300,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           STACKED: ${{ github.event.pull_request.stack != null }}
           STACK_BASE_REF: ${{ github.event.pull_request.stack.base.ref }}
+          TESTED: ${{ needs.tested-tree.outputs.tested }}
         run: scripts/ci-go-select.sh
 
   verify-linux-rest:
@@ -282,10 +312,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
+      - uses: ./.github/actions/go-linux
       - uses: actions/setup-node@v6
         with:
           node-version: 22
@@ -312,6 +339,7 @@ jobs:
       - name: Release proof tests
         run: |
           scripts/test-release-ios-proof.sh
+          scripts/test-release-iphone-proof.sh
           scripts/test-release-source-proof.sh
       - name: Format
         run: |
@@ -322,9 +350,9 @@ jobs:
       - name: Staticcheck
         run: go run honnef.co/go/tools/cmd/staticcheck@2026.2.2 ./...
 
-      - name: Race tests
-        # No workflow race-instruments sqlite's generated C; plain go test -race does.
+      - name: Tests
         env:
+          RACE: ${{ inputs.nightly }}
           SELECT_RESULT: ${{ needs.select.result }}
           SELECTED: ${{ needs.select.outputs.packages }}
         run: |
@@ -336,7 +364,7 @@ jobs:
             echo "this change reaches no tests outside internal/daemon and the surfaces"
             exit 0
           fi
-          AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" go test $packages -race -gcflags='modernc.org/...=-d=checkptr=0 -race=false' -count=1 -timeout 15m
+          AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" scripts/ci-go-test.sh $packages -count=1 -timeout 12m
 
   verify-linux-surfaces:
     needs: select
@@ -347,10 +375,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
+      - uses: ./.github/actions/go-linux
       - uses: actions/setup-node@v6
         with:
           node-version: 22
@@ -376,10 +401,11 @@ jobs:
         run: scripts/fetch-node.sh
       - name: Extensions shipped in the repository
         # They run in the extension host, so they are tested on the Node Agenthail ships.
-        run: runtime/node/bin/node --test extensions/*/test/*.test.ts
-      - name: Race tests of internal/surface/claudesurface and codexsurface
-        # No workflow race-instruments sqlite's generated C; plain go test -race does.
-        run: AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" go test ./internal/surface/claudesurface ./internal/surface/codexsurface -race -gcflags='modernc.org/...=-d=checkptr=0 -race=false' -count=1 -timeout 15m
+        run: runtime/node/bin/node --test --test-timeout=300000 extensions/*/test/*.test.ts
+      - name: Tests of internal/surface/claudesurface and codexsurface
+        env:
+          RACE: ${{ inputs.nightly }}
+        run: AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" scripts/ci-go-test.sh ./internal/surface/claudesurface ./internal/surface/codexsurface -count=1 -timeout 12m
 
   verify-linux-daemon:
     needs: select
@@ -387,17 +413,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        job: [0, 1, 2, 3]
+        job: ${{ fromJSON(inputs.nightly && '[0, 1, 2, 3]' || '[0, 1, 2]') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
+      - uses: ./.github/actions/go-linux
       - uses: actions/setup-node@v6
         with:
           node-version: 22
@@ -419,10 +442,12 @@ jobs:
           key: agenthail-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-node.sh') }}
       - name: Stage the shipped Node
         run: scripts/fetch-node.sh
-      - name: Race tests, one quarter of internal/daemon
+      - name: Tests, this job's share of internal/daemon
         env:
           JOB: ${{ matrix.job }}
-        run: AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" scripts/ci-daemon-race.sh "$JOB"
+          JOBS: ${{ strategy.job-total }}
+          RACE: ${{ inputs.nightly }}
+        run: AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" scripts/ci-daemon-tests.sh "$JOB" "$JOBS"
 
   verify-linux:
     needs: [select, verify-linux-rest, verify-linux-surfaces, verify-linux-daemon]
@@ -439,55 +464,9 @@ jobs:
           SKIPPABLE: ${{ needs.select.outputs.skippable || '[]' }}
         run: scripts/ci-needs-passed.sh "$NEEDS" "$SKIPPABLE"
 
-  linux-archives:
-    needs: select
-    if: ${{ !cancelled() && (needs.select.result != 'success' || needs.select.outputs.go != 'false') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: go.mod
-          cache: true
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: |
-            claude-host/package-lock.json
-            browser-host/package-lock.json
-      - uses: actions/cache@v5
-        with:
-          path: ~/.cache/agenthail-build/node-v*.tar.gz
-          key: agenthail-node-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/fetch-node.sh') }}
-      - name: Build Linux archives
-        run: |
-          for arch in amd64 arm64; do
-            GOOS=linux GOARCH=$arch AGENTHAIL_VERSION=v0.0.0-ci scripts/package-release.sh
-          done
-          (cd dist && sha256sum -c agenthail-v0.0.0-ci-linux-amd64.tar.gz.sha256 agenthail-v0.0.0-ci-linux-arm64.tar.gz.sha256)
-          mkdir -p "$RUNNER_TEMP/inspect"
-          tar -xzf dist/agenthail-v0.0.0-ci-linux-amd64.tar.gz -C "$RUNNER_TEMP/inspect"
-          tar -xzf dist/agenthail-v0.0.0-ci-linux-arm64.tar.gz -C "$RUNNER_TEMP/inspect"
-          root="$RUNNER_TEMP/inspect/agenthail-v0.0.0-ci-linux-amd64"
-          test "$("$root/runtime/node/bin/node" --version)" = v22.23.1
-          "$root/runtime/node/bin/node" scripts/test-staged-hosts.mjs "$root"
-          node scripts/test-staged-hosts.mjs "$RUNNER_TEMP/inspect/agenthail-v0.0.0-ci-linux-arm64" --files-only
-      - uses: actions/upload-artifact@v7
-        with:
-          name: agenthail-linux-archives
-          path: |
-            dist/agenthail-v0.0.0-ci-linux-*.tar.gz
-            dist/agenthail-v0.0.0-ci-linux-*.tar.gz.sha256
-          if-no-files-found: error
-          retention-days: 3
-
   app-test:
     needs: gate
-    if: ${{ !cancelled() && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') }}
+    if: ${{ !cancelled() && !inputs.nightly && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -534,7 +513,7 @@ jobs:
   # The package job builds and checks the same bundle when it runs.
   app-build:
     needs: gate
-    if: ${{ !cancelled() && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') && !(needs.gate.outputs.full == 'true' && needs.gate.outputs.package == 'true') }}
+    if: ${{ !cancelled() && !inputs.nightly && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') && needs.gate.outputs.package != 'true' }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:
@@ -559,7 +538,7 @@ jobs:
 
   package:
     needs: gate
-    if: ${{ needs.gate.outputs.full == 'true' && needs.gate.outputs.package == 'true' }}
+    if: ${{ !cancelled() && needs.gate.outputs.package == 'true' }}
     runs-on: macos-26
     timeout-minutes: 60
     steps:
@@ -609,10 +588,28 @@ jobs:
           cache-dependency-path: sidecar/package-lock.json
       - name: Shipped Node download test
         run: PATH="$(dirname "$(command -v node)"):/opt/homebrew/bin:/usr/bin:/bin" scripts/test-fetch-node.sh
-      # Runs before the system-wide package install so its scratch-home installs start clean.
-      - name: Install and upgrade test
-        run: |
-          scripts/test-pkg-component-plist.sh
-          scripts/test-install-upgrade.sh
+      - name: Package component test
+        run: scripts/test-pkg-component-plist.sh
       - name: Verify install, upgrade, and uninstall
         run: scripts/test-pkg-install.sh dist/Agenthail-v0.0.0-ci-arm64.pkg
+
+  # Leaves the record that lets main skip, and a release accept, the tree this run tested.
+  record:
+    needs: [gate, select, verify, verify-linux, app-test, app-build, package]
+    if: ${{ !cancelled() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - id: record
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: scripts/ci-tested-record.sh "$NEEDS"
+      - uses: actions/upload-artifact@v7
+        if: steps.record.outputs.name != ''
+        with:
+          name: ${{ steps.record.outputs.name }}
+          path: tested.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 90

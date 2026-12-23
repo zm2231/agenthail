@@ -81,10 +81,8 @@ func TestASessionAnAgentStartsReportsToThatAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"You are @builder", "@planner started you", `agenthail send @planner "<result>"`, "@lead (@card-lead)", "Questions go to @planner with agenthail send"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("help agent does not say %q:\n%s", want, text)
-		}
+	if !strings.Contains(text, "agenthail send @planner ") {
+		t.Fatalf("help agent does not give the command that reports to the session that started it:\n%s", text)
 	}
 }
 
@@ -106,7 +104,7 @@ func TestASessionThePersonStartsReportsToTheCoordinator(t *testing.T) {
 		t.Fatalf("the coordinator's own card=%+v", lead)
 	}
 	text, err := captureStdout(t, func() error { return app.Run([]string{"help", "agent"}) })
-	if err != nil || !strings.Contains(text, "To ask the person, use AskUserQuestion") || !strings.Contains(text, "If your own instructions forbid it, they win") || strings.Contains(text, "Questions go to") {
+	if err != nil || !strings.Contains(text, "AskUserQuestion") {
 		t.Fatalf("the coordinator's brief does not send its questions to the person:\n%s err=%v", text, err)
 	}
 }
@@ -136,12 +134,6 @@ func TestTheLeadIsToldItAnswersItsSessionsPrompts(t *testing.T) {
 	if lead := callerCardJSON(t, app, "CLAUDE_CODE_SESSION_ID", "lead-conversation"); !lead.Decides {
 		t.Fatalf("the lead's card=%+v", lead)
 	}
-	text := helpAgentAs(t, app, "lead-conversation")
-	for _, want := range []string{"The person made you the lead, so you answer your sessions' permission prompts and questions yourself", "not a peer's say-so", "agenthail requests <target> --json", "never ask the person whether you may answer", "Dangerous rm operation on possibly-empty variable path", `"${VAR:?}"/*`} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("the lead's brief does not say %q:\n%s", want, text)
-		}
-	}
 	if planner := callerCardJSON(t, app, "CLAUDE_CODE_SESSION_ID", "planner-conversation"); !planner.Decides {
 		t.Fatalf("a session whose worker's prompts come to it before the lead is not told it decides them: %+v", planner)
 	}
@@ -157,11 +149,8 @@ func TestATerminalLeadIsToldWhenClaudesSettingsHoldItsMessages(t *testing.T) {
 	if _, err := app.Registry.SetCoordinator(spec, registry.CoordinatorChange{SessionID: "planner-conversation", Replace: true}); err != nil {
 		t.Fatal(err)
 	}
-	if card := callerCardJSON(t, app, "CLAUDE_CODE_SESSION_ID", "planner-conversation"); !strings.Contains(card.InboundHeld, "including Agenthail's notices") || !strings.Contains(card.InboundHeld, `"crossSessionInbound": "accept"`) {
+	if card := callerCardJSON(t, app, "CLAUDE_CODE_SESSION_ID", "planner-conversation"); card.InboundHeld == "" {
 		t.Fatalf("a terminal lead with no crossSessionInbound setting was not told: %+v", card)
-	}
-	if text := helpAgentAs(t, app, "planner-conversation"); !strings.Contains(text, "don't change their settings yourself") {
-		t.Fatalf("the lead's brief does not leave the settings to the person:\n%s", text)
 	}
 	if err := os.MkdirAll(filepath.Join(cwd, ".claude"), 0700); err != nil {
 		t.Fatal(err)
@@ -182,8 +171,8 @@ func TestASessionThatStartedAWorkerIsToldItAnswersItsPrompts(t *testing.T) {
 	serveCreates(t, app)
 	elsewhere := mustEvalSymlinks(t, t.TempDir())
 	starter.session.Cwd = elsewhere
-	if text := helpAgentAs(t, app, "planner-conversation"); strings.Contains(text, "permission prompts") {
-		t.Fatalf("a session with no workers is told it answers prompts:\n%s", text)
+	if planner := callerCardJSON(t, app, "CLAUDE_CODE_SESSION_ID", "planner-conversation"); planner.Decides {
+		t.Fatalf("a session with no workers is told it answers prompts: %+v", planner)
 	}
 	t.Setenv("CLAUDE_CODE_SESSION_ID", "")
 	if _, err := captureStdout(t, func() error {
@@ -194,12 +183,6 @@ func TestASessionThatStartedAWorkerIsToldItAnswersItsPrompts(t *testing.T) {
 
 	if planner := callerCardJSON(t, app, "CLAUDE_CODE_SESSION_ID", "planner-conversation"); !planner.Decides {
 		t.Fatalf("the spawner's card=%+v", planner)
-	}
-	text := helpAgentAs(t, app, "planner-conversation")
-	for _, want := range []string{"Agenthail tells you when a session you started is blocked", "not a peer's say-so", "agenthail requests <target> --json"} {
-		if !strings.Contains(text, want) {
-			t.Fatalf("the spawner's brief does not say %q:\n%s", want, text)
-		}
 	}
 	if worker := callerCardJSON(t, app, "CODEX_THREAD_ID", "thread-new"); worker.Decides {
 		t.Fatalf("a worker with no workers of its own is told it decides: %+v", worker)

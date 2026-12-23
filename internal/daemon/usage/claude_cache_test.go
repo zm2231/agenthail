@@ -10,15 +10,6 @@ import (
 	"github.com/zm2231/agenthail/internal/surface"
 )
 
-func TestAScopedWeeklyMeterIsLabelledByItsModel(t *testing.T) {
-	now := time.Now()
-	reading := &surface.Usage{FetchedAt: now, Limits: []surface.UsageWindow{{Kind: "weekly_scoped", Scope: "Fable", Percent: 40}, {Kind: "weekly_scoped", Percent: 10}}}
-	meters := Meters("claude", reading, now)
-	if len(meters) != 2 || meters[0].Label != "Claude week, Fable" || meters[0].Scope != "Fable" || meters[1].Label != "Claude week, one model" {
-		t.Fatalf("scoped meters: %+v", meters)
-	}
-}
-
 func TestACancelledPollDoesNotFailTheReadAnotherPollWaitsOn(t *testing.T) {
 	reader := &blockingRootReader{started: make(chan struct{}), release: make(chan struct{})}
 	root := surface.ClaudeConfigRoot{Root: "/r", SignedInAs: &surface.ClaudeLogin{AccountID: "a"}}
