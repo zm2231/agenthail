@@ -200,7 +200,7 @@ fn a_tap_stays_on_this_computer_when_it_lists_the_chat() {
     let kept = Arc::new(Mutex::new(vec![paired(&desk), paired(&attic)]));
     let mut rt = phone(&kept);
     super::super::switch::to(&mut rt.state, "desk");
-    until(&mut rt, "the desk", |rt| live(rt, "desk"));
+    until(&mut rt, "the desk to list the chat", |rt| live(rt, "desk") && rt.state.ov.d.session("attic::s9").is_some());
     tapped(&mut rt, "attic", Route::Open(Some("s9".into())));
     assert_eq!((at(&rt).as_deref(), rt.state.selected()), (Some("desk"), Some("attic::s9")));
     assert!(crate::alerts::arrive(&mut rt.state, None, Route::Answer { session: "s1".into(), request: "r".into(), choice: "allow".into(), text: None }) == Route::Open(Some("s1".into())), "nor one that names no computer");
