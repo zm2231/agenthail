@@ -73,6 +73,15 @@ func (s sharedLedger) loseWords(t *testing.T, before func(), prompts ...string) 
 	return refs
 }
 
+func (s sharedLedger) positionOf(t *testing.T, ref string) int64 {
+	t.Helper()
+	var seq int64
+	if err := s.owner.reg.ReadDB().QueryRow(`SELECT seq FROM ledger_events WHERE project_key=? AND ref=?`, widgetKey, ref).Scan(&seq); err != nil {
+		t.Fatal(err)
+	}
+	return seq
+}
+
 func (s sharedLedger) ownerHas(t *testing.T, refs ...string) {
 	t.Helper()
 	for _, ref := range refs {
@@ -133,12 +142,29 @@ func TestDroppedWordsAreHeldWhenReusedNumbersDoNotExplainEveryDifference(t *test
 			}
 		},
 		"the owner was restored too": func(t *testing.T, s sharedLedger, lost []string) {
-			var first int64
-			if err := s.owner.reg.ReadDB().QueryRow(`SELECT seq FROM ledger_events WHERE project_key=? AND ref=?`, widgetKey, lost[0]).Scan(&first); err != nil {
+			s.restoreOwner(t, s.positionOf(t, lost[0]))
+			s.add(t, s.owner, "remote-a", "made after the owner's restore")
+		},
+		"the owner was restored too and has nothing new": func(t *testing.T, s sharedLedger, lost []string) {
+			s.restoreOwner(t, s.positionOf(t, lost[0]))
+		},
+		"the owner was restored too and a clock was ahead": func(t *testing.T, s sharedLedger, lost []string) {
+			ahead := time.Now().Add(time.Hour).UTC().Format("2006-01-02T15:04:05Z")
+			if _, err := s.owner.reg.WriteDB().Exec(`UPDATE ledger_events SET created_at=? WHERE project_key=? AND ref=?`, ahead, widgetKey, lost[0]); err != nil {
 				t.Fatal(err)
 			}
-			s.restoreOwner(t, first)
-			s.add(t, s.owner, "remote-a", "made after the owner's restore")
+			s.restoreOwner(t, s.positionOf(t, lost[0]))
+		},
+		"this host lacks an event it already pulled past": func(t *testing.T, s sharedLedger, lost []string) {
+			for _, query := range []string{
+				`UPDATE ledger_state SET owner_cursor=(SELECT MAX(owner_seq) FROM ledger_events WHERE project_key=?1) WHERE project_key=?1`,
+				`DELETE FROM ledger_events WHERE project_key=?1 AND ref='claude-prompt:p-before'`,
+			} {
+				if _, err := s.mac.reg.WriteDB().Exec(query, widgetKey); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.mac.daemon.ledgerStore().Forget(widgetKey)
 		},
 	}
 	for name, also := range cases {
