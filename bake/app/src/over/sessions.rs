@@ -269,7 +269,8 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     let clear = || Button::new("Clear filters").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.ov.list.clear_refinement()).build(k);
     if compact {
         let filters = row().w_full().gap(theme::space::S8).items_center().flex_wrap().child(status).child(surface).child(project).children(refined.then(clear));
-        return col().w_full().gap(theme::space::S12).child(search.w_full()).child(scopes).child(filters);
+        let found = col().w_full().gap(theme::space::S12).child(search.w_full()).child(scopes);
+        return col().w_full().gap(theme::space::S12).child(crate::shell::beside::head("sessions", form::gutter(theme::space::S24), found)).child(filters);
     }
     let head = row().w_full().gap(theme::space::S12).items_center().child(text("Chats".to_string()).font(k.text(PAGE)).color(theme::ink())).child(ui::spacer()).child(search);
     let mut bar = row().w_full().gap(theme::space::S8).items_center().flex_wrap().child(scopes).child(ui::spacer()).child(status).child(surface);
@@ -304,7 +305,7 @@ pub fn lists_rows(s: &App) -> bool {
 
 pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> El {
     let k = cx.kit();
-    let mut list = col().w_full().max_w(880.0).gap(theme::space::S24).px(form::gutter(theme::space::S32)).pt(form::gutter(theme::space::S24)).pb(theme::space::S32).child(crate::shell::beside::head("sessions", form::gutter(theme::space::S24), bar(s, layer, &k)));
+    let mut list = col().w_full().max_w(880.0).gap(theme::space::S24).px(form::gutter(theme::space::S32)).pt(form::gutter(theme::space::S24)).pb(theme::space::S32).child(bar(s, layer, &k));
     let listing = s.ov.list.listing.as_ref().filter(|_| crate::over::listing::current(s));
     let projects = listing.map(|l| tree(&l.view, |id| s.ov.d.session(id).or_else(|| l.rows.get(id)))).unwrap_or_default();
     if projects.is_empty() {

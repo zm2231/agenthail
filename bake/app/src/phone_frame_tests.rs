@@ -229,7 +229,7 @@ fn shot_pairing() {
     }
 }
 
-fn with_rows(rt: &mut Runtime<App>, page: &str) {
+pub(super) fn with_rows(rt: &mut Runtime<App>, page: &str) {
     match page {
         "chats" => rt.update(|s, _| {
             let names = ["Keep the sidebar width when the window is resized", "Release notes for the phone", "Why does the upload retry twice", "Move billing to the new ledger", "Folding phone pictures", "Dock badge count", "Plan the settings page", "Read the crash report from last night"];
@@ -326,6 +326,146 @@ fn shot_folds() {
             }
         }
     }
+}
+
+fn sidebar_at(dir: &Dir, screen: Screen, scale: f32) -> Runtime<App> {
+    crate::look::hold_text_scale(Some(scale));
+    let mut rt = at(dir, screen, Data::Busy, false, Route::Home);
+    rt.update(move |s, _| {
+        crate::shell::go::toggle(s, "p1", false);
+        s.ov.drawer.open = screen != Screen::Sideways;
+    });
+    frames(&mut rt);
+    rt
+}
+
+fn keyed(rt: &Runtime<App>, key: &str) -> Vec<rune::ElementInfo> {
+    rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some(key)).collect()
+}
+
+fn tap(rt: &mut Runtime<App>, r: [f32; 4]) {
+    let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    frames(rt);
+}
+
+#[test]
+fn every_project_and_chat_in_the_sidebar_has_a_button_for_its_actions_that_never_opens_it() {
+    if !isolated("phone_frame::every_project_and_chat_in_the_sidebar_has_a_button_for_its_actions_that_never_opens_it") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("frame-row-actions");
+    for screen in SHAPES {
+        for (_, scale) in TEXTS {
+            let mut rt = sidebar_at(&dir, screen, scale);
+            let when = format!("{} at {scale}", screen.name());
+            for (key, menu) in [("project-more", "project-menu-sheet"), ("chat-more", "session-menu-sheet")] {
+                let view = rt.presented("sidebar-scroll").expect("the sidebar's list is on screen").0;
+                let buttons = keyed(&rt, key);
+                assert!(!buttons.is_empty(), "{when}: no {key}");
+                for b in &buttons {
+                    let name = b.label.clone().unwrap_or_default();
+                    let row = name.strip_prefix("Actions for ").unwrap_or_else(|| panic!("{when}: {name:?} says whose actions it opens"));
+                    assert!(!row.is_empty() && b.rect[2] >= form::TARGET - 0.5 && b.rect[3] >= form::TARGET - 0.5, "{when}: {name} is {:?}", b.rect);
+                }
+                let b = buttons.into_iter().find(|b| b.rect[1] >= view[1].max(form::clock_bottom()) && b.rect[1] + b.rect[3] <= view[1] + view[3] - 20.0).unwrap_or_else(|| panic!("{when}: a {key} is in view"));
+                for at in [b.rect[0] + 2.0, b.rect[0] + b.rect[2] - 2.0] {
+                    tap(&mut rt, [at, b.rect[1], 0.0, b.rect[3]]);
+                    assert!(rt.presented(menu).is_some(), "{when}: {key} opens {menu} from {at}");
+                    assert_eq!(rt.state.route(), Some(&Route::Home), "{when}: {key} left the page alone");
+                    rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
+                    frames(&mut rt);
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_sidebars_foot_names_settings_and_keeps_it_whole_beside_or_under_the_computer() {
+    if !isolated("phone_frame::the_sidebars_foot_names_settings_and_keeps_it_whole_beside_or_under_the_computer") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("frame-foot");
+    for name in ["Studio", "The long computer name in the back room upstairs"] {
+        paired_with(Some(name));
+        for screen in SHAPES {
+            for (_, scale) in TEXTS {
+                let mut rt = sidebar_at(&dir, screen, scale);
+                let when = format!("{name}, {} at {scale}", screen.name());
+                let (foot, settings, computer) = (rt.presented("sidebar-foot").unwrap().0, rt.presented("open-settings").unwrap().0, rt.presented("computers-entry").unwrap().0);
+                assert!(settings[3] >= form::TARGET - 0.5 && computer[3] >= form::TARGET - 0.5, "{when}");
+                assert!(settings[0] + settings[2] <= foot[0] + foot[2] + 0.5 && computer[0] + computer[2] <= foot[0] + foot[2] + 0.5, "{when}: {settings:?} and {computer:?} stay in {foot:?}");
+                let apart = computer[0] + computer[2] <= settings[0] + 0.5 || computer[1] + computer[3] <= settings[1] + 0.5;
+                assert!(apart, "{when}: {computer:?} and {settings:?} don't overlap");
+                if screen == Screen::Cover {
+                    assert!(foot[0] + foot[2] > COVER.0 - 12.0, "{when}: the foot uses the width below the clock: {foot:?}");
+                }
+                assert!(rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("Settings")), "{when}: Settings is named");
+                tap(&mut rt, computer);
+                assert!(rt.presented("computers-list").is_some(), "{when}: the computer opens the list of computers");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_page_with_nothing_to_go_back_to_offers_the_sidebar_and_no_arrow() {
+    if !isolated("phone_frame::a_page_with_nothing_to_go_back_to_offers_the_sidebar_and_no_arrow") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("frame-roots");
+    for screen in SHAPES {
+        let mut rt = opened(&dir, screen.size(), |rt| screen.shape(rt), Data::Busy, false);
+        rt.update(|s, _| {
+            while nav::can_back(s) {
+                nav::back(s);
+            }
+            crate::shell::narrow::launched(s);
+        });
+        frames(&mut rt);
+        let arrow = if screen == Screen::Sideways { "nav-back" } else { "page-back" };
+        let sidebar = |rt: &Runtime<App>| rt.presented("show-sidebar").is_some();
+        assert!(rt.presented(arrow).is_none(), "{}: Home has nothing to go back to", screen.name());
+        assert_eq!(sidebar(&rt), screen != Screen::Sideways, "{}", screen.name());
+        go(&mut rt, Route::session("a"));
+        assert!(rt.presented(arrow).is_some(), "{}: a chat opened from Home goes back to it", screen.name());
+        assert_eq!(sidebar(&rt), screen == Screen::Upright, "{}", screen.name());
+        let back = rt.presented(arrow).unwrap().0;
+        tap(&mut rt, back);
+        assert_eq!(rt.state.route(), Some(&Route::Home), "{}", screen.name());
+    }
+}
+
+#[test]
+fn the_count_of_working_chats_gives_way_before_the_word_chats_is_cut() {
+    if !isolated("phone_frame::the_count_of_working_chats_gives_way_before_the_word_chats_is_cut") {
+        return;
+    }
+    form::follow_width();
+    let dir = Dir::new("frame-working");
+    let (mut fits, mut gives_way) = (false, false);
+    for screen in SHAPES {
+        for (_, scale) in TEXTS {
+            let rt = sidebar_at(&dir, screen, scale);
+            let when = format!("{} at {scale}", screen.name());
+            let row = rt.presented("chats").expect("Chats is listed").0;
+            let words = |said: &str| rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("/chats/") && e.text.as_deref() == Some(said)).unwrap_or_else(|| panic!("{when}: {said}")).rect;
+            let (name, count) = (words("Chats"), words("1 working"));
+            let k = rune_kit::Kit::neutral(false).with_text_scale(scale * form::text_scale());
+            let whole = rune::text::advance("Chats", k.text(agenthail_ui::theme::BODY)).ceil();
+            assert!(name[2] >= whole - 1.0, "{when}: Chats needs {whole} and has {name:?}");
+            let beside = count[1] < row[1] + row[3];
+            assert!(!beside || count[0] >= name[0] + whole && count[0] + count[2] <= row[0] + row[2], "{when}: {count:?} beside {name:?} in {row:?}");
+            (fits, gives_way) = (fits || beside, gives_way || !beside);
+        }
+    }
+    assert!(fits && gives_way, "the shapes cover both: {fits} {gives_way}");
 }
 
 const CLOCK_LEFT: f32 = COVER.0 - CLOCK;

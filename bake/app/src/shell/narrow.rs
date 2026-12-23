@@ -110,8 +110,23 @@ fn shade(key: &str, still: bool, close: fn(&mut App)) -> El {
 
 fn foot(s: &App, k: &Kit) -> El {
     let computers = crate::pairing::view::entry(s).map(|e| crate::pairing::view::entry_el(&e, k)).or_else(|| super::status::offline(s, k).map(|line| row().h(TARGET).px(space::S16).items_center().child(line)));
-    let settings = bar_button("open-settings", &rune_theme_opencode::icons::SETTINGS_GEAR, "Settings", k).on_press(|_: &mut App| crate::settings::open());
-    row().key("sidebar-foot").w_full().items_center().child(row().w(1.0).grow(1.0).min_w(0.0).children(computers.map(|c| c.shrink().min_w(0.0)))).child(settings)
+    let settings = row()
+        .key("open-settings")
+        .h(TARGET)
+        .px(space::S16)
+        .gap(space::S8)
+        .shrink_by(0.0)
+        .items_center()
+        .radius(theme::radius::CONTROL)
+        .hover(theme::hover())
+        .role("button")
+        .label("Settings")
+        .on_press(|_: &mut App| crate::settings::open())
+        .child(icon(&rune_theme_opencode::icons::SETTINGS_GEAR, k.text_size(18.0)).color(theme::ink2()))
+        .child(text("Settings").font(k.text(META)).color(theme::ink2()));
+    let Shape { size: (_, tall), safe: [_, _, bottom, _], .. } = form::shape();
+    let camera = form::beside_holes(tall - bottom - 2.0 * TARGET, tall - bottom).0;
+    row().key("sidebar-foot").w_full().pl(camera).shrink_by(0.0).items_center().justify_between().flex_wrap().children(computers.map(|c| c.shrink().min_w(0.0))).child(settings)
 }
 
 fn drawer_width(shape: Shape) -> f32 {
@@ -146,7 +161,7 @@ fn drawer(s: &App, sidebar: El, shape: Shape, still: bool, k: &Kit) -> Vec<El> {
         .pl(left + space::S8)
         .pr(end + space::S8)
         .child(col().w_full().grow(1.0).min_h(0.0).child(sidebar))
-        .child(foot(s, k))
+        .child(if whole && form::foot_width().is_some() { foot(s, k).w(w - left - 2.0 * space::S8) } else { foot(s, k) })
         .children(whole.then(|| beside::edge("sidebar-beside-clock", clock_in(shape), beside::sidebar)).flatten())
         .children(whole.then(|| beside::clock_cover::<App>(beside::sidebar(s), 0.0, theme::ground(), k)).flatten());
     let body = if whole { body } else { body.claims_drag_axis(true).on_drag(move |s: &mut App, d: &mut Drag, tx: &mut Tx| swipe::sidebar_away(s, d, w, still, tx)) };
@@ -192,11 +207,11 @@ fn frame_in(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, shape: S
     let Page { title, actions, body, detail } = page;
     let mut bar = row().key("page-bar").w_full().min_h(TARGET).pl(space::S4).pr(space::S8).items_center();
     if sidebar.is_some() {
-        let medium = shape.form == Form::Medium;
-        if medium {
+        let returns = above_sidebar(s);
+        if shape.form == Form::Medium || !returns {
             bar = bar.child(sidebar_button(&k));
         }
-        if !medium || above_sidebar(s) {
+        if returns {
             bar = bar.child(bar_button("page-back", &agenthail_ui::icons::CHEVRON_LEFT, "Back", &k).on_press(back));
         }
     }

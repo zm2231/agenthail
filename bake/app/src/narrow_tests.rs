@@ -56,7 +56,7 @@ fn a_phone_opens_home_and_back_leads_to_the_sidebar_and_a_picked_page_returns_th
     assert!(!shown(&rt, "sidebar-screen") && !shown(&rt, "status-bar"));
     assert_eq!(rect(&rt, "page")[2], PHONE.0, "the page has no gutter around it");
 
-    press(&mut rt, "page-back");
+    press(&mut rt, "show-sidebar");
     assert_eq!(rect(&rt, "sidebar-screen")[2], PHONE.0, "the sidebar is a whole screen");
     press(&mut rt, "p-p1");
     assert_eq!(rt.state.route(), Some(&Route::project("p1")));
@@ -64,7 +64,7 @@ fn a_phone_opens_home_and_back_leads_to_the_sidebar_and_a_picked_page_returns_th
     go(&mut rt, Route::session("a"));
     press(&mut rt, "page-back");
     assert_eq!(rt.state.route(), Some(&Route::project("p1")));
-    press(&mut rt, "page-back");
+    press(&mut rt, "show-sidebar");
     assert!(shown(&rt, "sidebar-screen"), "a page picked in the sidebar goes back to it");
 }
 
@@ -488,7 +488,7 @@ fn chats_that_share_a_title_say_which_computer_they_are_on() {
             names
         };
         if size == PHONE {
-            press(&mut rt, "page-back");
+            press(&mut rt, "show-sidebar");
         }
         assert_eq!(names(&rt), ["Laptop", "Studio"], "{size:?}: only the two that share a title");
         assert!(rt.accessibility_json().to_string().contains("On Laptop"), "{size:?}");
@@ -594,7 +594,7 @@ fn every_button_on_a_phone_is_big_enough_for_a_finger() {
         }
     };
     look(&rt, "home");
-    press(&mut rt, "page-back");
+    press(&mut rt, "show-sidebar");
     look(&rt, "sidebar");
     for (page, route) in [("chats", crate::over::sessions::route()), ("project", Route::project("p1")), ("chat", Route::session("a")), ("apps", Route::Apps), ("new chat", Route::NewSession { project: None })].into_iter().chain(project_pages()) {
         go(&mut rt, route);
@@ -826,8 +826,8 @@ fn a_finger_beside_the_clock_scrolls_the_page_and_a_tap_there_does_nothing() {
         assert!((after - before).abs() > 20.0, "{list} scrolls: {before} to {after}");
         assert!(rt.presented("clock-band").is_some(), "{list}: what scrolls beside the clock is covered");
         let (route, drawer) = (rt.state.route().cloned(), rt.state.ov.drawer.open);
-        for part in [0.1, 0.3, 0.5] {
-            let (x, y) = (w - clock / 2.0, y + tall * part);
+        for part in [0.1, 0.5, 0.9] {
+            let (x, y) = (w - clock / 2.0, y + (form::clock_bottom() - y) * part);
             rt.touch(8, rune::TouchPhase::Started, x, y, 1000.0);
             rt.touch(8, rune::TouchPhase::Ended, x, y, 1000.05);
             settle(rt);
@@ -836,6 +836,9 @@ fn a_finger_beside_the_clock_scrolls_the_page_and_a_tap_there_does_nothing() {
     };
     for (route, list) in pages {
         go(&mut rt, route);
+        if list == "sessions" {
+            super::phone_frame::with_rows(&mut rt, "chats");
+        }
         tried(&mut rt, list);
     }
     rt.update(|s, _| s.ov.drawer.open = true);

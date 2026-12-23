@@ -9,7 +9,7 @@ pub(super) const UPRIGHT: (f32, f32) = (669.0, 951.0);
 pub(super) const SIDEWAYS: (f32, f32) = (951.0, 669.0);
 pub(super) const CLOCK: f32 = 84.0;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(super) enum Screen {
     Cover,
     Phone,

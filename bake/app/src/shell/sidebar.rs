@@ -71,6 +71,13 @@ fn label(words: &str, on: bool, k: &Kit) -> El {
     text(words.to_string()).font(k.text(BODY)).color(ink_for(on)).truncate().grow(1.0).shrink().min_w(0.0).a11y_hidden()
 }
 
+fn hint_if_it_fits(words: &str, said: &str, on: bool, mark: Option<El>, k: &Kit) -> El {
+    let h = k.text(BODY).line_px();
+    let room = rune::text::advance(words, k.text(BODY)).ceil() + mark.as_ref().map_or(0.0, |_| k.text_size(GLYPH + space::S8));
+    let named = row().h(h).flex_basis(room).min_w(room).grow(1.0).gap(k.text_size(space::S8)).items_center().child(label(words, on, k)).children(mark);
+    row().key("name-and-hint").grow(1.0).shrink().min_w(0.0).h(h).gap(k.text_size(space::S8)).flex_wrap().clip_soft(0.0).a11y_clip().child(named).child(row().h(h).items_center().child(hint(said, k)))
+}
+
 fn icon_button(key: impl Into<String>, glyph: &'static Icon, name: &str, k: &Kit) -> El {
     let side = form::target(k.text_size(BUTTON));
     row().key(key.into()).size(side, side).center().radius(theme::radius::PILL).hover(theme::hover()).label(name.to_string()).child(icon(glyph, k.text_size(GLYPH)).color(theme::ink2()))
@@ -89,13 +96,12 @@ struct Head {
 
 fn head_part<'a>(h: Head, k: &'a Kit) -> Part<'a> {
     Part::row(h.id, (h.words, h.hint.clone(), h.working, h.on), move || {
-        let mut r = line(h.id, HEAD_H, CHILD, h.on, k).gap(k.text_size(space::S8)).label(h.words).child(leading(h.glyph, h.on, k)).child(label(h.words, h.on, k));
-        if h.working {
-            r = r.child(marks::glyph(Mark::Working, k));
-        }
-        if let Some(words) = &h.hint {
-            r = r.child(hint(words, k));
-        }
+        let r = line(h.id, HEAD_H, CHILD, h.on, k).gap(k.text_size(space::S8)).label(h.words).child(leading(h.glyph, h.on, k));
+        let mark = h.working.then(|| marks::glyph(Mark::Working, k));
+        let r = match &h.hint {
+            Some(words) if form::touch() => r.child(hint_if_it_fits(h.words, words, h.on, mark, k)),
+            words => r.child(label(h.words, h.on, k)).children(mark).children(words.as_ref().map(|words| hint(words, k))),
+        };
         let pick = h.pick;
         let r = r.on_press(move |s: &mut App, tx: &mut Tx| pick(s, tx));
         match h.route.clone() {
@@ -185,7 +191,11 @@ fn group_trailing(g: &Group, k: &Kit) -> El {
         hint(&g.age, k)
     };
     if form::touch() {
-        return row().key("trailing").items_center().justify_end().child(shown);
+        let more = g.key.clone().map(|key| {
+            let trigger = format!("group-menu-{key}");
+            placed(icon_button("project-more", &agenthail_ui::icons::MORE, &format!("Actions for {}", g.name), k), trigger.clone()).on_press(move |s: &mut App| go::project_menu(s, &key, below(&trigger)))
+        });
+        return row().key("trailing").items_center().justify_end().child(shown).children(more);
     }
     let mut slot = row().key("trailing").h(k.text_size(BUTTON)).items_center().justify_end().child(shown.group_opacity(if g.selected { 0.0 } else { 1.0 }, 0.0));
     if let Some(key) = g.key.clone() {
@@ -274,15 +284,20 @@ pub fn chat_row(c: &ChatRow, base: f32, k: &Kit) -> El {
             col().key("lines").grow(1.0).shrink().min_w(0.0).child(first).children(second)
         }
     };
-    let trigger = format!("chat-menu-{}", c.id);
+    let trigger = format!("chat-menu-{base}-{}", c.id);
     let (menu_id, open_id, right_id) = (c.id.clone(), c.id.clone(), c.id.clone());
-    let menu = placed(icon_button("chat-more", &agenthail_ui::icons::MORE, "Chat actions", k), trigger.clone()).absolute(0.0, 0.0).group_opacity(0.0, 1.0).on_press(move |s: &mut App| {
+    let actions = if form::touch() { format!("Actions for {}", c.title) } else { "Chat actions".into() };
+    let menu = placed(icon_button("chat-more", &agenthail_ui::icons::MORE, &actions, k), trigger.clone()).on_press(move |s: &mut App| {
         if let Some(at) = below(&trigger) {
             go::chat_menu(s, &menu_id, at);
         }
     });
     let slot = row().key("kind-slot").size(k.text_size(BUTTON), k.text_size(BUTTON)).center();
-    let kind = if c.menu && !form::touch() { slot.child(marks::kind(&c.surface, k).group_opacity(1.0, 0.0)).child(menu) } else { slot.child(marks::kind(&c.surface, k)) };
+    let kind = match (c.menu, form::touch()) {
+        (true, true) => menu.mr(-space::S8),
+        (true, false) => slot.child(marks::kind(&c.surface, k).group_opacity(1.0, 0.0)).child(menu.absolute(0.0, 0.0).group_opacity(0.0, 1.0)),
+        (false, _) => slot.child(marks::kind(&c.surface, k)),
+    };
     let label = if c.lead { format!("{}, lead", c.title) } else { c.title.clone() };
     let mut r = line(rows::chat_key(&c.id), height, indent, c.selected, k).gap(k.text_size(TEXT_GAP)).label(label).help(c.gist.clone()).child(glyph).child(lines);
     if let Some(words) = state_words(c) {

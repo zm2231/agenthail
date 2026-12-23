@@ -307,15 +307,19 @@ const TOOLBAR_GAP: f32 = 4.0;
 
 const MEASURED: &str = "nav-arrows-width";
 
+fn shows_arrows(s: &App) -> bool {
+    main(s) && !agenthail_ui::form::one_page() && (can_back(s) || !agenthail_ui::form::touch())
+}
+
 pub fn width(s: &App) -> f32 {
-    if !main(s) || agenthail_ui::form::one_page() {
+    if !shows_arrows(s) {
         return 0.0;
     }
     super::ui::fit_width(s, MEASURED).map_or(0.0, |w| w + GAP)
 }
 
 pub fn arrows(s: &App, k: &Kit) -> Option<El> {
-    if !main(s) || agenthail_ui::form::one_page() {
+    if !shows_arrows(s) {
         return None;
     }
     let back = arrow(&agenthail_ui::icons::CHEVRON_LEFT, "Back", "goBack", can_back(s)).on_press(|s: &mut App| {
