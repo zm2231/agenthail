@@ -442,7 +442,7 @@ jobs:
 
   app-test:
     needs: gate
-    if: ${{ !cancelled() && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') }}
+    if: ${{ !cancelled() && !inputs.nightly && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -489,7 +489,7 @@ jobs:
   # The package job builds and checks the same bundle when it runs.
   app-build:
     needs: gate
-    if: ${{ !cancelled() && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') && needs.gate.outputs.package != 'true' }}
+    if: ${{ !cancelled() && !inputs.nightly && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') && needs.gate.outputs.package != 'true' }}
     runs-on: macos-26
     timeout-minutes: 45
     steps:

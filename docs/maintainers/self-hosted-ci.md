@@ -18,7 +18,7 @@ The `verify-linux` job itself only runs `scripts/ci-needs-passed.sh`. It passes 
 
 ### Linux build cache
 
-A pull request restores only caches saved on its own branch or on `main`. `Linux build cache` (`.github/workflows/linux-build-cache.yml`) builds on `main` what the Linux Go jobs and `app-test` build, and saves it, when dependencies change and once a day. The Go jobs restore the newest one through `.github/actions/go-linux` and never save, so a job that builds little cannot fill the cache for the others.
+A pull request restores only caches saved on its own branch or on `main`. `Linux build cache` (`.github/workflows/linux-build-cache.yml`) builds on `main` what the Linux Go jobs and `app-test` build, and saves it, when dependencies change and once a day. The Go jobs restore the newest one through `.github/actions/go-linux` and never save, so a job that builds little cannot fill the cache for the others. A pull request that changes the cache workflow or that action saves a Go cache too, which only its own runs can restore, so its CI shows the change at work.
 
 ### Go test selection
 
