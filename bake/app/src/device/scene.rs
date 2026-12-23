@@ -67,10 +67,11 @@ fn replace_saved_handlers() {
             let saved: Option<Retained<AnyObject>> = msg_send![&*session, configuration];
             let class: Option<&'static AnyClass> = saved.and_then(|c| msg_send![&*c, delegateClass]);
             let Some(left) = class.filter(|c| c.name().to_bytes() == SWIFTUI_WINDOW.as_bytes()) else { continue };
+            let Some(makes) = left.class_method(sel!(allocWithZone:)) else { continue };
             let make: extern "C-unwind" fn(&AnyClass, Sel, *mut std::ffi::c_void) -> *mut AnyObject = make_ours;
             let make: Imp = std::mem::transmute(make);
             let factory = std::ptr::from_ref(left.metaclass()).cast_mut();
-            ffi::class_replaceMethod(factory, sel!(allocWithZone:), make, c"@@:^v".as_ptr());
+            ffi::class_replaceMethod(factory, sel!(allocWithZone:), make, ffi::method_getTypeEncoding(makes));
             log(&format!("a window was saved with {left}; handling it here"));
         }
     }

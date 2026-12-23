@@ -86,6 +86,16 @@ Any other value stops the release. To go back, set the variable to `swift` or de
 
 [`scripts/iphone-app.sh`](../../scripts/iphone-app.sh) builds and signs the Rust app with the same signing identity and the app's profile. It has no notification service, so it does not use that profile. The same workflow runs on pull requests that change a path `scripts/iphone-inputs.txt` names, and on any other pull request that changes `bake/` once it carries the `full-ci` label or is a merge train: it signs and validates with App Store Connect but never uploads, and pull requests from forks are built without signing. Each run keeps the build's symbols as the `agenthail-ios-dsyms` artifact, for 90 days on a release, to read a crash report from that exact build.
 
+## Check an update over the previous app
+
+Do this before releasing any iPhone build that changes how the app launches or handles windows, and whenever `AGENTHAIL_IOS_APP` changes. A fresh install does not cover it: iOS keeps each window, and the name of the code that handled it, when one build replaces another. Use an iPhone simulator on the newest iOS version and, if there is one, a folding iPhone, with test pairings only:
+
+1. Install the build people have now, open it, pair it, and leave it for another app. Do not force-quit it or delete it.
+2. Install the new build over it and open it. Look at the first screen: it must draw and still be paired.
+3. Leave it with the Home gesture, then check that it is still running. A window handled by the wrong code can fail only when the app is left.
+4. Open it again, look again, and leave it again. Also try the app switcher and locking the screen, and folding and unfolding on a folding iPhone.
+5. Install the previous build back over it, open it, then install the new one again. Both must open, and the pairing must still be there.
+
 ## Device acceptance for notification answers
 
 A release that changes request notifications, the notification service or the relay is accepted on a physical iPhone after the relay deploys, alongside the physical voice check. On the TestFlight build, with the phone locked, answer from the notification:
