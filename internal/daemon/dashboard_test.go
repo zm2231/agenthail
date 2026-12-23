@@ -23,6 +23,7 @@ import (
 
 	"github.com/zm2231/agenthail/internal/dashconfig"
 	"github.com/zm2231/agenthail/internal/delivery"
+	"github.com/zm2231/agenthail/internal/httpdrain"
 	registrypkg "github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/surface"
 	"github.com/zm2231/agenthail/internal/surface/codexsurface"
@@ -925,16 +926,17 @@ func TestDashboardShutdownCancelsActiveStreams(t *testing.T) {
 		t.Fatal(err)
 	}
 	dashboard := &dashboardServer{cancel: cancel}
-	dashboard.server = &http.Server{
+	dashboard.server = httpdrain.New(&http.Server{
 		BaseContext: func(net.Listener) context.Context { return serverCtx },
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			httpdrain.Stream(r.Context())
 			close(started)
 			w.Header().Set("Content-Type", "text/event-stream")
 			w.WriteHeader(http.StatusOK)
 			w.(http.Flusher).Flush()
 			<-r.Context().Done()
 		}),
-	}
+	})
 	go dashboard.server.Serve(listener)
 	requestDone := make(chan error, 1)
 	go func() {
@@ -949,8 +951,8 @@ func TestDashboardShutdownCancelsActiveStreams(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("stream did not start")
 	}
-	if err := dashboard.shutdown(); err != nil {
-		t.Fatalf("shutdown: %v", err)
+	if held := dashboard.shutdown(); len(held) != 0 {
+		t.Fatalf("held=%+v", held)
 	}
 	select {
 	case <-requestDone:
@@ -968,14 +970,14 @@ func TestDashboardShutdownWaitsForARequestInFlight(t *testing.T) {
 		t.Fatal(err)
 	}
 	dashboard := &dashboardServer{cancel: cancel}
-	dashboard.server = &http.Server{
+	dashboard.server = httpdrain.New(&http.Server{
 		BaseContext: func(net.Listener) context.Context { return serverCtx },
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			close(started)
 			<-release
 			finished.Store(true)
 		}),
-	}
+	})
 	go dashboard.server.Serve(listener)
 	go func() {
 		if response, requestErr := http.Get("http://" + listener.Addr().String()); requestErr == nil {
@@ -987,8 +989,8 @@ func TestDashboardShutdownWaitsForARequestInFlight(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 		close(release)
 	}()
-	if err := dashboard.shutdown(); err != nil {
-		t.Fatalf("shutdown: %v", err)
+	if held := dashboard.shutdown(); len(held) != 0 {
+		t.Fatalf("held=%+v", held)
 	}
 	if !finished.Load() {
 		t.Fatal("shutdown returned while a request could still write to the registry")

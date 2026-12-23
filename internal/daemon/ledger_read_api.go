@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/zm2231/agenthail/internal/apitime"
+	"github.com/zm2231/agenthail/internal/httpdrain"
 	"github.com/zm2231/agenthail/internal/ledger"
 	"github.com/zm2231/agenthail/internal/sse"
 )
@@ -219,6 +220,7 @@ func (d *Daemon) apiLedgerEventsHandler(w http.ResponseWriter, r *http.Request) 
 		writeLedgerError(w, err)
 		return
 	}
+	httpdrain.Stream(r.Context())
 	sse.Open(w)
 	for _, key := range keys {
 		version, err := d.ledgerVersion(key)

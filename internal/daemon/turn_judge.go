@@ -174,7 +174,7 @@ func (d *Daemon) startTurnJudge(ctx context.Context) {
 				case <-ctx.Done():
 					return
 				case job := <-j.jobs:
-					if !d.background.run(func(ctx context.Context) { d.judgeTurn(ctx, job) }) {
+					if ctx.Err() != nil || !d.background.run(func(ctx context.Context) { d.judgeTurn(ctx, job) }) {
 						j.requeue(job)
 						return
 					}

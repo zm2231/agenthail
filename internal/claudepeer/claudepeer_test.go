@@ -1573,3 +1573,72 @@ func TestClaudeGuardDropsAreRecordedWithTheirReason(t *testing.T) {
 		}
 	})
 }
+
+func stoppableWorker(t *testing.T, grace time.Duration) (*registry.Registry, Ready, func()) {
+	t.Helper()
+	home, regPath := shortTempDir(t, "cp-home-"), filepath.Join(t.TempDir(), "registry.db")
+	s := surface.Session{ID: "operator", Surface: surface.KindClaude, RuntimeKind: surface.RuntimeClaudeCLI, Cwd: "/tmp/project", Status: surface.StatusIdle}
+	reg, err := registry.Open(regPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reg.Close() })
+	if err := reg.RecordObservedSession(s); err != nil {
+		t.Fatal(err)
+	}
+	worker, stop := startWorker(t, Config{Home: home, RegistryPath: regPath, Session: s, SocketDir: shortTempDir(t, "cp-socks-"), stopReadGrace: grace})
+	return reg, worker, stop
+}
+
+func openTo(t *testing.T, path string) net.Conn {
+	t.Helper()
+	conn, err := net.Dial("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn
+}
+
+func messageTo(worker Ready) frame {
+	return frame{MsgV: 1, MsgID: uuid.New().String(), Type: "user", From: "uds:" + worker.SocketPath, Message: mustJSON(messageBody{Role: "user", Content: "hello"})}
+}
+
+func TestAStoppingWorkerTakesAMessageStillArriving(t *testing.T) {
+	reg, worker, stop := stoppableWorker(t, 20*time.Second)
+	message, _ := json.Marshal(messageTo(worker))
+	arriving := openTo(t, worker.SocketPath)
+	if _, err := arriving.Write(message[:20]); err != nil {
+		t.Fatal(err)
+	}
+	// Connections are taken in order, so once this one is answered the first is open too.
+	sendFrames(t, worker.SocketPath, messageTo(worker))
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		stop()
+	}()
+	select {
+	case <-stopped:
+		t.Error("the worker stopped with a message half read")
+	case <-time.After(100 * time.Millisecond):
+	}
+	_, _ = arriving.Write(append(message[20:], '\n'))
+	arriving.Close()
+	<-stopped
+	if got := reg.QueueCount("operator"); got != 2 {
+		t.Fatalf("queued %d messages, want the one before the stop and the one arriving during it", got)
+	}
+}
+
+func TestAStoppingWorkerDoesNotWaitOutASilentConnection(t *testing.T) {
+	_, worker, stop := stoppableWorker(t, stopReadGrace)
+	openTo(t, worker.SocketPath)
+	openTo(t, worker.ControlPath)
+	sendFrames(t, worker.SocketPath, messageTo(worker))
+	began := time.Now()
+	stop()
+	if took := time.Since(began); took > firstLineDeadline-500*time.Millisecond {
+		t.Fatalf("the worker took %s to stop", took)
+	}
+}

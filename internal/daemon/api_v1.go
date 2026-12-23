@@ -19,6 +19,7 @@ import (
 	"github.com/zm2231/agenthail/internal/daemonapi"
 	"github.com/zm2231/agenthail/internal/dashconfig"
 	"github.com/zm2231/agenthail/internal/hosts"
+	"github.com/zm2231/agenthail/internal/httpdrain"
 	"github.com/zm2231/agenthail/internal/notify"
 	"github.com/zm2231/agenthail/internal/registry"
 	"github.com/zm2231/agenthail/internal/sse"
@@ -309,6 +310,7 @@ func (d *Daemon) streamEvents(w http.ResponseWriter, r *http.Request, keep func(
 	after, _ := sse.Cursor(r)
 	backlog, follower, reset := d.events.subscribe(after)
 	defer follower.Cancel()
+	httpdrain.Stream(r.Context())
 	sse.Open(w)
 	if reset {
 		writeStreamReset(w)

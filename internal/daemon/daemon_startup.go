@@ -3,19 +3,21 @@ package daemon
 import "time"
 
 type daemonStartup struct {
+	launched     time.Time
 	began        time.Time
 	registryOpen time.Duration
 }
 
-// SetStartup records when this process began starting and how long opening its registry took.
-func (d *Daemon) SetStartup(began time.Time, registryOpen time.Duration) {
-	d.startup = daemonStartup{began: began, registryOpen: registryOpen}
+// SetStartup records when this process launched, when it began starting the daemon and how long opening its registry took.
+func (d *Daemon) SetStartup(launched, began time.Time, registryOpen time.Duration) {
+	d.startup = daemonStartup{launched: launched, began: began, registryOpen: registryOpen}
 }
 
 func (d *Daemon) logRegistryStartup() {
 	if d.startup.began.IsZero() {
 		return
 	}
+	d.log.Printf("process launched at %s", d.startup.launched.Format(stampFormat))
 	d.log.Printf("registry open took %s", d.startup.registryOpen.Round(time.Millisecond))
 	if d.Registry == nil {
 		return

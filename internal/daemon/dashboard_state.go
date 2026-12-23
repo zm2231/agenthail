@@ -50,6 +50,9 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 			return dashboardState{}, fmt.Errorf("read catalog state: %w", err)
 		}
 	}
+	if err := overviewPart(ctx, "catalog"); err != nil {
+		return dashboardState{}, err
+	}
 	now := time.Now()
 	counts, err := d.Registry.QueueCounts()
 	if err != nil {
@@ -87,8 +90,14 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 	if err != nil {
 		return dashboardState{}, fmt.Errorf("read session rekeys: %w", err)
 	}
+	if err := overviewPart(ctx, "queue, channels and history"); err != nil {
+		return dashboardState{}, err
+	}
 	view, err := d.loadCatalogViewState()
 	if err != nil {
+		return dashboardState{}, err
+	}
+	if err := overviewPart(ctx, "catalog view"); err != nil {
 		return dashboardState{}, err
 	}
 	projectRecords, err := d.Registry.ListProjects()
@@ -220,6 +229,9 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 			return dashboardState{}, fmt.Errorf("read session catalog: %w", err)
 		}
 	}
+	if err := overviewPart(ctx, "settings, projects and surfaces"); err != nil {
+		return dashboardState{}, err
+	}
 	leads, err := d.Registry.LocalLeadSessions()
 	if err != nil {
 		return dashboardState{}, fmt.Errorf("read project leads: %w", err)
@@ -319,6 +331,9 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 	for _, index := range local {
 		applyCatalogView(&state.Sessions[index], view)
 	}
+	if err := overviewPart(ctx, "sessions"); err != nil {
+		return dashboardState{}, err
+	}
 	sort.Slice(state.Surfaces, func(i, j int) bool { return state.Surfaces[i].Name < state.Surfaces[j].Name })
 	if page == nil {
 		sort.Slice(state.Sessions, func(i, j int) bool {
@@ -373,6 +388,9 @@ func (d *Daemon) dashboardState(ctx context.Context, pageRequest ...registry.Cat
 		}
 	}
 	if err := d.addLeadReplacements(&state); err != nil {
+		return dashboardState{}, err
+	}
+	if err := overviewPart(ctx, "project list"); err != nil {
 		return dashboardState{}, err
 	}
 	return state, nil

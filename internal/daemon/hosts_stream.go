@@ -7,6 +7,7 @@ import (
 	"net/url"
 
 	"github.com/zm2231/agenthail/internal/hosts"
+	"github.com/zm2231/agenthail/internal/httpdrain"
 	"github.com/zm2231/agenthail/internal/sse"
 )
 
@@ -20,6 +21,7 @@ func (d *Daemon) relayHostStream(w http.ResponseWriter, r *http.Request, host *p
 	if lastID := r.Header.Get("Last-Event-ID"); lastID != "" {
 		header.Set("Last-Event-ID", lastID)
 	}
+	httpdrain.Stream(r.Context())
 	response, err := host.client.Open(r.Context(), apiPath(r.URL.Path), query, header)
 	if err != nil {
 		writeHostReadError(w, host, err)

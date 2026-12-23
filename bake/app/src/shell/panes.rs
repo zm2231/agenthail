@@ -4,6 +4,8 @@ use rune_kit::shell::PaneState;
 use crate::App;
 
 const WINDOW_WIDTH: &str = "window-width";
+const SIDEBAR: &str = "sidebar";
+const INSPECTOR: &str = "inspector";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Fit {
@@ -29,12 +31,18 @@ impl Fit {
         self.held || p.is_resizing()
     }
 
-    fn take(&mut self, p: &PaneState) -> f32 {
+    pub fn wanted(&self, p: &PaneState) -> f32 {
         let expected = self.fitted.or(self.chosen);
         if self.resizing(p) || expected.is_none_or(|w| (w - p.width()).abs() > 0.5) {
-            self.chosen = Some(p.width());
+            return p.width();
         }
         self.chosen.unwrap_or(p.width())
+    }
+
+    fn take(&mut self, p: &PaneState) -> f32 {
+        let wanted = self.wanted(p);
+        self.chosen = Some(wanted);
+        wanted
     }
 }
 
@@ -42,6 +50,33 @@ impl Fit {
 pub struct Chosen {
     pub sidebar: Fit,
     pub inspector: Fit,
+}
+
+pub fn saved(s: &App) -> serde_json::Value {
+    let (panel, fit) = crate::ui::window::main_inspector(s);
+    let widths = [(SIDEBAR, dragged(&s.ov.sidebar, &s.ov.chosen.sidebar)), (INSPECTOR, dragged(panel, fit))];
+    widths.into_iter().filter_map(|(name, w)| Some((name.to_string(), w?.into()))).collect::<serde_json::Map<_, _>>().into()
+}
+
+pub fn dragged(p: &PaneState, fit: &Fit) -> Option<f32> {
+    Some(fit.wanted(p)).filter(|w| (w - p.default_width()).abs() > 0.5)
+}
+
+pub fn restore(s: &mut App, saved: &serde_json::Value) {
+    let ov = &mut s.ov;
+    for (name, p) in [(SIDEBAR, &mut ov.sidebar), (INSPECTOR, &mut ov.inspector)] {
+        if let Some(w) = saved[name].as_f64() {
+            p.set_width(w as f32);
+        }
+    }
+}
+
+pub fn carry(from: &App, to: &mut App) {
+    let (panel, fit) = crate::ui::window::main_inspector(from);
+    let let_go = |p: &PaneState, fit: &Fit| Fit { chosen: Some(fit.wanted(p)), fitted: fit.fitted, held: false };
+    to.ov.sidebar.set_width(from.ov.sidebar.width());
+    to.ov.inspector.set_width(panel.width());
+    to.ov.chosen = Chosen { sidebar: let_go(&from.ov.sidebar, &from.ov.chosen.sidebar), inspector: let_go(panel, fit) };
 }
 
 fn apart_from_default(p: &PaneState, chosen: f32, target: f32) -> f32 {

@@ -66,12 +66,19 @@ fn step(s: &mut App, id: &str, shown: bool, t: f64, now: bool) -> (bool, bool) {
         match message {
             Message::Batch(b) => {
                 viewed |= b.events.iter().any(shows_a_view);
-                settled |= pane.read_through && b.events.iter().any(moves_context);
                 pane.asks.extend(ask_ids(b.events.iter().filter_map(|e| match e {
                     Event::Upsert(item) => Some(item),
                     _ => None,
                 })));
+                let from = streamed.len();
                 streamed.extend(feed::inspect::streamed(&b.events));
+                pane.context_streamed |= streamed[from..].iter().any(|x| matches!(x, feed::wire::Streamed::Context(_)));
+                if pane.read_through {
+                    settled |= b.events.iter().any(compacts);
+                    if b.events.iter().any(ends_turn) {
+                        settled |= !std::mem::take(&mut pane.context_streamed);
+                    }
+                }
                 crate::history::batch_arrived(pane, t);
                 let at = pane.transcript.seq;
                 moved |= pane.transcript.apply(b.seq, b.events);
@@ -128,12 +135,16 @@ fn step(s: &mut App, id: &str, shown: bool, t: f64, now: bool) -> (bool, bool) {
     (changed, busy)
 }
 
-fn moves_context(event: &Event) -> bool {
+fn ends_turn(event: &Event) -> bool {
     match event {
         Event::Done => true,
-        Event::Upsert(item) => item.kind == "done" || (item.kind == "event" && item.title == "Context compacted"),
+        Event::Upsert(item) => item.kind == "done",
         _ => false,
     }
+}
+
+fn compacts(event: &Event) -> bool {
+    matches!(event, Event::Upsert(item) if item.kind == "event" && item.title == "Context compacted")
 }
 
 pub fn learn_asks(pane: &mut crate::transcript::Pane, items: &[feed::Item]) {
