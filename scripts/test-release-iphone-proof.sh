@@ -19,6 +19,12 @@ commit() {
 	git -C "$repo" -c user.name=t -c user.email=t@example.test commit -qm "$1"
 	git -C "$repo" rev-parse HEAD
 }
+cat >"$repo/scripts/ci-tested-tree.sh" <<'SH'
+#!/usr/bin/env bash
+[ "$1" = "$TREE" ] && [ -n "$TREE_TEST" ] || exit 1
+echo "https://example.test/3 -"
+SH
+chmod +x "$repo/scripts/ci-tested-tree.sh"
 git -C "$repo" init -q -b main
 echo a >"$repo/bake/app/main.rs"
 app="$(commit app)"
@@ -53,6 +59,7 @@ case "$2" in
 	;;
 *"/runs?head_sha="*) ;;
 *"actions/runs/1/jobs"*) body="$(jobs "app-test=$TEST")" ;;
+*"actions/runs/3/jobs"*) body="$(jobs "app-test=$TREE_TEST")" ;;
 *"actions/runs/2/jobs"*)
 	if [ "$PHONE" = unbuilt ]; then
 		body="$(jobs "launch=completed/skipped")"
@@ -72,7 +79,8 @@ find_proof() {
 	: >"$work/calls"
 	PATH="$work/bin:$PATH" CALLS="$work/calls" GITHUB_REPOSITORY=owner/repo GITHUB_OUTPUT="$work/output" GITHUB_STEP_SUMMARY="$work/summary" \
 		CI_SHA="${CI_SHA-$app}" APP_SHA="${APP_SHA-$app}" APP_RUN="${APP_RUN-completed}" \
-		TEST="${TEST-$pass}" PHONE="${PHONE-$pass}" PAD="${PAD-$pass}" POLL_SECONDS=0 POLL_LIMIT=4 \
+		TEST="${TEST-$pass}" PHONE="${PHONE-$pass}" PAD="${PAD-$pass}" \
+		TREE="$(git -C "$repo" rev-parse "${CI_SHA-$app}^{tree}")" TREE_TEST="${TREE_TEST-}" POLL_SECONDS=0 POLL_LIMIT=4 \
 		"$repo/scripts/release-iphone-proof.sh" find "$1" >"$work/log" 2>&1 || fail "find failed instead of leaving the check to the release: $(cat "$work/log")"
 }
 expect() {
@@ -89,6 +97,16 @@ for state in completed/failure completed/cancelled completed/skipped; do
 	TEST="$state" find_proof "$docs"
 	expect "app tests that ended $state prove nothing" false true
 done
+
+TEST=completed/skipped TREE_TEST="$pass" find_proof "$docs"
+expect "tests main skipped are proven by the pull request run on the same code" true true
+grep -q "https://example.test/3" "$work/log" || fail "the pull request run that tested the app is not named: $(cat "$work/log")"
+for state in completed/skipped completed/failure; do
+	TEST=completed/skipped TREE_TEST="$state" find_proof "$docs"
+	expect "a pull request run whose app tests ended $state proves nothing" false true
+done
+TEST=completed/failure TREE_TEST="$pass" find_proof "$docs"
+expect "tests that failed on main are not excused by a pull request run" false true
 
 PHONE='' find_proof "$docs"
 expect "a missing iPhone run leaves the launches to the release" true false

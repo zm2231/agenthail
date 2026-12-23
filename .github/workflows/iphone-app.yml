@@ -32,7 +32,7 @@ on:
         required: true
     outputs:
       checked:
-        description: true once the app's tests passed and it opened on both simulators, on main or in this release
+        description: true once the app's tests passed and it opened on both simulators, in an earlier run or in this release
         value: ${{ jobs.checked.outputs.checked }}
 
 permissions:

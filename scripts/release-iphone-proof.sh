@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: release-iphone-proof.sh find <commit> | require
-# find writes launched=true and tested=true for what main's runs already passed
+# find writes launched=true and tested=true for what earlier runs already passed
 # on the app a release of <commit> ships. It always exits 0: anything it can't
 # tell stays false, and the release then makes that check itself.
 # require passes only when each check has a pass, from main or from this release.
@@ -13,6 +13,8 @@ OUTPUT="${GITHUB_OUTPUT:-/dev/null}"
 poll="${POLL_SECONDS:-30}" limit="${POLL_LIMIT:-100}"
 checks=0
 reason=""
+ended=""
+covering=""
 
 usage() {
 	echo "usage: $0 find <commit> | require" >&2
@@ -56,7 +58,8 @@ passed_on_main() {
 			case "$state" in
 			completed/success) ;;
 			completed/*)
-				reason="$name ended ${state#completed/} in $url"
+				ended="${state#completed/}"
+				reason="$name ended $ended in $url"
 				return 1
 				;;
 			*) waiting="$name" ;;
@@ -99,11 +102,29 @@ covered_on_main() {
 		reason="what $workflow checks differs between $commit and $sha"
 		return 1
 	fi
+	covering="$commit"
 	passed_on_main "$workflow" "$commit" "$@"
 }
 
+# CI on main skips the app tests when a pull request's run already passed on the same tree.
 tested_on_main() {
-	covered_on_main "$1" "$(cat "$ROOT/scripts/app-inputs.txt")" ci.yml app-test
+	local tree found conclusion
+	ended=""
+	if covered_on_main "$1" "$(cat "$ROOT/scripts/app-inputs.txt")" ci.yml app-test; then return 0; fi
+	if [ "$ended" != skipped ]; then return 1; fi
+	if ! tree="$(git -C "$ROOT" rev-parse "$covering^{tree}")" || ! found="$("$ROOT/scripts/ci-tested-tree.sh" "$tree")"; then
+		reason="$reason, and no pull request run is known to have passed on that code"
+		return 1
+	fi
+	url="${found%% *}"
+	if ! conclusion="$(api "actions/runs/${url##*/}/jobs?per_page=100" '.jobs[] | select(.name == "app-test") | .conclusion // ""')"; then
+		reason="GitHub did not list the jobs of $url"
+		return 1
+	fi
+	if [ "$conclusion" != success ]; then
+		reason="app-test ended ${conclusion:-without a result} in $url"
+		return 1
+	fi
 }
 
 launched_on_main() {
@@ -115,7 +136,7 @@ record() {
 	shift 3
 	if "$@"; then
 		echo "$key=true" >>"$OUTPUT"
-		say "iPhone app: $what on main in $url."
+		say "iPhone app: $what in $url."
 	else
 		echo "$key=false" >>"$OUTPUT"
 		say "iPhone app: $reason; the release $fallback itself."
@@ -131,7 +152,7 @@ find_proof() {
 require_proof() {
 	local ok=true
 	if [ "${TESTED:-}" != true ] && [ "${TESTS:-}" != success ]; then
-		echo "::error::The iPhone app's tests did not pass: none passed on main, and this release's ended '${TESTS:-not run}'."
+		echo "::error::The iPhone app's tests did not pass: no earlier run passed them, and this release's ended '${TESTS:-not run}'."
 		ok=false
 	fi
 	if [ "${LAUNCHED:-}" != true ] && [ "${LAUNCHES:-}" != success ]; then
