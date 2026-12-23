@@ -8,13 +8,14 @@ use rune_kit::Kit;
 use super::{Prefs, SIDE_WIDTH, TAB_LIST, TABS, WINDOW, accounts, appearance, devices, open_tab, parts, tab_key, unfollowed, usage};
 use crate::shell::beside;
 use crate::shell::narrow::{self, EDGE_SWIPE, bar_button};
-use crate::shell::swipe::{LANDS_IN, UNDER_LAG, commits, spring};
+use crate::shell::swipe::{self, LANDS_IN, UNDER_LAG, commits, spring};
 
 const ORDER: [usize; TABS.len() + 1] = [0, 1, appearance::TAB, usage::TAB, 3, 4, 5, 6];
 
 const LIST_LEAST: f32 = 4.0 * TARGET;
 
 struct Slide {
+    screen: swipe::Screen,
     far: f32,
     moving: Live<[f32; 2]>,
     under: Live<[f32; 2]>,
@@ -95,7 +96,7 @@ pub fn settle(s: &mut Prefs) -> bool {
             (s.touch.open, s.touch.slide) = (true, None);
             true
         }
-        Some(_) if beside => {
+        Some(slide) if beside || slide.screen != swipe::screen() => {
             s.touch.slide = None;
             true
         }
@@ -108,26 +109,28 @@ pub fn settle(s: &mut Prefs) -> bool {
     }
 }
 
-fn swiped(s: &mut Prefs, d: &Drag, far: f32, still: bool, tx: &mut Tx) {
+fn swiped(s: &mut Prefs, d: &mut Drag, far: f32, still: bool, tx: &mut Tx) {
     match d.phase {
         Phase::Down => match s.touch.slide.as_ref().map(|slide| slide.lands) {
             Some(lands) => finish(s, lands.is_some_and(|(_, commit)| commit)),
             None => tx.live_only(),
         },
         Phase::Move => {
-            if s.touch.slide.is_some() {
+            let (was, open, by) = (s.touch.slide.is_some(), s.touch.open, d.dx);
+            let follows = swipe::follows(d, by, was, || open);
+            if was || !follows {
                 tx.live_only();
-            } else if d.dx <= 0.0 || !s.touch.open {
-                return tx.live_only();
-            } else {
-                s.touch.slide = Some(Slide { far: far.max(1.0), moving: Live::new([0.0, 0.0]), under: Live::new([0.0, 0.0]), lands: None });
             }
+            if !follows {
+                return;
+            }
+            s.touch.slide.get_or_insert_with(|| Slide { screen: swipe::screen(), far: far.max(1.0), moving: Live::new([0.0, 0.0]), under: Live::new([0.0, 0.0]), lands: None });
             if let Some(slide) = s.touch.slide.as_ref().filter(|slide| slide.lands.is_none()) {
                 slide.track(d.dx);
             }
         }
         Phase::Up => {
-            let Some(slide) = s.touch.slide.as_mut() else { return tx.live_only() };
+            let Some(slide) = s.touch.slide.as_mut().filter(|slide| d.data == swipe::CARRYING && slide.lands.is_none()) else { return tx.live_only() };
             let speed = d.velocity()[0];
             let commit = commits(d, d.dx, speed);
             if still {
@@ -218,6 +221,7 @@ fn stacked(s: &Prefs, page: El, shape: Shape, still: bool, k: &Kit) -> El {
     if s.touch.open {
         let bar = row().w_full().h(TARGET).pl(space::S4).pr(space::S4).items_center().child(bar_button("settings-back", &agenthail_ui::icons::CHEVRON_LEFT, "Back to Settings", k).on_press(back)).child(title(s, k)).child(done(k));
         let front = whole().key("settings-front").child(col().key("settings-main").w_full().h_full().pt(top).pl(left).pr(right).pb(shape.keyboard).child(bar).child(page_of(s, page, k)));
+        let front = swipe::sideways(front, move |s: &mut Prefs, d, tx| swiped(s, d, far, still, tx));
         root = root.child(match slide {
             Some(slide) => front.transition(Transition::none()).live_offset(slide.moving.smooth_with(spring())),
             None if still => front.transition(Transition::none()),
