@@ -12,6 +12,9 @@ bake/app/src/views.rs
 bake/app/src/web.rs
 bake/feed/src/platform.rs
 bake/rust-toolchain.toml
+native/PairedCredential.swift
+native/PushReceipts.swift
+native/RequestNotifications.swift
 native/iOS/Assets.xcassets/**
 scripts/codesign-with-retry.sh
 scripts/ios-release-plist-check.sh

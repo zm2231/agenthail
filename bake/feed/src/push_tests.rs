@@ -13,6 +13,7 @@ struct World {
     made: usize,
     targets: BTreeMap<String, String>,
     calls: Vec<String>,
+    receipts: Vec<(String, Value)>,
     fail: BTreeMap<String, u16>,
     base: String,
 }
@@ -104,6 +105,10 @@ impl World {
                 self.targets.remove(token);
                 (200, json!({"ok": true}))
             }
+            "POST /api/v1/device/push-receipts" => {
+                self.receipts.push((token.into(), body["receipts"].clone()));
+                (200, json!({"recorded": 1}))
+            }
             other => panic!("unexpected {other}"),
         }
     }
@@ -112,6 +117,7 @@ impl World {
 #[derive(Default)]
 struct Hand {
     entry: Mutex<Option<String>>,
+    kept: Mutex<BTreeMap<String, Vec<u8>>>,
     unreadable: bool,
     unwritable: bool,
 }
@@ -131,6 +137,12 @@ impl Handset for Hand {
     fn clear(&self, _: &str) -> Result<(), String> {
         *self.entry.lock().unwrap() = None;
         Ok(())
+    }
+    fn kept(&self) -> Result<Vec<Vec<u8>>, String> {
+        Ok(self.kept.lock().unwrap().values().cloned().collect())
+    }
+    fn drop_receipt(&self, account: &str) {
+        self.kept.lock().unwrap().remove(account);
     }
     fn attest(&self, challenge: &[u8]) -> Result<Attestation, String> {
         Ok(Attestation { key: "key".into(), statement: challenge.to_vec() })
@@ -248,6 +260,38 @@ fn only_passing_failures_are_tried_again_and_only_three_times() {
     let away = Failure::passing("x");
     assert_eq!([0, 1, 2, 3, 4].map(|n| away.retry_in(n).map(|d| d.as_secs())), [None, Some(5), Some(20), Some(60), None]);
     assert_eq!(Failure { wait: Some(Duration::from_secs(900)), ..away }.retry_in(1), Some(Duration::from_secs(60)));
+}
+
+#[test]
+fn confirmations_that_could_not_be_sent_go_out_once_the_computer_answers() {
+    let stand = Stand::start();
+    let hand = Hand::default();
+    let computer = stand.computer("t1", 5.0);
+    let now = now_ms() as f64 / 1000.0 - 978_307_200.0;
+    let keep = |host: &str, id: &str, at: f64| {
+        let entry = json!({"host": host, "pushId": id, "receivedAt": at, "alerts": "on"}).to_string().into_bytes();
+        hand.kept.lock().unwrap().insert(format!("push-receipt:{host}:{id}"), entry);
+    };
+    keep("h-a", "waiting1", now - 60.0);
+    keep("h-a", "ancient1", now - 8.0 * 24.0 * 60.0 * 60.0);
+    keep("h-b", "another1", now);
+    hand.kept.lock().unwrap().insert("host:h-a".into(), serde_json::to_vec(&computer).unwrap());
+    let left = || hand.kept.lock().unwrap().keys().cloned().collect::<Vec<_>>();
+
+    stand.world(|w| w.fail.insert("POST /api/v1/device/push-receipts".into(), 503));
+    send_receipts(std::slice::from_ref(&computer), &hand);
+    assert_eq!(left(), ["host:h-a", "push-receipt:h-a:waiting1", "push-receipt:h-b:another1"], "an old one is dropped, the rest wait");
+
+    stand.world(|w| w.fail.clear());
+    send_receipts(std::slice::from_ref(&computer), &hand);
+    assert_eq!(left(), ["host:h-a", "push-receipt:h-b:another1"]);
+    let (token, sent) = stand.world(|w| w.receipts.pop().unwrap());
+    assert_eq!((token.as_str(), sent.as_array().unwrap().len(), &sent[0]["pushId"], &sent[0]["alerts"]), ("t1", 1, &json!("waiting1"), &json!("on")));
+    let at = time::OffsetDateTime::parse(sent[0]["receivedAt"].as_str().unwrap(), &Rfc3339).unwrap();
+    assert!((at - time::OffsetDateTime::now_utc() + Duration::from_secs(60)).abs() < Duration::from_secs(5), "{at}");
+
+    send_receipts(&[computer], &hand);
+    assert!(stand.world(|w| w.receipts.is_empty()), "nothing left means nothing is asked");
 }
 
 #[test]

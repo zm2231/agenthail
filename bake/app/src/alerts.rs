@@ -176,6 +176,8 @@ pub fn computers_changed() {
 
 pub fn focused() {
     with(|a, handset| {
+        let known = computers::with(|b| b.all().to_vec()).unwrap_or_default();
+        std::thread::spawn(move || push::send_receipts(&known, handset));
         handset.permission(told(&a.tx));
         for line in a.lines.values_mut().filter(|line| !line.running) {
             let old = line.settled.elapsed().map_or(true, |since| since >= CHECK_EVERY);
