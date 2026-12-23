@@ -387,14 +387,14 @@ impl Sheet {
         }
         match outcome {
             Outcome::Started { session, note } => return Next::Open { session, notice: (!note.is_empty()).then_some(note), arrived: true },
-            Outcome::Unknown { session: Some(session), message, .. } => return Next::Open { session, notice: Some(message), arrived: false },
+            Outcome::MessageUnknown(session) => return Next::Open { session, notice: None, arrived: false },
             Outcome::Running(note) => (self.submitted, self.running) = (Some(note), true),
             Outcome::Submitted(note) => self.submitted = Some(note),
             Outcome::Halted { session, message } => {
                 self.error = Some(format!("The chat started, but its first message failed: {message}"));
                 self.existing = Some(session);
             }
-            Outcome::Unknown { session: None, message, again } => {
+            Outcome::Unknown { message, again } => {
                 (self.submitted, self.uncertain) = (Some(message), true);
                 if let Some(attempt) = &mut self.attempt {
                     attempt.receipt &= again;
@@ -619,21 +619,27 @@ fn close(s: &mut App) {
     }
 }
 
-fn opened(s: &mut App, session: &str, note: Option<String>) {
+fn message_in_doubt(in_front: bool) -> String {
+    let (chat, place) = if in_front { ("This chat", "the box below") } else { ("The new chat", "that chat's message box") };
+    format!("{chat} started, but your message may not have arrived. It's in {place}; check the chat before sending it again.")
+}
+
+fn opened(s: &mut App, session: &str, note: Option<String>, arrived: bool) {
     let elsewhere = !showing(s);
     s.new_session = None;
     close_hidden_forms(s);
     if elsewhere {
         crate::over::nav::send(s, agenthail_ui::nav::Event::OpenBehind(agenthail_ui::nav::Route::session(session)));
         let said = match note {
+            _ if !arrived => message_in_doubt(false),
             Some(note) => format!("The new chat started. {note}"),
             None => "The new chat started.".to_string(),
         };
         s.ov.notice = Some(started_words(s, &said));
     } else {
         crate::over::nav::send(s, agenthail_ui::nav::Event::Replace(agenthail_ui::nav::Route::session(session)));
-        if note.is_some() {
-            s.ov.notice = note;
+        if let Some(note) = if arrived { note } else { Some(message_in_doubt(true)) } {
+            s.ov.notice = Some(note);
         }
     }
 }
@@ -765,7 +771,7 @@ fn created(s: &mut App, id: u64, outcome: Outcome, words: String) {
             if !arrived {
                 put_in_box(s, &session, &words);
             }
-            super::window::within(s, super::window::MAIN, |s| opened(s, &session, notice))
+            super::window::within(s, super::window::MAIN, |s| opened(s, &session, notice, arrived))
         }
         Next::Stay => {
             let said = match (&sheet.error, &sheet.existing, &sheet.submitted) {
@@ -789,13 +795,13 @@ fn started_words(s: &App, said: &str) -> String {
 }
 
 fn cancelled_form_created(s: &mut App, outcome: Outcome, words: &str) {
-    if let Outcome::Halted { session, .. } | Outcome::Unknown { session: Some(session), .. } = &outcome {
+    if let Outcome::Halted { session, .. } | Outcome::MessageUnknown(session) = &outcome {
         put_in_box(s, session, words);
     }
     let (session, notice) = match outcome {
         Outcome::Started { session, note } => (Some(session), if note.is_empty() { "The new chat started.".into() } else { format!("The new chat started. {note}") }),
-        Outcome::Unknown { session, message, .. } => (session, message),
-        Outcome::Submitted(note) | Outcome::Running(note) => (None, note),
+        Outcome::MessageUnknown(session) => (Some(session), message_in_doubt(false)),
+        Outcome::Unknown { message: note, .. } | Outcome::Submitted(note) | Outcome::Running(note) => (None, note),
         Outcome::Halted { session, message } => (Some(session), format!("The new chat started, but its first message failed: {message}")),
         Outcome::Failed(message) => (None, format!("The new chat didn't start: {message}")),
     };
@@ -1378,6 +1384,18 @@ mod tests {
     }
 
     #[test]
+    fn a_message_in_doubt_from_a_cancelled_form_waits_in_its_chat_with_a_warning() {
+        let mut s = app();
+        show_with(&mut s, Prefill::default());
+        let first = s.new_session.as_ref().unwrap().id;
+        close(&mut s);
+        take(&mut s, Loaded::Created(first, Outcome::MessageUnknown("c".into()), "Fix the build".into()));
+        assert_eq!(s.drafts.get("c"), "Fix the build");
+        assert!(routes(&s).contains(&Route::session("c")) && s.selected() == Some("a"));
+        assert_eq!(s.ov.notice.as_deref(), Some("The new chat started, but your message may not have arrived. It's in that chat's message box; check the chat before sending it again."));
+    }
+
+    #[test]
     fn closing_a_form_whose_session_started_keeps_the_session_in_its_tab() {
         let mut s = app();
         show_with(&mut s, Prefill::default());
@@ -1466,7 +1484,7 @@ mod tests {
     #[test]
     fn an_unknown_outcome_asks_before_starting_again() {
         let mut sheet = ready();
-        assert!(matches!(sheet.settle(Outcome::Unknown { session: None, message: "can't tell".into(), again: true }), Next::Stay));
+        assert!(matches!(sheet.settle(Outcome::Unknown { message: "can't tell".into(), again: true }), Next::Stay));
         assert!(sheet.uncertain && !sheet.can_start(), "Start would make a second session if the first one started");
         assert_eq!(sheet.message.text, "Fix the build", "Start again sends the same form");
     }

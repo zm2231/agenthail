@@ -478,8 +478,9 @@ pub enum Outcome {
     Running(String),
     Submitted(String),
     Halted { session: String, message: String },
+    MessageUnknown(String),
     /// Agenthail can't tell whether it started; starting again may make a second one.
-    Unknown { session: Option<String>, message: String, again: bool },
+    Unknown { message: String, again: bool },
     Failed(String),
 }
 
@@ -522,11 +523,9 @@ pub fn outcome(reply: std::result::Result<Value, RespondError>, launch: &Launch,
         }
         Err(error) => {
             let session = session_id(&error.reply);
-            if error.code == "create_unknown" || error.outcome_unknown() {
-                return Outcome::Unknown { session, message: unknown(), again: false };
-            }
-            if error.code == "host_outcome_unknown" {
-                return Outcome::Unknown { session, message: unknown(), again: true };
+            let repeats = error.code == "host_outcome_unknown";
+            if repeats || error.code == "create_unknown" || error.outcome_unknown() {
+                return session.map_or_else(|| Outcome::Unknown { message: unknown(), again: repeats }, Outcome::MessageUnknown);
             }
             if let Some(session) = session {
                 return Outcome::Halted { session, message: error.message };
@@ -535,7 +534,7 @@ pub fn outcome(reply: std::result::Result<Value, RespondError>, launch: &Launch,
                 return Outcome::Failed(error.message);
             }
             let unread = !error.answered || error.code.is_empty() || error.code == "unreadable_reply";
-            let told = |again| Outcome::Unknown { session: None, message: format!("{} ({})", unknown(), error.message), again };
+            let told = |again| Outcome::Unknown { message: format!("{} ({})", unknown(), error.message), again };
             match ask {
                 Ask::Again if matches!(error.code.as_str(), "host_transit" | "host_incompatible" | "action_idempotency_mismatch") => told(false),
                 Ask::Again if about_the_repeat(&error) || error.maybe_delivered => told(true),
@@ -867,10 +866,10 @@ mod tests {
         assert_eq!(first(&client, &launch), Outcome::Halted { session: "s3".into(), message: "model refused".into() });
         assert_eq!(first(&client, &launch), Outcome::Failed("claude exited".into()));
         assert_eq!(first(&client, &launch), Outcome::Failed("cwd must be an absolute path".into()));
-        assert!(matches!(first(&client, &launch), Outcome::Unknown { session: None, .. }));
-        assert!(matches!(first(&client, &launch), Outcome::Unknown { session: None, .. }));
-        assert!(matches!(first(&client, &launch), Outcome::Unknown { session: None, .. }));
-        assert_eq!(first(&client, &launch), Outcome::Unknown { session: None, message: unknown(), again: false }, "an interrupted create may have started");
+        assert!(matches!(first(&client, &launch), Outcome::Unknown { .. }));
+        assert!(matches!(first(&client, &launch), Outcome::Unknown { .. }));
+        assert!(matches!(first(&client, &launch), Outcome::Unknown { .. }));
+        assert_eq!(first(&client, &launch), Outcome::Unknown { message: unknown(), again: false }, "an interrupted create may have started");
     }
 
     #[test]
@@ -931,6 +930,16 @@ mod tests {
         }
         assert_eq!(again(refused(502, "create_failed")), None);
         assert_eq!(outcome(Err(refused(400, "invalid_request")), &claude(), Ask::Again), Outcome::Failed("no".into()));
+    }
+
+    #[test]
+    fn a_chat_that_exists_is_named_when_only_its_message_is_in_doubt() {
+        for (status, code) in [(409, "action_outcome_unknown"), (502, "create_unknown"), (504, "host_outcome_unknown")] {
+            let reply = json!({"error": {"code": code, "message": "no"}, "sessionId": "s1"}).to_string();
+            for ask in [Ask::First, Ask::Again] {
+                assert_eq!(outcome(Err(RespondError::from_status("session-create", status, &reply)), &claude(), ask), Outcome::MessageUnknown("s1".into()), "{code}");
+            }
+        }
     }
 
     #[test]

@@ -18,12 +18,12 @@ pub(super) enum Form {
     LoadFailed,
     Unreachable,
     Written,
-    Keyboard,
     Starting,
     Refused,
     Halted,
     Unknown,
     UnknownForGood,
+    MessageUnknown,
     Running,
     Submitted,
     Worktree,
@@ -114,8 +114,9 @@ fn form_open(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>),
             Form::Halted => new_session::outcome_for_test(s, Outcome::Halted { session: "a".into(), message: "Claude is out of usage until 4:30 PM.".into() }),
             Form::Unknown | Form::UnknownForGood => {
                 let message = feed::create::unconfirmed("Agenthail can't tell whether this chat started.");
-                new_session::outcome_for_test(s, Outcome::Unknown { session: None, message, again: form == Form::Unknown });
+                new_session::outcome_for_test(s, Outcome::Unknown { message, again: form == Form::Unknown });
             }
+            Form::MessageUnknown => new_session::outcome_for_test(s, Outcome::MessageUnknown("a".into())),
             Form::Running => new_session::outcome_for_test(s, Outcome::Running("Agenthail is still starting this chat. It appears in Chats once it starts.".into())),
             Form::Submitted => new_session::outcome_for_test(s, Outcome::Submitted("Submitted to tmux. It appears in Chats once it starts.".into())),
             Form::Worktree => new_session::worktree_for_test(s),
@@ -242,6 +243,10 @@ fn new_chat_shots(test: &str, screen: Screen, dark: bool) {
     let mut rt = on(&dir, screen, dark, Form::UnknownForGood);
     tap(&mut rt, "new-session-again");
     shot(&mut rt, "start-again");
+    if matches!(screen, Screen::Cover) {
+        let mut rt = on(&dir, screen, dark, Form::MessageUnknown);
+        shot(&mut rt, "message-unknown");
+    }
     crate::look::hold_text_scale(Some(1.6));
     let mut rt = on(&dir, screen, dark, Form::Written);
     shot(&mut rt, "largest-text");

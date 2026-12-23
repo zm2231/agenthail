@@ -405,18 +405,19 @@ fn foot(s: &App, sheet: &Sheet, k: &Kit) -> El {
         let asks = sheet.answers_again();
         let unsure = asks && sheet.uncertain;
         say(if unsure { "Agenthail can't tell whether this chat started. Check again to find out." } else { submitted }, ink2());
-        let chats = main("See chats", "new-session-chats").on_press(see_chats);
-        let other = if asks {
-            off(quiet("Check again", "new-session-check")).on_press(check_again)
+        let chats = |button: El| button.on_press(see_chats);
+        let see = "See chats";
+        let buttons = if asks {
+            vec![chats(quiet(see, "new-session-chats")), off(main("Check again", "new-session-check")).on_press(check_again)]
         } else if sheet.uncertain || sheet.running {
-            quiet("Start again…", "new-session-again").on_press(show(Some(Panel::StartAgain)))
+            vec![quiet("Start again…", "new-session-again").on_press(show(Some(Panel::StartAgain))), chats(main(see, "new-session-chats"))]
         } else {
-            quiet("Start another", "new-session-another").on_press(start_another)
+            vec![quiet("Start another", "new-session-another").on_press(start_another), chats(main(see, "new-session-chats"))]
         };
         if let Some(blocked) = &blocked {
             say(blocked, ink2());
         }
-        vec![other, chats]
+        buttons
     } else {
         if let Some(error) = &sheet.error {
             say(error, fail());

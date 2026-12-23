@@ -311,6 +311,7 @@ fn the_request_is_saved_before_it_leaves_and_checking_again_repeats_it_exactly()
     tap(&mut rt, "new-session-start");
     until(&mut rt, "it can't tell", |rt| says(rt, "Check again to find out."));
     assert!(!there(&rt, "new-session-again") && !there(&rt, "new-session-start"));
+    assert!(rt.find("new-session-check").unwrap().0 > rt.find("new-session-chats").unwrap().0, "checking again is where the main button goes");
     tap(&mut rt, "new-session-check");
     until(&mut rt, "the first chat opens", |rt| rt.state.selected() == Some("s-new"));
     let asked = computer.asked();
@@ -439,6 +440,22 @@ fn a_first_message_that_failed_waits_in_the_started_chats_box() {
             }
         }
     }
+}
+
+#[test]
+fn a_message_that_may_not_have_arrived_waits_in_the_open_chat_with_a_warning() {
+    if !phone("a_message_that_may_not_have_arrived_waits_in_the_open_chat_with_a_warning") {
+        return;
+    }
+    let in_doubt = (409, json!({"error": {"code": "action_outcome_unknown", "message": "no"}, "sessionId": "b"}));
+    let (dir, computer) = (Dir::new("new-chat-in-doubt"), Computer::new([in_doubt]));
+    let mut rt = ready(&dir, &computer);
+    tap(&mut rt, "new-session-start");
+    until(&mut rt, "the chat opens", |rt| rt.state.selected() == Some("b"));
+    assert_eq!(draft(&rt, "b"), "Fix the build");
+    assert!(says(&rt, "This chat started, but your message may not have arrived. It's in the box below; check the chat before sending it again."), "{}", words(&rt));
+    assert!(!says(&rt, "can't tell whether this chat started"));
+    assert_eq!(computer.asked().len(), 1, "nothing is sent twice by itself");
 }
 
 #[test]
