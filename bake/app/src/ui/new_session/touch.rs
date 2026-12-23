@@ -16,7 +16,7 @@ const LABEL_W: f32 = 92.0;
 const SHORT_LABEL_W: f32 = 66.0;
 const BESIDE_REASON_W: f32 = 120.0;
 const LARGE_TEXT: f32 = 1.5;
-const MESSAGE_LEAST: f32 = 96.0;
+const MESSAGE_LEAST: f32 = 80.0;
 
 type Pairs = Vec<(String, String)>;
 
@@ -449,7 +449,7 @@ fn foot(s: &App, sheet: &Sheet, k: &Kit) -> El {
     } else {
         col().gap(space::S8).children(lines).child(row().w_full().gap(space::S8).children(buttons))
     };
-    let inner = inner.w_full().max_w(MAX_W).px(super::PAD).pt(space::S8).pb(space::S8 + form::foot());
+    let inner = inner.w_full().max_w(MAX_W).px(super::PAD).pb(space::S8 + form::foot());
     narrow::foot_of(col().key("new-session-foot").items_center().shrink_by(0.0).child(inner))
 }
 
@@ -472,7 +472,7 @@ pub fn page(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) -> El {
         .color(ink())
         .placeholder("What should the agent do?".to_string(), ink3())
         .on_edit(|s: &mut App| &mut sheet_mut(s).message);
-    let form = col().w_full().max_w(MAX_W).px(super::PAD).min_h(view).pb(space::S8).gap(space::S8).child(head).child(message);
+    let form = col().w_full().max_w(MAX_W).px(super::PAD).min_h(view).pb(space::S16).gap(if form::beside_clock() > 0.0 { space::S16 } else { space::S12 }).child(head).child(message);
     let form = if sheet.starting { form.inert().layer_opacity(0.6) } else { form };
     let scroller = col().w_full().grow(1.0).min_h(0.0).items_center().scroll(rune::ScrollSpec { stick_bottom: false });
     let list = beside::scrolls_headed("new-session", scroller, 0.0).child(form);
