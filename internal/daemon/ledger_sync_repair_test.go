@@ -79,6 +79,9 @@ func (s sharedLedger) restoreOwner(t *testing.T, head int64) {
 // forgetState leaves the paired host's daemon knowing of the sync only what a restart leaves it: its registry and files.
 func (s sharedLedger) forgetState(t *testing.T) {
 	t.Helper()
+	s.host.ledgerMu.Lock()
+	s.host.ledgerPulled = nil
+	s.host.ledgerMu.Unlock()
 	health, told := &s.mac.daemon.ledgerSync, &s.mac.daemon.ledgerTold
 	health.mu.Lock()
 	health.byProject = nil

@@ -63,6 +63,14 @@ func (d *Daemon) resolveLedgerDifference(ctx context.Context, host *pairedHost, 
 		return false, err
 	}
 	name := host.record.Name
+	if hidden := found.Hidden; len(hidden.Events) > 0 {
+		if err := d.ledgerStore().SendHiddenAgain(key, host.record.ID, hidden); err != nil {
+			return false, err
+		}
+		d.log.Printf("ledger sync with %s: this host's registry went back to an earlier copy; sending %d events of %s that %s never recorded again", name, len(hidden.Events), key, name)
+		d.ledgerSync.addNews(key, hiddenNews(d.hostIdentity().Name, name, key, check, hidden))
+		return true, nil
+	}
 	switch reason := found.PastRepair(time.Now()); {
 	case found.Unexplained > 0:
 		check.Held = fmt.Sprintf("At owner position %d both hosts hold an event from the same moment with different content, which a restore on %s does not explain. This host sends nothing to %s until that is settled.", found.Unexplained, name, name)
@@ -167,6 +175,11 @@ func (d *Daemon) tellLedgerLead(host *pairedHost, key string) {
 	if news := check.Stopped + check.Held; news != "" {
 		tell(ledgerNoticeKey("differs", key, fmt.Sprint(check.FirstDifference), check.localAt), "[agenthail] "+news+ledgerWayOut(key, host.record.Name, check)+reusedNote(check.Reused, ""))
 	}
+	for _, news := range last.News {
+		if tell(news.deliveryKey, news.message) {
+			d.ledgerSync.told(key, news)
+		}
+	}
 	if !check.Match {
 		return
 	}
@@ -208,6 +221,18 @@ func repairedNews(here, owner, key string, aside ledger.SetAside) string {
 		news += fmt.Sprintf("\nEvents with the person's messages sent to %s again: %d.", owner, aside.Resent)
 	}
 	return news + reusedNote(aside.Reused, aside.File)
+}
+
+func hiddenNews(here, owner, key string, check *ledgerLogCheck, hidden ledger.Hidden) ledgerNews {
+	messages := hidden.Messages()
+	message := fmt.Sprintf("[agenthail] %s went back to an earlier copy of its registry, and %s then dropped events that %s recorded in the ledger for %s. They are sent again now: messages from the person: %d.", here, owner, here, key, messages)
+	if others := len(hidden.Events) - messages; others > 0 {
+		message += fmt.Sprintf(" Other events: %d.", others)
+	}
+	return ledgerNews{
+		deliveryKey: ledgerNoticeKey("sent-again", key, fmt.Sprint(check.FirstDifference), check.localAt),
+		message:     message + "\nNothing was lost. A message that was already filed under a goal can show as unfiled; attach it again.",
+	}
 }
 
 func reusedNote(ids []ledger.ReusedID, file string) string {

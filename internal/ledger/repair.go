@@ -28,6 +28,7 @@ type Divergence struct {
 	Elsewhere int
 	// Unexplained is the first position whose event a restore of the owner cannot have changed, or 0.
 	Unexplained int64
+	Hidden      Hidden
 
 	self   string
 	mine   []Event
@@ -76,7 +77,7 @@ func (s *Store) Diverge(projectKey string, first int64, theirs []Event) (Diverge
 		case known && there.Seq == e.OwnerSeq && sameContent(there, e):
 		case known && sameContent(there, e), worded && again.Type == e.Type && bytes.Equal(again.Payload, e.Payload):
 			d.Elsewhere++
-		case known && there.Stamp <= e.Stamp:
+		case known && (there.Stamp <= e.Stamp || e.ActorHostID == d.self):
 			if d.Unexplained == 0 {
 				d.Unexplained = e.OwnerSeq
 			}
@@ -85,6 +86,11 @@ func (s *Store) Diverge(projectKey string, first int64, theirs []Event) (Diverge
 			d.Lost = append(d.Lost, e)
 		}
 	}
+	_, cursor, err := s.Owner(projectKey)
+	if err != nil {
+		return d, err
+	}
+	d.Hidden = d.hidden(cursor)
 	return d, nil
 }
 
@@ -195,9 +201,7 @@ func (s *Store) TakeOwnerLog(projectKey, owner string, r Repair) error {
 		if err != nil {
 			return err
 		}
-		if !slices.EqualFunc(mine, r.mine, func(a, b Event) bool {
-			return a.Seq == b.Seq && a.OwnerSeq == b.OwnerSeq && originOf(a) == originOf(b) && sameContent(a, b)
-		}) {
+		if !sameLog(mine, r.mine) {
 			return ErrLogMoved
 		}
 		unsent, err := unsentOf(tx, projectKey, r.self, -1)

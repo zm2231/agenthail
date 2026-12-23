@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -34,6 +35,30 @@ type ledgerSyncResult struct {
 	SyncedAt time.Time
 	Head     int64
 	Check    ledgerLogCheck
+	News     []ledgerNews
+}
+
+type ledgerNews struct {
+	deliveryKey, message string
+}
+
+func (h *ledgerSyncHealth) addNews(key string, news ledgerNews) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.byProject == nil {
+		h.byProject = map[string]ledgerSyncResult{}
+	}
+	result := h.byProject[key]
+	result.News = append(slices.Clone(result.News), news)
+	h.byProject[key] = result
+}
+
+func (h *ledgerSyncHealth) told(key string, news ledgerNews) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	result := h.byProject[key]
+	result.News = slices.DeleteFunc(slices.Clone(result.News), func(n ledgerNews) bool { return n == news })
+	h.byProject[key] = result
 }
 
 func (h *ledgerSyncHealth) recordCheck(key string, check ledgerLogCheck) bool {
@@ -144,6 +169,10 @@ func (d *Daemon) syncLedgerProject(ctx context.Context, host *pairedHost, key st
 	if last, _ := d.ledgerSync.last(key); last.Check.Differs {
 		return head, err
 	}
+	// Until one pull went through, a restored registry may still give new events numbers the owner knows, and the owner drops those.
+	if !host.ledgerPulled[key] {
+		return head, err
+	}
 	sent, sendErr := d.sendRecordedEvents(ctx, host, key)
 	if err != nil || sendErr != nil || !sent {
 		return head, cmp.Or(err, sendErr)
@@ -224,6 +253,10 @@ func (d *Daemon) pullLedger(ctx context.Context, host *pairedHost, key string) (
 			return 0, err
 		}
 		if len(page.Events) < ledgerPullPage {
+			if host.ledgerPulled == nil {
+				host.ledgerPulled = map[string]bool{}
+			}
+			host.ledgerPulled[key] = true
 			again, err := d.settleLedgerLog(ctx, host, key, page.Digest, page.Head, unchanged, repaired)
 			if err != nil || !again {
 				return page.Head, err
