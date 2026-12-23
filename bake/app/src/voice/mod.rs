@@ -1,13 +1,20 @@
 pub(crate) mod history;
 #[cfg(any(test, target_os = "ios"))]
-#[cfg_attr(not(test), expect(dead_code, reason = "the phone's call screen starts it"))]
 pub(crate) mod line;
 #[cfg(target_os = "macos")]
 mod peer;
+#[cfg(target_os = "ios")]
+mod phone;
+#[cfg(not(target_os = "ios"))]
 mod scenes;
+mod touch;
 mod view;
+#[cfg(not(target_os = "ios"))]
 mod window;
 
+#[cfg(target_os = "ios")]
+use phone as place;
+#[cfg(not(target_os = "ios"))]
 use window as place;
 pub use place::*;
 
@@ -72,8 +79,15 @@ pub enum Ask {
     Interrupt,
 }
 
+pub struct At {
+    pub computer: String,
+    pub away: bool,
+}
+
 pub struct Win {
     pub call: Call,
+    pub at: Option<At>,
+    pub routing: bool,
     pub name: String,
     pub offer: Option<(String, String)>,
     pub typed: TextEdit,
@@ -102,6 +116,8 @@ impl Win {
         call.name(target, name);
         Win {
             call,
+            at: None,
+            routing: false,
             desk,
             name: name.to_string(),
             offer: None,
@@ -120,6 +136,10 @@ impl Win {
             minute: time::OffsetDateTime::now_utc(),
             wake: agenthail_ui::wake::Wake::default(),
         }
+    }
+
+    pub fn away(&self) -> bool {
+        self.at.as_ref().is_some_and(|at| at.away)
     }
 
     fn blank() -> Win {
@@ -216,6 +236,7 @@ pub fn take_opened_session() -> Option<String> {
 
 pub fn open_timeline(id: &str) {
     OPENED.with(|o| *o.borrow_mut() = Some(id.to_string()));
+    place::leave();
     agenthail_ui::wake::poke();
 }
 

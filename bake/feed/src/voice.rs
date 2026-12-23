@@ -36,10 +36,20 @@ pub const RECOVERY_SECS: f64 = 10.0;
 pub const MIC_DENIED: &str = "Microphone access is off for Agenthail. Turn it on in System Settings, Privacy & Security, Microphone, then call again.";
 #[cfg(target_os = "ios")]
 pub const MIC_DENIED: &str = "Microphone access is off for Agenthail. Turn it on in Settings, Apps, Agenthail, Microphone, then call again.";
+#[cfg(not(target_os = "ios"))]
+pub const MIC_WHERE: &str = "Turn on Agenthail in System Settings, Privacy & Security, Microphone, then call again.";
+#[cfg(target_os = "ios")]
+pub const MIC_WHERE: &str = "Turn on Microphone for Agenthail in the Settings app, then call again.";
+#[cfg(target_os = "ios")]
+pub const MIC_SETTINGS: &str = "app-settings:";
+#[cfg(not(target_os = "ios"))]
 pub const MIC_SETTINGS: &str = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone";
 const SYSTEM_STOPPED: &str = "The system stopped this call's audio. Call again to resume this conversation.";
 pub const ELSEWHERE: &str = "A call is already active in another Agenthail window. Hang up there to call from here.";
+#[cfg(not(target_os = "ios"))]
 pub const OCCUPIED: &str = "Another device owns this call. Hang up there to call from this Mac.";
+#[cfg(target_os = "ios")]
+pub const OCCUPIED: &str = "Another device owns this call. Hang up there to call from this phone.";
 const TEXT_UNKNOWN: &str = "Text outcome is unknown.";
 pub const TOOLS_OUTDATED: &str = "This voice conversation was created before Agenthail's current tools";
 
@@ -493,7 +503,7 @@ pub enum Effect {
     Note(String),
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Call {
     pub state: Option<State>,
     pub error: Option<String>,

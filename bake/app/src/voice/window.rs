@@ -11,7 +11,7 @@ use feed::voice::Peer;
 use feed::voice::Setup;
 use feed::voice::{Action, Call, Effect, Failure, Job, Req, State, Trail};
 use feed::wake::Sender;
-use rune::{AppSpec, Chrome, CloseResponse, MicPermission, NativeView, Recorder, Tx, WindowHandle, WindowOptions, WindowSpec};
+use rune::{AppSpec, Chrome, CloseResponse, El, MicPermission, NativeView, Recorder, Tx, WindowHandle, WindowOptions, WindowSpec, el};
 
 use agenthail_ui::wake::voice_channel;
 
@@ -78,6 +78,8 @@ pub(super) fn new(target: &str) -> (Call, Desk) {
     (call, desk)
 }
 
+pub(super) fn leave() {}
+
 pub(super) fn is_open() -> bool {
     WINDOW.with(|w| w.borrow().is_some())
 }
@@ -106,6 +108,10 @@ impl Win {
                 Effect::Note(note) => eprintln!("voice: {note}"),
             }
         }
+    }
+
+    pub(super) fn audio_page(&self) -> Option<El> {
+        Some(el().key("voice-peer").absolute(0.0, 0.0).size(1.0, 1.0).opacity(0.01).focusable(false).native_view(&self.desk.slot))
     }
 
     fn fetch(&self, job: Job) {
