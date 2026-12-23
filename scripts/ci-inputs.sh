@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Usage: ci-inputs.sh <job>
-# Writes <job>=true|false: true unless a pull request changes nothing scripts/<job>-inputs.txt names.
+# Writes <job>=true|false: false when a pull request or a push changes nothing scripts/<job>-inputs.txt names.
+# Needs EVENT, HEAD_REF, BASE (the commit before a push), STACKED and STACK_BASE_REF.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -8,8 +9,11 @@ cd "$ROOT"
 job="${1:?usage: scripts/ci-inputs.sh <job>}"
 
 run=true
-if [ "$EVENT" = pull_request ] && [[ "$HEAD_REF" != train/* ]]; then
+if [[ "$HEAD_REF" != train/* ]]; then
 	base="$BASE"
+	if [ "$EVENT" = push ] && ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+		base=""
+	fi
 	if [ "$STACKED" = true ]; then
 		base=""
 		if [ -n "$STACK_BASE_REF" ]; then
