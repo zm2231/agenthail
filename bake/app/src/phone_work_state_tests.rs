@@ -236,6 +236,24 @@ fn a_review_names_the_pull_request_whose_ci_is_failing_before_it_asks() {
 }
 
 #[test]
+fn a_failing_pull_request_with_no_link_is_still_the_one_named() {
+    on_phones("a_failing_pull_request_with_no_link_is_still_the_one_named", |dir, screen| {
+        let mut rt = item(dir, screen, Item::Review);
+        rt.update(|s, _| {
+            for x in feed::shared::own(&mut s.ov.d.sessions).iter_mut().filter(|x| !x.prs.is_empty()) {
+                let failing = feed::catalog::Pr { number: 1490, url: String::new(), ..x.prs[0].clone() };
+                x.prs[0].checks = "passing".into();
+                x.prs.push(failing);
+            }
+        });
+        frames(&mut rt);
+        let at = screen.name();
+        assert!(said(&rt, "CI is failing on PR #1490") && !said(&rt, "CI is failing on PR #1481"), "{at}: {:?}", words(&rt));
+        assert!(said(&rt, "PR #1481") && said(&rt, "CI passed"), "{at}: the row still opens the one with a link: {:?}", words(&rt));
+    });
+}
+
+#[test]
 fn a_review_with_no_checks_says_so_beside_approve() {
     on_phones("a_review_with_no_checks_says_so_beside_approve", |dir, screen| {
         let rt = item(dir, screen, Item::ReviewBare);
