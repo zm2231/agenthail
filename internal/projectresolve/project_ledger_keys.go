@@ -3,6 +3,7 @@ package projectresolve
 import (
 	"encoding/json"
 	"maps"
+	"path"
 	"slices"
 	"strings"
 
@@ -162,11 +163,21 @@ func (p *ProjectLedgerKeys) elsewhere(id, key string) (string, error) {
 // when no session or added project names it. Added projects are always
 // listed, so it is a repository's project, rooted at its main checkout.
 func CoordinatorCatalogProject(spec registry.CoordinatorSpec) *CatalogProject {
-	found := &CatalogProject{ID: spec.ProjectID, LocalID: CatalogImplicitProjectID(spec.ProjectRoot), DisplayName: CatalogProjectName(spec.ProjectRoot), RootPath: spec.ProjectRoot, Kind: CatalogProjectGit}
+	found := &CatalogProject{ID: spec.ProjectID, LocalID: CatalogImplicitProjectID(spec.ProjectRoot), DisplayName: CoordinatorProjectName(spec), RootPath: spec.ProjectRoot, Kind: CatalogProjectGit}
 	if found.ID != found.LocalID {
 		found.Key = found.ID
 	}
 	return found
+}
+
+// CoordinatorProjectName must match the name the project's sessions carry, or
+// the project changes name once one is listed.
+func CoordinatorProjectName(spec registry.CoordinatorSpec) string {
+	repository, found := strings.CutPrefix(spec.ProjectID, hosts.RepositoryPrefix)
+	if found && !strings.Contains(repository, hosts.Separator) {
+		return path.Base(repository)
+	}
+	return CatalogProjectName(spec.ProjectRoot)
 }
 
 // Names maps each ledger key to the name of a project kept under it.

@@ -170,6 +170,37 @@ func sendToProject(t *testing.T, operator *mcp.ClientSession, project, message, 
 	return reply, "", true
 }
 
+func TestALeadsRepositoryNamesItsProjectWithoutAnySessionOfIt(t *testing.T) {
+	local, remote, _ := pairedFederation(t)
+	widget := widgetRepo(t, "https://github.com/example/widget.git")
+	setLead(t, local, "repo:github.com/example/widget", widget, "widget-lead", "", registry.CoordinatorChange{})
+	gizmo := widgetRepo(t, "https://github.com/example/gizmo.git")
+	setLead(t, local, "repo:github.com/example/gizmo", gizmo, "gizmo-lead", "", registry.CoordinatorChange{})
+	gadget := widgetRepo(t, "https://github.com/example/gadget.git")
+	setLead(t, remote, "repo:github.com/example/gadget", gadget, "gadget-lead", "", registry.CoordinatorChange{})
+	docs := filepath.Join(gadget, "docs")
+	setLead(t, remote, "repo:github.com/example/gadget::docs", docs, "docs-lead", "", registry.CoordinatorChange{})
+	testkit.Eventually(t, "the paired host's coordinators mirrored", 10*time.Second, func() bool {
+		gadgets, _ := local.reg.ProjectCoordinators("repo:github.com/example/gadget")
+		folders, _ := local.reg.ProjectCoordinators("repo:github.com/example/gadget::docs")
+		return len(gadgets) == 1 && len(folders) == 1
+	})
+	for name, lead := range map[string]string{"widget": "widget-lead", "gizmo": "gizmo-lead", "gadget": "gadget-lead", "docs": "docs-lead"} {
+		if spec, err := local.daemon.projectLead(name); err != nil || spec.Name != lead {
+			t.Errorf("project %s: lead=%q err=%v", name, spec.Name, err)
+		}
+	}
+	listed := map[string]string{}
+	for _, project := range local.snapshot(t).Projects {
+		listed[project.ID] = project.DisplayName
+	}
+	for _, name := range []string{"widget", "gizmo"} {
+		if got := listed["repo:github.com/example/"+name]; got != name {
+			t.Errorf("the project list names %s %q", name, got)
+		}
+	}
+}
+
 func TestTheOperatorReachesProjectLeadsOnBothHostsByProjectName(t *testing.T) {
 	local, remote, _ := pairedFederation(t)
 	now := time.Now()
