@@ -76,30 +76,49 @@ fn a_secret_answer_is_hidden_kept_nowhere_and_sent_whole() {
     assert!(!rt.state.secrets.holds_words(), "and the app forgets it once it is sent");
 }
 
+#[derive(Clone, Copy, Debug)]
+enum Sent {
+    Return,
+    RevealedReturn,
+    Button,
+}
+
 #[test]
-fn return_sends_a_secret_answer_when_it_is_the_only_question() {
-    if !isolated("lead_ask::secret_answer::return_sends_a_secret_answer_when_it_is_the_only_question") {
+fn return_and_the_send_button_send_a_secret_answer_when_it_is_the_only_question() {
+    if !isolated("lead_ask::secret_answer::return_and_the_send_button_send_a_secret_answer_when_it_is_the_only_question") {
         return;
     }
-    for revealed in [false, true] {
+    for how in [Sent::Return, Sent::RevealedReturn, Sent::Button] {
         let dir = Dir::new("secret-only");
         let actions = Actions::default();
         let mut only = secret_ask(json!(true));
         only["questions"].as_array_mut().unwrap().truncate(1);
         let mut rt = asked_as(&dir, only, Arc::new(AtomicBool::new(false)), &actions);
-        rt.paste("one-line");
+        press(&mut rt, "answer-send");
+        assert!(actions.lock().unwrap().is_empty(), "{how:?}: Send does nothing while the field is empty");
+        rt.update(|_, tx| tx.focus("other-ask-s|0", true));
         settle(&mut rt);
-        if revealed {
-            press(&mut rt, "reveal-ask-s|0");
-            rt.update(|_, tx| tx.focus("other-ask-s|0", true));
-            settle(&mut rt);
+        rt.paste("first");
+        rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods { shift: true, ..Default::default() } });
+        rt.paste("second");
+        settle(&mut rt);
+        assert!(actions.lock().unwrap().is_empty(), "{how:?}: Shift+Return starts a new line instead of sending");
+        match how {
+            Sent::Return => rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() }),
+            Sent::RevealedReturn => {
+                press(&mut rt, "reveal-ask-s|0");
+                rt.update(|_, tx| tx.focus("other-ask-s|0", true));
+                settle(&mut rt);
+                rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
+            }
+            Sent::Button => press(&mut rt, "answer-send"),
         }
-        rt.key(rune::KeyEvent { key: rune::Key::Enter, mods: rune::Mods::default() });
-        until(&mut rt, |_| actions.lock().unwrap().len() == 1);
-        let sent = actions.lock().unwrap()[0].clone();
-        assert_eq!(sent["decision"]["answers"]["What is the token?"], json!("one-line"), "{sent}");
+        until(&mut rt, |_| !actions.lock().unwrap().is_empty());
         settle(&mut rt);
-        assert!(!rt.state.secrets.holds_words());
+        let sent = actions.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1, "{how:?}: one answer goes out: {sent:?}");
+        assert_eq!(sent[0]["decision"]["answers"]["What is the token?"], json!("first\nsecond"), "{how:?}: {}", sent[0]);
+        assert!(!rt.state.secrets.holds_words(), "{how:?}");
     }
 }
 

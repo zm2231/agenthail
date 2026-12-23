@@ -327,6 +327,20 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
     list.child(row().w_full().flex_wrap().gap(10.0).items_center().child(submit).children(decline(s, request, route, busy, k)).child(spacer()).child(pager_hint(k)))
 }
 
+fn answer_button(s: &App, request: &OpenRequest, q: &feed::catalog::RequestQuestion, route: &Route, busy: bool, send: std::rc::Rc<dyn Fn(&mut App, String)>, k: &Kit) -> El {
+    let ready = !busy && super::secret::has_words(s, request, 0, q);
+    let button = crate::ui::send_button(Button::new(if route.sending(s, &request.id) { "Sending…" } else { "Send" }).icon(&icons::ARROW_UP), ready, k).build(k).key("answer-send");
+    if !ready {
+        return button;
+    }
+    let (asked, q) = (request.clone(), q.clone());
+    button.on_press(move |s: &mut App| {
+        if let Some(words) = super::secret::words(s, &asked, 0, &q) {
+            send(s, words);
+        }
+    })
+}
+
 fn decline(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Kit) -> Option<El> {
     if request.kind == "ask" {
         let Route::Session(session) = route else { return None };
@@ -540,8 +554,10 @@ fn request_body_plain(s: &App, request: &OpenRequest, route: Route, busy: bool, 
     c = c.child(col().w_full().gap(6.0).pt(4.0).children(request_choices(request).into_iter().enumerate().map(|(i, choice)| choice_el(i, choice, busy, &route, k))));
     if let Some(q) = question.filter(|_| !request.options_only) {
         let (id, to, asked) = (request.id.clone(), route.clone(), q.question.clone());
-        let send = move |s: &mut App, words: String| to.answer(s, &id, Response::picks(Vec::new(), [(asked.clone(), words)].into_iter().collect()));
-        c = c.child(super::secret::answer_box(s, request, 0, q, "Or answer in your own words, then press Return", if busy { None } else { Some(Box::new(send)) }, k)).child(row().gap(10.0).items_center().children(decline(s, request, &route, busy, k)).child(spacer()).child(pager_hint(k)));
+        let send: std::rc::Rc<dyn Fn(&mut App, String)> = std::rc::Rc::new(move |s: &mut App, words: String| to.answer(s, &id, Response::picks(Vec::new(), [(asked.clone(), words)].into_iter().collect())));
+        let button = (q.is_secret() || q.options.is_empty()).then(|| answer_button(s, request, q, &route, busy, send.clone(), k));
+        let submit: Option<Submit> = (!busy).then(|| Box::new(move |s: &mut App, words: String| send(s, words)) as Submit);
+        c = c.child(super::secret::answer_box(s, request, 0, q, "Or answer in your own words, then press Return", submit, k)).child(row().gap(10.0).items_center().children(button).children(decline(s, request, &route, busy, k)).child(spacer()).child(pager_hint(k)));
     } else if replying {
         c = c.child(reply_box(s, request, &route, busy, k));
     }
