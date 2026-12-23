@@ -94,7 +94,9 @@ A simulator cannot run the TestFlight build, so build both versions for the simu
 
 ```sh
 # The Rust app. FAKETEAMID is the placeholder Xcode uses without a team; both apps need the same one to share a pairing.
-APPLE_TEAM_ID=FAKETEAMID scripts/iphone-app.sh bundle simulator /path/to/Agenthail.app v0.0.0 1
+# Debug assertions let this build pair with a scratch computer on this Mac; a release never has them.
+APPLE_TEAM_ID=FAKETEAMID CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true \
+  scripts/iphone-app.sh bundle simulator /path/to/Agenthail.app v0.0.0 1
 codesign --force --sign - /path/to/Agenthail.app
 # The Swift app, left in /path/to/dd/Build/Products/Debug-iphonesimulator/Agenthail.app.
 xcodebuild build -project native/Agenthail.xcodeproj -scheme AgenthailIOS -configuration Debug \
