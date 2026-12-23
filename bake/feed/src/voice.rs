@@ -28,6 +28,8 @@ pub use log::{Said, Transcript};
 
 pub const PROTOCOL: i64 = 1;
 pub const HEARTBEAT_SECS: f64 = 10.0;
+const HEARTBEAT_RETRY_SECS: f64 = 2.0;
+const HEARTBEAT_ANSWER: std::time::Duration = std::time::Duration::from_secs(8);
 pub const HEARTBEAT_GRACE_SECS: f64 = 30.0;
 pub const RECOVERY_SECS: f64 = 10.0;
 #[cfg(not(target_os = "ios"))]
@@ -392,7 +394,8 @@ impl Client {
 
     pub fn voice(&self, action: &Action) -> Result<State, Failure> {
         let body = serde_json::to_value(action).map_err(|e| Failure::from(e.to_string()))?;
-        let value = self.post_json("/api/v1/voice", body).map_err(|e| match e.status {
+        let hasty = (action.action == "heartbeat").then(|| self.timed(HEARTBEAT_ANSWER));
+        let value = hasty.as_ref().unwrap_or(self).post_json("/api/v1/voice", body).map_err(|e| match e.status {
             0 => Failure::from(e.message),
             status => Failure { message: failure(status, &e.reply.to_string()), host: crate::reply::parse(e.reply["state"].clone()).ok() },
         })?;
@@ -522,6 +525,7 @@ pub struct Call {
     next_refresh: f64,
     beat_due: Option<f64>,
     beating: Option<String>,
+    beat_sent: f64,
     last_beat: f64,
     requested: Option<String>,
     transfer_from: Option<(u64, String)>,
@@ -725,6 +729,7 @@ impl Call {
         if let (Some(due), Some(id)) = (self.beat_due, self.attempt.clone()) {
             if now >= due && self.beating.is_none() {
                 self.beating = Some(id.clone());
+                self.beat_sent = now;
                 self.fetch(Req::Heartbeat(id.clone()), Some(Action::new("heartbeat").attempt(&id)));
             }
         }
@@ -1217,7 +1222,7 @@ impl Call {
                     self.beating = None;
                 }
                 if current && self.attempt.as_deref() == Some(id.as_str()) {
-                    self.beat_due = Some(now + HEARTBEAT_SECS);
+                    self.beat_due = Some(if result.is_ok() { now.max(self.beat_sent + HEARTBEAT_SECS) } else { now + HEARTBEAT_RETRY_SECS });
                     match result {
                         Ok(next) => {
                             self.last_beat = now;

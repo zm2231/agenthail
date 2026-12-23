@@ -82,10 +82,12 @@ struct Computer {
     stops: usize,
     beats: Vec<f64>,
     heard_muted: Vec<bool>,
+    asked: Vec<String>,
 }
 
 impl Computer {
     fn answer(&mut self, job: &Job, now: f64) -> Option<Result<State, Failure>> {
+        self.asked.push(job.action.as_ref().map_or("read".into(), |a| a.action.clone()));
         match self.reach {
             Reach::Up => {}
             Reach::Refused => return Some(Err("connection refused".into())),
@@ -122,7 +124,8 @@ struct Rig {
 
 impl Rig {
     fn new(phone: Phone) -> Rig {
-        let line = Line::new("", "Desk", "desk", Trail::default(), phone);
+        let mut line = Line::new("", "Desk", "desk", Trail::default(), phone);
+        line.show(true);
         let mut rig = Rig { line, computer: Computer { phase: "ready".into(), ..Computer::default() }, now: 0.0, timer: true };
         rig.run(1.0);
         rig
@@ -160,10 +163,7 @@ impl Rig {
     }
 
     fn away(&mut self) {
-        self.line.act(|call| {
-            call.visible = false;
-            Vec::new()
-        });
+        self.line.show(false);
     }
 
     fn say(&mut self, kind: &str, value: &str) {
@@ -211,11 +211,13 @@ fn every_way_a_call_ends_turns_off_the_audio_and_the_timer() {
             assert!(!rig.line.device.finishing, "{name}: the app still asks iOS for time");
             assert_eq!(rig.line.call.attempt(), None, "{name}");
             assert_eq!(rig.line.call.trail.last().unwrap().cause.as_deref(), Some(cause), "{name}");
-            rig.away();
-            rig.computer.beats.clear();
+            rig.computer.asked.clear();
             rig.run(60.0);
-            assert!(!rig.timer, "{name}: the timer still runs with no call and the app away");
-            assert!(rig.computer.beats.is_empty(), "{name}: a heartbeat after the end");
+            assert!(rig.computer.asked.iter().all(|asked| asked == "read"), "{name}: {:?}", rig.computer.asked);
+            assert_eq!(rig.timer, !away, "{name}: only a call screen that is open reads the computer's state");
+            rig.away();
+            rig.run(60.0);
+            assert!(!rig.timer, "{name}: the timer still runs with no call and no call screen");
         }
     }
 }

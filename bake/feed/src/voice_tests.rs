@@ -210,8 +210,8 @@ fn heartbeats_run_every_ten_seconds_and_a_stalled_host_ends_the_call_at_the_dead
     let first = beat(&call.tick(0.0)).unwrap();
     assert!(beat(&call.tick(0.5)).is_none(), "one heartbeat at a time");
     call.reply(first, Ok(state(json!({"phase": "negotiating", "attemptId": id}))), 0.5);
-    assert!(beat(&call.tick(10.0)).is_none());
-    let stalled = beat(&call.tick(10.5));
+    assert!(beat(&call.tick(9.9)).is_none());
+    let stalled = beat(&call.tick(10.0));
     assert!(stalled.is_some());
     assert!(!call.tick(30.4).contains(&Effect::PeerEnd));
     let after = call.tick(30.6);
@@ -228,7 +228,8 @@ fn failed_heartbeats_inside_the_grace_keep_the_call() {
     let id = started(&mut call, 0.0);
     let first = beat(&call.tick(0.0)).unwrap();
     call.reply(first, Err("connection refused".into()), 5.0);
-    let second = beat(&call.tick(15.0)).unwrap();
+    assert!(beat(&call.tick(6.9)).is_none(), "a refused heartbeat isn't repeated at once");
+    let second = beat(&call.tick(7.0)).expect("it is tried again well inside the grace");
     assert_eq!(second.req, Req::Heartbeat(id.clone()));
     call.reply(second, Ok(state(json!({"phase": "negotiating", "attemptId": id}))), 15.0);
     assert!(!call.tick(40.0).contains(&Effect::PeerEnd), "a heartbeat that landed restarts the grace");

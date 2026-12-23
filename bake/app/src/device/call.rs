@@ -113,6 +113,11 @@ pub fn act(action: impl FnOnce(&mut Call) -> Vec<Effect>) {
     turn();
 }
 
+pub fn show(shown: bool) {
+    RUNNING.with_borrow_mut(|running| running.iter_mut().for_each(|running| running.line.show(shown)));
+    turn();
+}
+
 pub fn read<R>(look: impl FnOnce(&Line<Handset>) -> R) -> Option<R> {
     RUNNING.with_borrow(|running| running.as_ref().map(|r| look(&r.line)))
 }
