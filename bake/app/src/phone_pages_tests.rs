@@ -350,7 +350,7 @@ fn mac_chat_shot() {
     let Some(mut shots) = Shots::new() else { return };
     for (look, dark) in [("dark", true), ("light", false)] {
         for (size, name) in [((1440.0, 900.0), "wide"), (crate::shell::onscreen::MIN_SIZE, "narrowest")] {
-            for (kind, tag) in [(Chat::Long, "long"), (Chat::FailedSend, "failed-send"), (Chat::Photo, "photo"), (Chat::Agents, "agents")] {
+            for (kind, tag) in [(Chat::Long, "long"), (Chat::FailedSend, "failed-send"), (Chat::Photo, "photo"), (Chat::Agents, "agents"), (Chat::File, "file")] {
                 let dir = Dir::new("mac-chat");
                 let mut rt = chat_open_at(&dir, size, |_| {}, 0.0, Data::Busy, dark, "a", kind);
                 shots.take(&mut rt, size, &format!("mac-chat-{tag}-{name}-{look}"));
