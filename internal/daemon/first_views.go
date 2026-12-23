@@ -26,6 +26,8 @@ func (d *Daemon) buildFirstViews(ctx context.Context) <-chan struct{} {
 		defer close(done)
 		if _, err := d.awaitDashboardBuild(waitCtx, dashboard, dashboardBuildKey{}); err != nil {
 			d.log.Printf("first overview: %s", err)
+		} else {
+			d.log.Printf("first overview: built after %s", time.Since(started).Round(time.Millisecond))
 		}
 		d.warmRestoredPages(lifetime)
 	})

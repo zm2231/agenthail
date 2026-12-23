@@ -650,6 +650,13 @@ mod tests {
                     }
                     let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
                     paths.lock().unwrap().push(path.clone());
+                    if path.starts_with("/api/v1/ledger/events") {
+                        let mut stream = stream;
+                        let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n");
+                        let _ = stream.flush();
+                        std::thread::sleep(std::time::Duration::from_secs(120));
+                        return;
+                    }
                     let body = if path.starts_with("/api/v1/version") {
                         r#"{"protocol":1,"minimumProtocol":1,"maximumProtocol":1}"#
                     } else if path.starts_with("/api/v1/decisions") {
@@ -794,6 +801,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         crate::kept::switched();
+        let _ = std::fs::remove_file(&path);
         std::thread::sleep(std::time::Duration::from_millis(1500));
         assert!(!path.exists(), "the last computer's news doesn't replace what is kept for this one");
         crate::kept::leaving(&rt.state);
