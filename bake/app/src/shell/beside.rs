@@ -5,7 +5,7 @@ use std::rc::Rc;
 use agenthail_ui::form;
 use agenthail_ui::nav::{ProjectView, Route};
 use agenthail_ui::wake::{self, Window};
-use rune::{Drag, El, Phase, ScrollPos, Tx, col, el};
+use rune::{Drag, El, Phase, ScrollPos, Tx, col, el, row};
 
 use crate::App;
 
@@ -36,11 +36,11 @@ pub fn scrolls_headed(list: &str, scroller: El, inset: f32) -> El {
     wide::<App>(list, None, scroller, inset, Starts::Beside)
 }
 
-pub fn scrolls_rows(list: &str, rows: Option<&str>, scroller: El, inset: f32) -> El {
+pub fn scrolls_rows(list: &str, rows: Option<super::keep::Rows>, scroller: El, inset: f32) -> El {
     wide::<App>(list, rows, scroller, inset, Starts::Beside)
 }
 
-pub fn scrolls_in<S: super::keep::Screen + 'static>(list: &str, rows: Option<&str>, scroller: El, inset: f32) -> El {
+pub fn scrolls_in<S: super::keep::Screen + 'static>(list: &str, rows: Option<super::keep::Rows>, scroller: El, inset: f32) -> El {
     wide::<S>(list, rows, scroller, inset, Starts::Below)
 }
 
@@ -50,7 +50,7 @@ enum Starts {
     Beside,
 }
 
-fn wide<S: super::keep::Screen + 'static>(list: &str, rows: Option<&str>, scroller: El, inset: f32, starts: Starts) -> El {
+fn wide<S: super::keep::Screen + 'static>(list: &str, rows: Option<super::keep::Rows>, scroller: El, inset: f32, starts: Starts) -> El {
     if !form::touch() {
         return scroller.key(list.to_string());
     }
@@ -72,6 +72,14 @@ pub fn head(list: &str, above: f32, block: El) -> El {
     }
     let left = if form::beside_clock() > 0.0 { (under_clock(list) - above).max(0.0) } else { 0.0 };
     col().key("beside-clock").w_full().shrink_by(0.0).min_h(left).pr(form::beside_clock()).child(block)
+}
+
+pub fn starts_below(key: &str, block: El) -> El {
+    let block = block.key(key.to_string());
+    match form::beside_clock() {
+        0.0 => block,
+        clock => block.w(form::column() + clock).shrink_by(0.0).pt(under_clock(key)),
+    }
 }
 
 fn under_clock(list: &str) -> f32 {
@@ -199,12 +207,14 @@ pub fn strip<S: Slides + 'static>(key: &str, wide: f32, under: impl Fn(&S) -> Op
 }
 
 const BAND_FADE: f32 = 24.0;
+const AROUND: f32 = agenthail_ui::theme::space::S16;
+const SIDE_FADE: f32 = agenthail_ui::theme::space::S16;
 const ROOM_LEAST: f32 = 200.0;
 
 pub fn clock_cover<S: Slides + 'static>(list: Option<Under>, top: f32, ground: rune::Color, k: &rune_kit::Kit) -> Option<El> {
     let clock = form::beside_clock();
     let tall = form::clock_bottom() - top;
-    let Some(under @ Under::List(_)) = list else { return None };
+    let Some(under @ Under::List(_)) = list.filter(|under| *under != Under::List(crate::ui::session::DIFF_SCROLL.into())) else { return None };
     let chat = matches!(&under, Under::List(list) if list.starts_with("transcript-"));
     let soft = if chat { k.text(agenthail_ui::theme::BODY).line_px() } else { agenthail_ui::theme::space::S8 };
     if clock <= 0.0 || tall <= 0.0 {
@@ -212,7 +222,9 @@ pub fn clock_cover<S: Slides + 'static>(list: Option<Under>, top: f32, ground: r
     }
     let solid = strip("clock-band", clock, move |_: &S| Some(under.clone())).h(tall).fill(ground);
     let fade = el().key("clock-band-fade").w(clock).h(soft).linear_gradient(std::f32::consts::PI, vec![(0.0, ground), (1.0, rune::Color { a: 0.0, ..ground })]);
-    Some(col().pin(None, Some(0.0), Some(0.0), None).a11y_hidden().child(solid).child(fade))
+    let cover = col().child(solid).child(fade);
+    let side = (!chat).then(|| el().key("clock-band-side").w(SIDE_FADE).h(tall).linear_gradient(std::f32::consts::FRAC_PI_2, vec![(0.0, rune::Color { a: 0.0, ..ground }), (1.0, ground)]));
+    Some(row().pin(None, Some(0.0), Some(0.0), None).a11y_hidden().children(side).child(cover))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -249,7 +261,7 @@ fn inside(path: &str, list: &str, key: &str) -> String {
 fn typing<S: 'static>(window: Window, tx: &mut Tx) {
     let shape = form::shape();
     let field = (form::touch() && shape.keyboard > 0.0 && tx.text_focused()).then(|| tx.focused_path().map(str::to_string)).flatten();
-    let list = field.as_ref().and_then(|path| AT.with_borrow(|lists| lists.keys().find(|list| path.split('/').any(|part| part == list.as_str())).cloned()));
+    let list = field.as_ref().and_then(|path| AT.with_borrow(|lists| path.split('/').rev().find(|part| lists.contains_key(*part)).map(str::to_string)));
     let field = field.zip(list.as_ref()).zip(tx.focused()).map(|((path, list), key)| inside(&path, list, key));
     let (Some(field), Some(list)) = (field, list) else {
         SHOWN.with_borrow_mut(|shown| shown[window as usize] = None);
@@ -270,6 +282,8 @@ fn typing<S: 'static>(window: Window, tx: &mut Tx) {
         let from = if by_clock { form::clock_bottom().max(view[1]) } else { view[1] };
         let to = (view[1] + view[3]).min(shape.size.1 - shape.keyboard);
         let [_, y, _, h] = if rect[3] <= to - from { rect } else { caret.unwrap_or(rect) };
+        let clear = ((to - from - h) / 2.0).clamp(0.0, AROUND);
+        let (from, to) = (from + clear, to - clear);
         let by = if y < from { y - from } else { (y + h - to).max(0.0).min(y - from) };
         if by.abs() > 0.5 {
             let at = AT.with_borrow(|lists| lists.get(&list).copied().unwrap_or_default());

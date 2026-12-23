@@ -854,13 +854,14 @@ fn a_finger_beside_the_clock_scrolls_the_page_and_a_tap_there_does_nothing() {
         crate::ui::panel::select(s, crate::ui::panel::CHANGES);
     });
     settle(&mut rt);
-    let [x, y, wide, tall] = rect(&rt, "changes-beside-clock");
-    assert!(x + wide == w && tall > 100.0, "the strip fills the column: {:?}", [x, y, wide, tall]);
+    let [x, y, wide, tall] = rect(&rt, "changes-panel");
+    let first = rect(&rt, "diff")[1];
+    assert!(x + wide == w && first >= form::clock_bottom() - 0.5, "the changes are full width and start below the clock: {:?}, {first}", [x, y, wide, tall]);
     let at = |rt: &Runtime<App>| rt.scroll_offset_f64("diff/scroll").unwrap().1;
     stroke(&mut rt, y + tall * 0.8, y + tall * 0.2);
     let down = at(&rt);
     assert!(down > 20.0, "the changes scroll from beside the clock: {down}");
-    stroke(&mut rt, y + tall * 0.2, y + tall * 0.8);
+    stroke(&mut rt, y + tall * 0.4, y + tall * 0.9);
     assert!(at(&rt) < down - 20.0, "and back: {down} to {}", at(&rt));
 }
 

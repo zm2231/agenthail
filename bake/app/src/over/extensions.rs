@@ -621,7 +621,13 @@ fn host_tools(s: &App, catalog: &Catalog, k: &Kit) -> Option<El> {
     Some(row().gap(6.0).items_center().child(history).child(build))
 }
 
-fn catalog_block(s: &App, catalog: &Catalog, titled: bool, k: &Kit) -> El {
+const TOP: f32 = theme::space::S24;
+
+fn beside(first: bool, e: El) -> El {
+    if first { crate::shell::beside::head("extensions", TOP, e) } else { e }
+}
+
+fn catalog_block(s: &App, catalog: &Catalog, titled: bool, first: bool, k: &Kit) -> El {
     let mut block = col().w_full().gap(10.0);
     let touch = form::touch();
     let mut head = row().w_full().gap(8.0).items_center().pt(6.0);
@@ -635,7 +641,7 @@ fn catalog_block(s: &App, catalog: &Catalog, titled: bool, k: &Kit) -> El {
         text(feed::extensions::age(at.elapsed().as_secs(), refreshing)).font(k.text(META)).color(theme::ink3()).key(format!("ext-age-{}", catalog.key()))
     });
     let tools = host_tools(s, catalog, k).map(|t| t.shrink_by(0.0));
-    block = if touch { block.child(col().w_full().child(head.children(tools)).children(age)) } else { block.child(head.children(age).children(tools)) };
+    block = if touch { block.child(beside(first, col().w_full().child(head.children(tools)).children(age))) } else { block.child(head.children(age).children(tools)) };
     if let Some(error) = &catalog.error {
         block = block.child(text(error.clone()).font(k.text(META)).color(theme::fail()).wrap().w_full());
     }
@@ -647,7 +653,7 @@ fn catalog_block(s: &App, catalog: &Catalog, titled: bool, k: &Kit) -> El {
     };
     if list.extensions.is_empty() && catalog.error.is_none() {
         let empty = if catalog.host.is_local() { "No apps installed. Apps add pages, panel tabs and Home cards. Use New app to describe one.".to_string() } else { format!("No apps on {}.", catalog.host.name) };
-        return block.child(text(empty).font(k.text(BODY)).color(theme::ink2()));
+        return block.child(text(empty).font(k.text(BODY)).color(theme::ink2()).wrap().w_full());
     }
     if list.extensions.is_empty() {
         return block;
@@ -685,23 +691,24 @@ fn reload_button(s: &App, k: &Kit) -> Option<El> {
 
 pub fn hub(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
     let k = cx.kit();
-    let mut list = col().w_full().max_w(880.0).gap(theme::space::S24).px(form::gutter(theme::space::S32)).pt(theme::space::S24).pb(theme::space::S32);
+    let mut list = col().w_full().max_w(880.0).gap(theme::space::S24).px(form::gutter(theme::space::S32)).pt(TOP).pb(theme::space::S32);
+    let mut first = true;
     let (name, reload) = ((!form::one_page()).then(|| text("Apps".to_string()).font(k.text(ui::PAGE)).color(theme::ink())), reload_button(s, &k));
     if name.is_some() || reload.is_some() {
-        list = list.child(row().w_full().items_center().children(name).child(ui::spacer()).children(reload));
+        list = list.child(beside(std::mem::take(&mut first), row().w_full().items_center().children(name).child(ui::spacer()).children(reload)));
     }
     if s.hosts.client().is_none() {
-        list = list.child(text("Fixture mode: no daemon to list apps from.".to_string()).font(k.text(BODY)).color(theme::ink2()));
+        list = list.child(beside(std::mem::take(&mut first), text("Fixture mode: no daemon to list apps from.".to_string()).font(k.text(BODY)).color(theme::ink2()).wrap().w_full()));
     }
     if let Some(error) = &s.ov.ext.hosts_error {
-        list = list.child(text(error.clone()).font(k.text(META)).color(theme::fail()).wrap().w_full());
+        list = list.child(beside(std::mem::take(&mut first), text(error.clone()).font(k.text(META)).color(theme::fail()).wrap().w_full()));
     }
     let shown = sections(s);
     let titled = shown.len() > 1 || shown.iter().any(|c| !c.host.is_local());
     for catalog in shown {
-        list = list.child(catalog_block(s, catalog, titled, &k));
+        list = list.child(catalog_block(s, catalog, titled, std::mem::take(&mut first), &k));
     }
-    let main = crate::shell::beside::scrolls("extensions", col().w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(list);
+    let main = crate::shell::beside::scrolls_headed("extensions", col().w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(list);
     let page = Page::new(main).title(crate::over::nav::title(s, &k, ui::crumb(&[("Apps", true)], &k))).actions(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, main_kit)
 }
