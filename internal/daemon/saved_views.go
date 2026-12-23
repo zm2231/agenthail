@@ -50,6 +50,7 @@ type savedPages struct {
 	served   []savedPage
 	restored map[firstPage]SessionViewSnapshot
 	warming  map[firstPage]bool
+	answered map[firstPage]int
 }
 
 func firstPageOf(request sessionViewRequest) (firstPage, bool) {
@@ -73,6 +74,7 @@ func (d *Daemon) restoreViews(dashboard *dashboardServer) {
 	path := savedViewsPath()
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
+		d.log.Printf("saved views: the last run left none; the first views wait for their builds")
 		return
 	}
 	if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, fs.ErrNotExist) {
@@ -110,7 +112,9 @@ func (d *Daemon) restoreViews(dashboard *dashboardServer) {
 	if otherCatalog {
 		d.log.Printf("saved views: some were written from another catalog; those wait for their builds")
 	}
+	overview := "no overview"
 	if saved.Overview != nil && saved.Overview.HostEpoch == epoch {
+		overview = "the overview"
 		state := *saved.Overview
 		state.Daemon = cloneDashboardDaemon(state.Daemon)
 		state.Daemon["pid"] = os.Getpid()
@@ -137,6 +141,7 @@ func (d *Daemon) restoreViews(dashboard *dashboardServer) {
 		}
 		pages.restored[page.Request] = snapshot
 	}
+	d.log.Printf("saved views: %s and %d session list(s), saved %s ago, answer until their builds are ready", overview, len(pages.restored), time.Since(saved.SavedAt).Round(time.Millisecond))
 }
 
 // saveViews writes the last built overview and first pages for the next
@@ -219,6 +224,12 @@ func (d *Daemon) restoredPage(request sessionViewRequest) (SessionViewSnapshot, 
 	pages := &d.savedPages
 	pages.Lock()
 	snapshot, ok := pages.restored[page]
+	if ok {
+		if pages.answered == nil {
+			pages.answered = map[firstPage]int{}
+		}
+		pages.answered[page]++
+	}
 	start := ok && !pages.warming[page]
 	if start {
 		pages.markWarming(page)
@@ -242,14 +253,19 @@ func (p *savedPages) markWarming(page firstPage) {
 func (d *Daemon) warmPage(ctx context.Context, page firstPage) {
 	started := time.Now()
 	_, err := d.readSessionView(ctx, page.request())
+	took := time.Since(started).Round(time.Millisecond)
 	pages := &d.savedPages
 	pages.Lock()
 	delete(pages.restored, page)
 	delete(pages.warming, page)
+	reads := pages.answered[page]
+	delete(pages.answered, page)
 	pages.Unlock()
+	outcome := "built"
 	if err != nil {
-		d.log.Printf("first %s view: %s after %s", page.Scope, err, time.Since(started).Round(time.Millisecond))
+		outcome = err.Error()
 	}
+	d.log.Printf("first %s list: %s after %s; the saved one answered %d read(s) until then", page.Scope, outcome, took, reads)
 }
 
 // warmRestoredPages builds every restored first page no request has started.
