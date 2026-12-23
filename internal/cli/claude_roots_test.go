@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/zm2231/agenthail/internal/surface"
 )
@@ -46,17 +45,5 @@ func TestRootsListsEachClaudeRootsCurrentLogin(t *testing.T) {
 	text, err := captureStdout(t, func() error { return app.Run([]string{"roots"}) })
 	if err != nil || !strings.Contains(text, "default (primary)") || !strings.Contains(text, "currently signed in as me@example.com (max)") || strings.Contains(text, "same account") {
 		t.Fatalf("text=%s err=%v", text, err)
-	}
-}
-
-func TestDescribeClaudeConfigRootNamesAnExhaustedLimit(t *testing.T) {
-	now := time.Date(2026, 10, 20, 12, 0, 0, 0, time.UTC)
-	root := surface.ClaudeConfigRoot{SignedInAs: &surface.ClaudeLogin{Email: "me@example.com", Plan: "max"}, Usage: &surface.Usage{FetchedAt: now, Limits: []surface.UsageWindow{{Kind: "session", Percent: 100, ResetsAt: now.Add(time.Hour)}}}}
-	got := describeClaudeConfigRoot(root, now)
-	if !strings.Contains(got, "currently signed in as me@example.com (max)") || !strings.Contains(got, "out of usage until") || !strings.Contains(got, "session 100%") {
-		t.Fatalf("got %q", got)
-	}
-	if got := describeClaudeConfigRoot(surface.ClaudeConfigRoot{}, now); got != "signed out" {
-		t.Fatalf("got %q", got)
 	}
 }

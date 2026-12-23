@@ -6,6 +6,8 @@ use agenthail_ui::wake;
 
 use crate::{AMBIENT_FPS, App, args, hotkey, init, instance, link, menubar, notify, on_focus, on_key, on_quit, poll, settings, shell, ui, voice};
 
+pub fn page_starts(_: f32) {}
+
 pub fn run() {
     // An installer reopens the app with MAC_APP_QUIET set, to come back behind the app in front.
     let quiet = std::env::var_os("MAC_APP_QUIET").is_some();

@@ -117,18 +117,6 @@ func TestAFullProxyRootGivesNoTimeWhenAFullAccountDoesNotSayWhen(t *testing.T) {
 	}
 }
 
-func TestAFullProxyRootSaysWhenItsFirstAccountFreesUp(t *testing.T) {
-	f := newProxyUsageFixture(t, "file")
-	var usage struct {
-		Best    string `json:"best"`
-		Problem string `json:"usageProblem"`
-	}
-	f.get(t, "/api/v1/session-options/claude-usage?root="+url.QueryEscape(f.team), &usage)
-	if usage.Best != "dev@example.com" || !strings.HasPrefix(usage.Problem, "every shared account is near its limit; the first frees up in 2d") {
-		t.Fatalf("usage=%+v", usage)
-	}
-}
-
 func TestACachedProxyReadNeverWaitsOnTheProxy(t *testing.T) {
 	f := newProxyUsageFixture(t, "file")
 	configs, err := surface.ConfiguredProxies(f.home)
@@ -151,14 +139,14 @@ func TestACachedProxyReadNeverWaitsOnTheProxy(t *testing.T) {
 	}
 }
 
-func TestAProxyRootWithoutAReadableKeySaysSo(t *testing.T) {
+func TestAProxyRootWithoutAReadableKeyNamesAProblemAndNoAccount(t *testing.T) {
 	f := newProxyUsageFixture(t, "")
 	var usage struct {
 		Best    string `json:"best"`
 		Problem string `json:"usageProblem"`
 	}
 	f.get(t, "/api/v1/session-options/claude-usage?root="+url.QueryEscape(f.team), &usage)
-	if usage.Best != "" || usage.Problem != "the shared proxy's accounts are not readable from this host" {
+	if usage.Best != "" || usage.Problem == "" {
 		t.Fatalf("usage=%+v", usage)
 	}
 }

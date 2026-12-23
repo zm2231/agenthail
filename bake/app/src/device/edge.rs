@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -9,6 +9,7 @@ const WIDTH: f64 = 16.0;
 const FLEXIBLE_HEIGHT: usize = 1 << 4;
 
 thread_local! {
+    static AT: Cell<f64> = const { Cell::new(0.0) };
     static STRIP: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
 }
 
@@ -18,6 +19,21 @@ pub fn over_web_pages() {
     STRIP.with_borrow_mut(|strip| {
         if strip.is_none() {
             *strip = unsafe { add(&page) };
+        }
+    });
+}
+
+pub fn starts(x: f64) {
+    if AT.replace(x) == x {
+        return;
+    }
+    STRIP.with_borrow(|strip| {
+        if let Some(strip) = strip {
+            unsafe {
+                let mut frame: NSRect = msg_send![&**strip, frame];
+                frame.origin.x = x;
+                let _: () = msg_send![&**strip, setFrame: frame];
+            }
         }
     });
 }
@@ -40,7 +56,7 @@ pub fn keep_in_front() {
 unsafe fn add(page: &AnyObject) -> Option<Retained<AnyObject>> {
     unsafe {
         let bounds: NSRect = msg_send![page, bounds];
-        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(WIDTH, bounds.size.height));
+        let frame = NSRect::new(NSPoint::new(AT.get(), 0.0), NSSize::new(WIDTH, bounds.size.height));
         let made: *mut AnyObject = msg_send![class!(UIView), alloc];
         let strip: Retained<AnyObject> = Retained::from_raw(msg_send![made, initWithFrame: frame])?;
         let _: () = msg_send![&*strip, setAutoresizingMask: FLEXIBLE_HEIGHT];

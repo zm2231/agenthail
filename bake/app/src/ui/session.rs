@@ -51,7 +51,7 @@ pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
                 .child(text(place.join(" · ")).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()))
                 .children(dirty.map(|d| d.ml(space::S4))),
         );
-    row()
+    let bar = row()
         .key("session-header")
         .w_full()
         .min_h(44.0)
@@ -59,11 +59,11 @@ pub(crate) fn header(s: &App, x: &Session, k: &Kit) -> El {
         .items_center()
         .px(agenthail_ui::form::gutter(space::S32))
         .py(space::S4)
-        .window_drag()
         .child(title)
         .child(focus_switch(k))
         .child(crate::over::panel::button(s, k))
-        .child(session_menu::button(x, k))
+        .child(session_menu::button(x, k));
+    if agenthail_ui::form::touch() { bar } else { bar.window_drag() }
 }
 
 pub(crate) fn title(s: &App, x: &Session, k: &Kit) -> El {

@@ -284,10 +284,10 @@ func TestNoGetRouteOnTheDashboardOrAnExtensionPortChangesAnything(t *testing.T) 
 	paths := getPaths(patterns, map[string]string{"id": "fixture", "rev": rev, "action": "state", "path...": "assets/app.css"})
 
 	time.Sleep(time.Second)
+	before := readDaemonState(t, f)
 	for _, base := range []string{f.server.URL, page} {
 		for _, path := range paths {
 			for _, auth := range []string{"cookie", "bearer"} {
-				before := readDaemonState(t, f)
 				ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 				request, _ := http.NewRequestWithContext(ctx, http.MethodGet, base+path, nil)
 				if auth == "cookie" {
@@ -300,9 +300,11 @@ func TestNoGetRouteOnTheDashboardOrAnExtensionPortChangesAnything(t *testing.T) 
 					response.Body.Close()
 				}
 				cancel()
-				if changed := before.changes(readDaemonState(t, f)); len(changed) > 0 {
+				after := readDaemonState(t, f)
+				if changed := before.changes(after); len(changed) > 0 {
 					t.Errorf("GET %s%s with the %s %s", base, path, auth, strings.Join(changed, ", "))
 				}
+				before = after
 			}
 		}
 	}
