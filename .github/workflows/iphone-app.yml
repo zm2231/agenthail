@@ -62,7 +62,7 @@ jobs:
   archive:
     needs: changes
     if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.iphone == 'true' || needs.changes.outputs.full == 'true') }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     env:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -81,7 +81,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: bake/app -> target
-          shared-key: iphone-app
+          shared-key: iphone-app-xcode-27
       - name: Build the app for iPhone and iPad
         run: scripts/iphone-app.sh bundle device "$RUNNER_TEMP/Agenthail.app" "$VERSION" "$GITHUB_RUN_NUMBER"
       - name: Package this build's symbols
@@ -133,7 +133,7 @@ jobs:
       fail-fast: false
       matrix:
         device: [iPhone, iPad]
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
@@ -147,7 +147,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: bake/app -> target
-          shared-key: iphone-app-simulator
+          shared-key: iphone-app-simulator-xcode-27
           save-if: ${{ matrix.device == 'iPhone' }}
       - name: Build the app for the simulator
         run: scripts/iphone-app.sh bundle simulator "$RUNNER_TEMP/Agenthail.app" v0.0.0 1

@@ -18,6 +18,14 @@ same() {
 	[ "$2" = "$3" ] || fail "$1 is '$2', expected '$3'"
 }
 
+built_for_ios_27() {
+	local bundle="$1" binary="$2" name linked
+	name="$(value "$bundle/Info.plist" DTSDKName)"
+	[[ "$name" =~ ^iphoneos([0-9]+)(\.[0-9]+)*$ ]] && [ "${BASH_REMATCH[1]}" -ge 27 ] || fail "$(basename "$bundle") names the SDK '$name', expected iphoneos27 or later"
+	linked="$(xcrun vtool -show-build "$binary" | awk '$1 == "sdk" {print $2}')"
+	[[ "$linked" =~ ^([0-9]+)(\.[0-9]+)*$ ]] && [ "${BASH_REMATCH[1]}" -ge 27 ] || fail "$(basename "$binary") is linked with the iOS SDK '$linked', expected 27 or later"
+}
+
 target_dir() { printf '%s\n' "${CARGO_TARGET_DIR:-$ROOT/bake/app/target}"; }
 
 triple() {
@@ -263,6 +271,7 @@ verify() {
 	[ -n "$(value "$plist" NSCameraUsageDescription)" ] || fail "the camera text is missing"
 	"$ROOT/scripts/ios-release-plist-check.sh" "$app"
 	same "the binary's platform" "$(xcrun vtool -show-build "$app/Agenthail" | awk '$1 == "platform" {print $2}')" IOS
+	built_for_ios_27 "$app" "$app/Agenthail"
 	codesign --verify --deep --strict "$app"
 	signed_as "$app" "$ROOT/bake/app/ios/Agenthail.entitlements" "$inspect" || fail "the signed entitlements aren't exactly the app's own"
 	service="$app/PlugIns/$SERVICE.appex"
@@ -276,6 +285,7 @@ verify() {
 	[ "$(value "$plist" AgenthailKeychainGroup)" = "$shared" ] || fail "the notification service's Keychain group isn't the shared one"
 	"$ROOT/scripts/ios-release-plist-check.sh" "$service"
 	same "the notification service's platform" "$(xcrun vtool -show-build "$service/$SERVICE" | awk '$1 == "platform" {print $2}')" IOS
+	built_for_ios_27 "$service" "$service/$SERVICE"
 	signed_as "$service" "$SERVICE_SOURCES/NotificationService.entitlements" "$inspect" || fail "the signed entitlements aren't exactly the notification service's own"
 	cmp -s "$ROOT/bake/app/ios/PrivacyInfo.xcprivacy" "$app/PrivacyInfo.xcprivacy" || fail "the privacy manifest is missing or changed"
 	[ -s "$app/Assets.car" ] || fail "the icon assets are missing"
