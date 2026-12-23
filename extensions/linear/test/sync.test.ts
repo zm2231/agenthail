@@ -413,7 +413,7 @@ test("a ledger whose pages outgrow the tool result cap is read in smaller pages 
   assert.ok(env.ledger.reads.some((limit) => limit < 25), "no page was asked for again smaller");
 
   env.ledger.add("Too big to read", { description: "x".repeat(20000) });
-  await assert.rejects(syncProject(env.deps, env.ledger.key, { poll: false }), new RegExp(`the ledger item after ${last.id} in .* does not fit in one read`));
+  await assert.rejects(syncProject(env.deps, env.ledger.key, { poll: false }), /the next changed ledger item in .* does not fit in one read/);
 });
 
 test("a ledger change alone does not ask Linear anything", async () => {

@@ -18,6 +18,7 @@ type mcpLedgerInput struct {
 	Context int    `json:"context,omitempty" jsonschema:"words: also this many turns before and after it, 0 to 5, read on the capturing host"`
 	Limit   int    `json:"limit,omitempty" jsonschema:"entries per page, 1 to 100 (ready: 1 to 50); default 25"`
 	Cursor  string `json:"cursor,omitempty" jsonschema:"nextCursor from a previous call"`
+	Since   string `json:"since,omitempty" jsonschema:"work: the version a previous read gave, for only the items that changed since it"`
 	Project string `json:"project,omitempty" jsonschema:"a project by name or id, as agenthail_projects lists them; yours by default, required when you are in none"`
 }
 
@@ -35,7 +36,7 @@ func (d *Daemon) mcpLedgerRead(_ context.Context, caller *mcpCaller, input mcpLe
 	if input.View == "status" && input.ID == "" {
 		input.ID = caller.session.ID
 	}
-	result, err := d.ledgerRead(key, ledger.ReadRequest{View: input.View, ID: input.ID, Limit: input.Limit, Cursor: input.Cursor, Budget: mcpPageBudget})
+	result, err := d.ledgerRead(key, ledger.ReadRequest{View: input.View, ID: input.ID, Limit: input.Limit, Cursor: input.Cursor, Since: input.Since, Budget: mcpPageBudget})
 	var refusal *ledger.Refusal
 	var missing *ledger.NotFound
 	switch {
