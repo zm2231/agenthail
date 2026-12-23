@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -62,9 +63,26 @@ func (s sharedLedger) head(t *testing.T) int64 {
 	return head
 }
 
+// whileNotSyncing keeps the background sync, which any write on the paired host wakes, from seeing fn half done.
+func (s sharedLedger) whileNotSyncing(fn func()) {
+	s.host.ledgerMu.Lock()
+	defer s.host.ledgerMu.Unlock()
+	fn()
+}
+
 // restoreOwner leaves the owner as a backup taken when its log ended at head: its newer events are gone and their
-// positions are given out again.
-func (s sharedLedger) restoreOwner(t *testing.T, head int64) {
+// positions are given out again. The paired host sees nothing of it before then has run.
+func (s sharedLedger) restoreOwner(t *testing.T, head int64, then ...func()) {
+	t.Helper()
+	s.whileNotSyncing(func() {
+		s.rewindOwner(t, head)
+		for _, fn := range then {
+			fn()
+		}
+	})
+}
+
+func (s sharedLedger) rewindOwner(t *testing.T, head int64) {
 	t.Helper()
 	// Event times have whole seconds, and what follows a restore is later than what it lost.
 	time.Sleep(1100 * time.Millisecond)
@@ -143,10 +161,11 @@ func TestAPairedHostFollowsAnOwnerRestoredFromABackup(t *testing.T) {
 	s.sync(t)
 	sameLedgerOnBothHosts(t, widgetKey, s.mac, s.owner)
 
-	s.restoreOwner(t, backup)
-	if id := s.add(t, s.owner, "remote-a", "made after the restore"); id != lost {
-		t.Fatalf("the owner gave the new item %s, want the lost item's id %s", id, lost)
-	}
+	s.restoreOwner(t, backup, func() {
+		if id := s.add(t, s.owner, "remote-a", "made after the restore"); id != lost {
+			t.Fatalf("the owner gave the new item %s, want the lost item's id %s", id, lost)
+		}
+	})
 	s.sync(t)
 	sameLedgerOnBothHosts(t, widgetKey, s.mac, s.owner)
 	if title := s.itemTitle(t, s.mac, lost); title != "made after the restore" {
@@ -191,8 +210,7 @@ func TestAnUnsentCommentOnALostItemDoesNotLandOnTheItemThatTookItsID(t *testing.
 	if _, err := s.mac.daemon.ledgerStore().AppendEvent(ledger.Event{ProjectKey: widgetKey, Type: ledger.EventWorkComment, Payload: []byte(payload), ActorSessionID: "local-a"}); err != nil {
 		t.Fatal(err)
 	}
-	s.restoreOwner(t, backup)
-	s.add(t, s.owner, "remote-a", "made after the restore")
+	s.restoreOwner(t, backup, func() { s.add(t, s.owner, "remote-a", "made after the restore") })
 	s.owner.gate.proxyDown.Store(false)
 	testkit.Eventually(t, "the paired host to follow the restored owner", 20*time.Second, func() bool {
 		s.sync(t)
@@ -303,15 +321,87 @@ func TestALedgerWhoseOwnerLostTooMuchStopsAndKeepsEverything(t *testing.T) {
 	}
 }
 
+func TestLogsThatAgreeAgainByTheTimeTheyAreReadTellNobody(t *testing.T) {
+	s := shareLedger(t)
+	head := s.head(t)
+	changed := `UPDATE ledger_events SET created_at='2026-01-02T03:04:05Z' WHERE project_key=? AND `
+	read := func(r *http.Request) {
+		if r.URL.Query().Get("after") != strconv.FormatInt(head-1, 10) {
+			return
+		}
+		s.owner.gate.beforeLedgerRead.Store(nil)
+		if _, err := s.mac.reg.WriteDB().Exec(changed+`owner_seq=?`, widgetKey, head); err != nil {
+			t.Error(err)
+		}
+	}
+	s.owner.gate.beforeLedgerRead.Store(&read)
+	if _, err := s.owner.reg.WriteDB().Exec(changed+`seq=?`, widgetKey, head); err != nil {
+		t.Fatal(err)
+	}
+	s.sync(t)
+	if s.owner.gate.beforeLedgerRead.Load() != nil {
+		t.Fatal("this host never read the owner's events to explain the difference")
+	}
+	if view := syncViewOf(t, s.mac); view.Held != "" || view.Stopped != "" {
+		t.Fatalf("sync status: %+v", view)
+	}
+	s.sync(t)
+	sameLedgerOnBothHosts(t, widgetKey, s.mac, s.owner)
+	if view := syncViewOf(t, s.mac); view.Log != "match" {
+		t.Fatalf("sync status: %+v", view)
+	}
+	if told := s.leadTold(t); len(told) != 0 {
+		t.Fatalf("the lead was told %q", told)
+	}
+}
+
+func TestTheLeadHearsOfAStopAfterAHoldAtTheSamePosition(t *testing.T) {
+	s := shareLedger(t)
+	if _, err := s.owner.reg.WriteDB().Exec(`UPDATE ledger_events SET ref='changed' WHERE project_key=? AND seq=3`, widgetKey); err != nil {
+		t.Fatal(err)
+	}
+	s.sync(t)
+	if view := syncViewOf(t, s.mac); view.Held == "" || view.FirstDiff != 3 {
+		t.Fatalf("sync status: %+v", view)
+	}
+	s.restoreOwner(t, 2)
+	s.sync(t)
+	if view := syncViewOf(t, s.mac); view.Stopped == "" || view.FirstDiff != 3 {
+		t.Fatalf("sync status: %+v", view)
+	}
+	s.forgetState(t)
+	testkit.Eventually(t, "the restarted daemon to find the stop again", 20*time.Second, func() bool { s.sync(t); return syncViewOf(t, s.mac).Stopped != "" })
+	if told := s.leadTold(t); len(told) != 2 || !strings.Contains(told[0], "sends nothing") || !strings.Contains(told[1], "are refused here") {
+		t.Fatalf("the lead was told %q", told)
+	}
+}
+
+func TestAnOwnerEventThisHostPulledPastButLacksIsReported(t *testing.T) {
+	s := shareLedger(t)
+	if _, err := s.mac.reg.WriteDB().Exec(`DELETE FROM ledger_events WHERE project_key=? AND owner_seq=?`, widgetKey, s.head(t)-1); err != nil {
+		t.Fatal(err)
+	}
+	s.mac.daemon.ledgerStore().Forget(widgetKey)
+	s.sync(t)
+	if view := syncViewOf(t, s.mac); !strings.Contains(view.Held, "holds events this host lacks") {
+		t.Fatalf("sync status: %+v", view)
+	}
+	if told := s.leadTold(t); len(told) != 1 {
+		t.Fatalf("the lead was told %q", told)
+	}
+}
+
 func ageLastEvent(t *testing.T, s sharedLedger) {
 	t.Helper()
 	head := s.head(t)
 	old := time.Now().Add(-8 * 24 * time.Hour).UTC().Format("2006-01-02T15:04:05Z")
-	for node, column := range map[*federationNode]string{s.owner: "seq", s.mac: "owner_seq"} {
-		if _, err := node.reg.WriteDB().Exec(`UPDATE ledger_events SET created_at=? WHERE project_key=? AND `+column+`=?`, old, widgetKey, head); err != nil {
-			t.Fatal(err)
+	s.whileNotSyncing(func() {
+		for node, column := range map[*federationNode]string{s.owner: "seq", s.mac: "owner_seq"} {
+			if _, err := node.reg.WriteDB().Exec(`UPDATE ledger_events SET created_at=? WHERE project_key=? AND `+column+`=?`, old, widgetKey, head); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
+	})
 }
 
 func TestThePersonTakesTheVersionOfAnOwnerThatLostTooMuch(t *testing.T) {
@@ -365,18 +455,20 @@ func TestARepairCutShortBeforeTheLogChangedRunsAgainWithTheSameFile(t *testing.T
 	s := shareLedger(t)
 	backup := s.head(t)
 	s.add(t, s.mac, "local-a", "made after the backup")
-	s.restoreOwner(t, backup)
-	found, err := s.mac.daemon.ledgerDivergence(context.Background(), s.host, widgetKey, backup+1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.mac.daemon.writeLedgerSetAside(widgetKey, s.host, found.Repair()); err != nil {
-		t.Fatal(err)
-	}
-	left := ledgerFiles(t, s.mac)
-	if view := syncViewOf(t, s.mac); len(left) != 1 || len(view.SetAside) != 0 {
-		t.Fatalf("files %v, status %+v before the log changed", left, view)
-	}
+	var left []string
+	s.restoreOwner(t, backup, func() {
+		found, err := s.mac.daemon.ledgerDivergence(context.Background(), s.host, widgetKey, backup+1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.mac.daemon.writeLedgerSetAside(widgetKey, s.host, found.Repair()); err != nil {
+			t.Fatal(err)
+		}
+		left = ledgerFiles(t, s.mac)
+		if view := syncViewOf(t, s.mac); len(left) != 1 || len(view.SetAside) != 0 {
+			t.Fatalf("files %v, status %+v before the log changed", left, view)
+		}
+	})
 	s.forgetState(t)
 	testkit.Eventually(t, "the restarted daemon to finish the repair", 20*time.Second, func() bool {
 		s.sync(t)

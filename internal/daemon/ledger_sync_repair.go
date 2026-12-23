@@ -30,6 +30,8 @@ func (e ledgerStopped) Error() string { return e.message }
 
 var errLedgerRepairOvertaken = errors.New("the logs changed while a repair was being prepared, so nothing was changed; the next sync tries again")
 
+var ledgerAcceptOvertaken = actionFailed(http.StatusConflict, "changed", "The logs changed since you were asked, so nothing was changed. Run the command again.")
+
 func (d *Daemon) settleLedgerLog(ctx context.Context, host *pairedHost, key string, owner *ledger.LogDigest, head int64, prefixKnown, repaired bool) (again bool, err error) {
 	check := d.checkLedgerLog(ctx, host, key, owner, head, prefixKnown)
 	if check.Differs && check.Error == "" && check.Stopped == "" && check.Held == "" {
@@ -61,6 +63,9 @@ func (d *Daemon) resolveLedgerDifference(ctx context.Context, host *pairedHost, 
 	found, err := d.ledgerDivergence(ctx, host, key, check.FirstDifference)
 	if err != nil {
 		return false, err
+	}
+	if found.None() {
+		return false, errLedgerRepairOvertaken
 	}
 	name := host.record.Name
 	switch reason := found.PastRepair(time.Now()); {
@@ -165,7 +170,11 @@ func (d *Daemon) tellLedgerLead(host *pairedHost, key string) {
 	}
 	check := last.Check
 	if news := check.Stopped + check.Held; news != "" {
-		tell(ledgerNoticeKey("differs", key, fmt.Sprint(check.FirstDifference), check.localAt), "[agenthail] "+news+ledgerWayOut(key, host.record.Name, check)+reusedNote(check.Reused, ""))
+		kind := "held"
+		if check.Stopped != "" {
+			kind = "stopped"
+		}
+		tell(ledgerNoticeKey(kind, key, fmt.Sprint(check.FirstDifference), check.localAt), "[agenthail] "+news+ledgerWayOut(key, host.record.Name, check)+reusedNote(check.Reused, ""))
 	}
 	if !check.Match {
 		return
@@ -334,6 +343,9 @@ func (d *Daemon) acceptLedgerOwnerLocked(ctx context.Context, host *pairedHost, 
 	if err != nil {
 		return none, ledgerHostActionError(host, err)
 	}
+	if found.None() {
+		return none, ledgerAcceptOvertaken
+	}
 	repair := found.Repair()
 	file, err := d.writeLedgerSetAside(key, host, repair)
 	if err != nil {
@@ -344,11 +356,11 @@ func (d *Daemon) acceptLedgerOwnerLocked(ctx context.Context, host *pairedHost, 
 		return result, nil
 	}
 	if request.File != file {
-		return none, actionFailed(http.StatusConflict, "changed", "The logs changed since you were asked, so nothing was changed. Run the command again.")
+		return none, ledgerAcceptOvertaken
 	}
 	if err := d.takeOwnerLedger(ctx, host, key, repair); err != nil {
 		if errors.Is(err, errLedgerRepairOvertaken) || errors.Is(err, ledger.ErrLogMoved) {
-			return none, actionFailed(http.StatusConflict, "changed", "The logs changed since you were asked, so nothing was changed. Run the command again.")
+			return none, ledgerAcceptOvertaken
 		}
 		return none, ledgerHostActionError(host, err)
 	}
