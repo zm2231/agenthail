@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::any::TypeId;
 use std::collections::HashMap;
 
 use agenthail_ui::form;
@@ -45,11 +46,12 @@ thread_local! {
     static UNDER: Cell<bool> = const { Cell::new(false) };
     static KEPT: RefCell<HashMap<String, Kept>> = RefCell::default();
     static UNREAD: RefCell<Vec<(String, String)>> = const { RefCell::new(Vec::new()) };
-    static SHOWN: RefCell<Shown> = RefCell::default();
+    static SHOWN: RefCell<HashMap<TypeId, Shown>> = RefCell::default();
 }
 
 pub fn navigating(back: bool) {
-    SHOWN.with_borrow_mut(|shown| {
+    SHOWN.with_borrow_mut(|windows| {
+        let shown = windows.entry(TypeId::of::<App>()).or_default();
         shown.visit += 1;
         shown.returned = back;
         shown.settled = false;
@@ -67,7 +69,7 @@ pub fn under<T>(draw: impl FnOnce() -> T) -> T {
 pub fn forget() {
     KEPT.with_borrow_mut(HashMap::clear);
     UNREAD.with_borrow_mut(Vec::clear);
-    SHOWN.take();
+    SHOWN.with_borrow_mut(HashMap::clear);
 }
 
 fn steady() -> form::Shape {
@@ -92,8 +94,8 @@ pub fn kept<S: Screen + 'static>(list: &str, rows: Option<&str>, scroller: El) -
     scroller
         .scroll_anchor()
         .chain_scroll_offset(move |at| watch(&watched, rows.as_deref(), at))
-        .on_mount(move |s: &mut S, tx| restore(&mounted, s.screen(), tx))
-        .chain_on_layout_tx(move |s: &mut S, _, tx| restore(&laid, s.screen(), tx))
+        .on_mount(move |s: &mut S, tx| restore(&mounted, TypeId::of::<S>(), s.screen(), tx))
+        .chain_on_layout_tx(move |s: &mut S, _, tx| restore(&laid, TypeId::of::<S>(), s.screen(), tx))
 }
 
 fn watch(list: &str, rows: Option<&str>, at: ScrollPos) {
@@ -143,8 +145,9 @@ pub fn read(tx: &mut Tx) {
     }
 }
 
-fn restore(list: &str, screen: String, tx: &mut Tx) {
-    let (visit, returned) = SHOWN.with_borrow_mut(|shown| {
+fn restore(list: &str, window: TypeId, screen: String, tx: &mut Tx) {
+    let (visit, returned) = SHOWN.with_borrow_mut(|windows| {
+        let shown = windows.entry(window).or_default();
         if shown.settled && shown.screen != screen {
             shown.visit += 1;
             shown.returned = false;

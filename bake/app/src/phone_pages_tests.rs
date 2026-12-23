@@ -39,7 +39,7 @@ impl Screen {
         }
     }
 
-    fn shape(self, rt: &mut Runtime<App>) {
+    fn shape<S: 'static>(self, rt: &mut Runtime<S>) {
         let covered = |bounds| DisplayFeature::fold(bounds, DisplayFeatureOrientation::Vertical, DisplayFeatureState::Flat).with_occlusion(rune::DisplayFeatureOcclusion::Full);
         match self {
             Screen::Cover => {
@@ -1124,7 +1124,7 @@ fn row_in_view(rt: &Runtime<App>, list: &str, key: &str) -> bool {
     rt.elements().into_iter().any(|e| !e.exiting && e.key.as_deref() == Some(key) && e.rect[1] < view[1] + view[3] - 20.0 && e.rect[1] + e.rect[3] > view[1] + 20.0)
 }
 
-fn reshape(rt: &mut Runtime<App>, to: Screen) {
+fn reshape<S: 'static>(rt: &mut Runtime<S>, to: Screen) {
     rt.set_viewport(to.size(), 1.0);
     to.shape(rt);
     for _ in 0..60 {
@@ -1373,6 +1373,51 @@ fn folding_part_way_down_a_page_keeps_the_row_at_its_top_where_it_was() {
             reshape(&mut rt, to);
             let now = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(row.as_str()) && e.path.contains(&inside)).map(|e| e.rect[1] - top(&rt));
             assert!(now.is_some_and(|now| (now - was).abs() < 30.0), "{at}: {row} stays near the top of the page: {was} -> {now:?}");
+        }
+    }
+}
+
+fn settings_over(size: (f32, f32), screen: Screen) -> Runtime<crate::settings::Prefs> {
+    let mut prefs = rune::App::new(crate::settings::app()).headless_runtime(size, rune::Env { system_dark: false, scale: 1.0 });
+    screen.shape(&mut prefs);
+    prefs.update(|s, _| crate::settings::touch::opened(s, None));
+    for _ in 0..60 {
+        prefs.frame(DT);
+    }
+    prefs
+}
+
+#[test]
+fn settings_open_over_a_chat_through_a_turn_leaves_the_chat_on_its_row() {
+    if !isolated("phone_pages::settings_open_over_a_chat_through_a_turn_leaves_the_chat_on_its_row") {
+        return;
+    }
+    form::follow_width();
+    for (from, to) in [(Screen::Phone, Screen::Sideways), (Screen::Upright, Screen::Cover)] {
+        let at = format!("{} -> {}", from.name(), to.name());
+        let dir = Dir::new("settings-over");
+        let mut rt = chat_open(&dir, from, Data::Busy, false, "a", Chat::Long);
+        rt.update(|s, _| crate::over::nav::catalog(s));
+        rt.frame(DT);
+        let (w, h) = from.size();
+        for _ in 0..3 {
+            drag(&mut rt, (w / 2.0, h * 0.3), (w / 2.0, h * 0.7), |rt| {
+                rt.frame(DT);
+            });
+        }
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+        let row = middle_row(&rt, "transcript-a", "/rows-a/").unwrap_or_else(|| panic!("{at}: a message is in the middle of the chat"));
+        let mut prefs = settings_over(from.size(), from);
+        for screen in [to, from] {
+            reshape(&mut rt, screen);
+            reshape(&mut prefs, screen);
+            for _ in 0..10 {
+                prefs.frame(DT);
+                rt.frame(DT);
+            }
+            assert!(row_in_view(&rt, "transcript-a", &row), "{at}: with Settings open, the chat keeps {row} in view on the {}", screen.name());
         }
     }
 }
