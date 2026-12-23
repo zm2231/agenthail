@@ -1672,6 +1672,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= ui::text_size::pump(s);
     changed |= redeliver(s, tx);
     changed |= transcript::take_behind_moved();
+    shell::keep::read(tx);
     changed |= over::extensions::drain(s);
     changed |= over::projects::drain(s);
     changed |= ui::delivery::poll(s) | ui::ready::poll(s) | over::earlier::poll(s) | over::listing::poll(s) | over::worktrees::poll(s);

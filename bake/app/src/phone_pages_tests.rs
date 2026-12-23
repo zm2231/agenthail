@@ -1015,3 +1015,94 @@ fn a_wide_table_and_a_long_code_line_on_a_phone_scroll_sideways_instead_of_wrapp
         }
     }
 }
+
+fn middle_row(rt: &Runtime<App>, list: &str, rows: &str) -> Option<String> {
+    let view = rt.presented(list)?.0;
+    let mid = view[1] + view[3] / 2.0;
+    rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(rows) && e.key.as_deref().is_some_and(|k| k.starts_with("item:")) && e.rect[1] <= mid && e.rect[1] + e.rect[3] >= mid).find_map(|e| e.key)
+}
+
+fn row_in_view(rt: &Runtime<App>, list: &str, key: &str) -> bool {
+    let Some(view) = rt.presented(list).map(|v| v.0) else { return false };
+    rt.elements().into_iter().any(|e| !e.exiting && e.key.as_deref() == Some(key) && e.rect[1] < view[1] + view[3] - 20.0 && e.rect[1] + e.rect[3] > view[1] + 20.0)
+}
+
+fn reshape(rt: &mut Runtime<App>, to: Screen) {
+    rt.set_viewport(to.size(), 1.0);
+    to.shape(rt);
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+}
+
+#[test]
+fn a_chat_keeps_its_place_through_a_fold_and_a_turn() {
+    if !isolated("phone_pages::a_chat_keeps_its_place_through_a_fold_and_a_turn") {
+        return;
+    }
+    form::follow_width();
+    for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright), (Screen::Upright, Screen::Sideways), (Screen::Phone, Screen::Upright)] {
+        for back in [500.0, 0.0, -1.0] {
+            let at = format!("{} -> {} -> {}, {back} up", from.name(), to.name(), from.name());
+            let dir = Dir::new("chat-place");
+            let mut rt = chat_open(&dir, from, Data::Busy, false, "a", Chat::Long);
+            if back >= 0.0 {
+                let end = offset(&rt);
+                let y = if back > 0.0 { end - back } else { 60.0 };
+                rt.update(move |_, tx| tx.scroll_to_y("transcript-a", y));
+                for _ in 0..60 {
+                    rt.frame(DT);
+                }
+                let row = middle_row(&rt, "transcript-a", "/rows-a/").unwrap_or_else(|| panic!("{at}: a message is in the middle of the chat"));
+                for screen in [to, from] {
+                    reshape(&mut rt, screen);
+                    assert!(row_in_view(&rt, "transcript-a", &row), "{at}: {row} stays in view on the {}", screen.name());
+                }
+            } else {
+                for screen in [to, from] {
+                    reshape(&mut rt, screen);
+                    assert!(rt.presented("jump-to-latest").is_none() && rt.presented("item:a5").is_some(), "{at}: at the end, the chat stays at its end on the {}", screen.name());
+                }
+            }
+        }
+    }
+}
+
+fn keyed_at_middle(rt: &Runtime<App>, list: &str) -> Option<String> {
+    let view = rt.presented(list)?.0;
+    let mid = view[1] + view[3] / 2.0;
+    let inside = format!("/{list}/");
+    rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(&inside) && e.key.is_some() && e.rect[3] > 0.0 && e.rect[1] <= mid && e.rect[1] + e.rect[3] >= mid).min_by(|a, b| a.rect[3].total_cmp(&b.rect[3])).and_then(|e| e.key)
+}
+
+#[test]
+fn a_project_page_keeps_its_place_after_going_back_and_through_a_fold() {
+    if !isolated("phone_pages::a_project_page_keeps_its_place_after_going_back_and_through_a_fold") {
+        return;
+    }
+    form::follow_width();
+    let settle = |rt: &mut Runtime<App>| {
+        for _ in 0..60 {
+            rt.frame(DT);
+        }
+    };
+    for screen in [Screen::Cover, Screen::Upright] {
+        let dir = Dir::new("page-place");
+        let mut rt = opened(&dir, screen.size(), |rt| screen.shape(rt), Data::Busy, false);
+        rt.update(|_, tx| tx.scroll_to_y("board", 300.0));
+        settle(&mut rt);
+        let row = keyed_at_middle(&rt, "board").unwrap_or_else(|| panic!("{}: a row is in the middle of the page", screen.name()));
+        rt.update(|s, _| crate::over::nav::go(s, Route::session("a")));
+        settle(&mut rt);
+        rt.update(|s, _| {
+            crate::over::nav::back(s);
+        });
+        settle(&mut rt);
+        assert!(row_in_view(&rt, "board", &row), "{}: after going back from a chat, {row} is on screen again", screen.name());
+        let other = if matches!(screen, Screen::Cover) { Screen::Upright } else { Screen::Cover };
+        for to in [other, screen] {
+            reshape(&mut rt, to);
+            assert!(row_in_view(&rt, "board", &row), "{} -> {}: {row} stays on screen", screen.name(), to.name());
+        }
+    }
+}

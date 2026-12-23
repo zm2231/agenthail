@@ -134,7 +134,7 @@ pub fn draft(s: &App) -> &TextEdit {
 }
 
 pub fn measured(s: &App, e: El, f: impl Fn(&mut App, [f32; 4]) + 'static) -> El {
-    if peeking(s) { e } else { e.on_layout(f) }
+    if peeking(s) { e } else { e.chain_on_layout_tx(move |s: &mut App, r, _| f(s, r)) }
 }
 
 fn peek<T>(s: &App, f: impl FnOnce() -> T) -> T {
