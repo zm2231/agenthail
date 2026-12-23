@@ -142,18 +142,18 @@ func TestDroppedWordsAreHeldWhenReusedNumbersDoNotExplainEveryDifference(t *test
 			}
 		},
 		"the owner was restored too": func(t *testing.T, s sharedLedger, lost []string) {
-			s.restoreOwner(t, s.positionOf(t, lost[0]))
+			s.rewindOwner(t, s.positionOf(t, lost[0]))
 			s.add(t, s.owner, "remote-a", "made after the owner's restore")
 		},
 		"the owner was restored too and has nothing new": func(t *testing.T, s sharedLedger, lost []string) {
-			s.restoreOwner(t, s.positionOf(t, lost[0]))
+			s.rewindOwner(t, s.positionOf(t, lost[0]))
 		},
 		"the owner was restored too and a clock was ahead": func(t *testing.T, s sharedLedger, lost []string) {
 			ahead := time.Now().Add(time.Hour).UTC().Format("2006-01-02T15:04:05Z")
 			if _, err := s.owner.reg.WriteDB().Exec(`UPDATE ledger_events SET created_at=? WHERE project_key=? AND ref=?`, ahead, widgetKey, lost[0]); err != nil {
 				t.Fatal(err)
 			}
-			s.restoreOwner(t, s.positionOf(t, lost[0]))
+			s.rewindOwner(t, s.positionOf(t, lost[0]))
 		},
 		"this host lacks an event it already pulled past": func(t *testing.T, s sharedLedger, lost []string) {
 			for _, query := range []string{

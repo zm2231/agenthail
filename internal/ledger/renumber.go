@@ -39,7 +39,10 @@ func (h Hidden) Messages() int {
 }
 
 // hidden is empty unless reused numbers explain every difference.
-func (d Divergence) hidden(cursor int64) Hidden {
+func (d Divergence) hidden() Hidden {
+	if d.Missing {
+		return Hidden{}
+	}
 	h := Hidden{First: d.First, mine: d.mine}
 	mine := make(map[int64]Event, len(d.mine))
 	for _, e := range d.mine {
@@ -52,8 +55,6 @@ func (d Divergence) hidden(cursor int64) Hidden {
 	for _, there := range d.theirs {
 		e, held := mine[there.Seq]
 		switch {
-		case !held && there.Seq <= cursor:
-			return Hidden{}
 		case !held:
 			continue
 		case usesNumberOf(e, there, d.self) && !IssuesID(e.Type):

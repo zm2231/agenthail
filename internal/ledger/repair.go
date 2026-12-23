@@ -28,7 +28,9 @@ type Divergence struct {
 	Elsewhere int
 	// Unexplained is the first position whose event a restore of the owner cannot have changed, or 0.
 	Unexplained int64
-	Hidden      Hidden
+	// Missing is set when the owner has an event this host already pulled past but does not hold.
+	Missing bool
+	Hidden  Hidden
 
 	self   string
 	mine   []Event
@@ -90,7 +92,12 @@ func (s *Store) Diverge(projectKey string, first int64, theirs []Event) (Diverge
 	if err != nil {
 		return d, err
 	}
-	d.Hidden = d.hidden(cursor)
+	held := make(map[int64]bool, len(d.mine))
+	for _, e := range d.mine {
+		held[e.OwnerSeq] = true
+	}
+	d.Missing = slices.ContainsFunc(theirs, func(e Event) bool { return e.Seq <= cursor && !held[e.Seq] })
+	d.Hidden = d.hidden()
 	return d, nil
 }
 
@@ -115,6 +122,10 @@ func (s *Store) LastShared(projectKey string) (int64, error) {
 	var last int64
 	err := s.read.QueryRow(`SELECT COALESCE(MAX(owner_seq),0) FROM ledger_events WHERE project_key=?`, projectKey).Scan(&last)
 	return last, err
+}
+
+func (d Divergence) None() bool {
+	return d.Unexplained == 0 && len(d.Lost)+d.Elsewhere == 0 && !d.Missing
 }
 
 func (d Divergence) OwnerWentBack() bool {
