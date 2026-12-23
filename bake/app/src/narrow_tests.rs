@@ -1253,6 +1253,36 @@ fn a_swipe_from_the_middle_of_a_page_goes_back_folded_and_unfolded() {
 }
 
 #[test]
+fn the_outline_round_an_unfolded_page_shows_at_rest_and_during_a_swipe() {
+    if !isolated("narrow::the_outline_round_an_unfolded_page_shows_at_rest_and_during_a_swipe") {
+        return;
+    }
+    let dir = Dir::new("narrow-swipe-outline");
+    let mut rt = opened(&dir, SIDEWAYS);
+    let mut finger = Finger(0.0);
+    let (front, _) = deep(&mut rt);
+    let [x, y, w, h] = rect(&rt, "main-pane");
+    let mut screen = super::text_scale::Capture::sized(SIDEWAYS);
+    let mut outlined = |rt: &mut Runtime<App>, when: &str| {
+        let rgba = screen.pixels(rt);
+        let at = |x: f32, y: f32| {
+            let i = (y as usize * SIDEWAYS.0 as usize + x as usize) * 4;
+            [rgba[i], rgba[i + 1], rgba[i + 2]]
+        };
+        let (middle, low) = (x + w / 2.0, y + h - 60.0);
+        for (side, line, inside) in [("left", at(x + 0.5, low), at(x + 2.5, low)), ("right", at(x + w - 0.5, low), at(x + w - 2.5, low)), ("bottom", at(middle, y + h - 0.5), at(middle, y + h - 2.5))] {
+            assert_ne!(line, inside, "{when}: the {side} outline shows");
+        }
+        (at(x + 0.5, low), at(x + w - 0.5, low), at(middle, y + h - 0.5))
+    };
+    let rest = outlined(&mut rt, "at rest");
+    let from = x + w * 0.4;
+    finger.pull(&mut rt, from, from + 100.0, 300.0);
+    assert!(rect(&rt, &front)[0] > x + 90.0);
+    assert_eq!(outlined(&mut rt, "during a swipe"), rest);
+}
+
+#[test]
 fn only_a_finger_going_sideways_takes_the_page_and_the_edge_alone_pulls_a_sidebar_over_it() {
     if !isolated("narrow::only_a_finger_going_sideways_takes_the_page_and_the_edge_alone_pulls_a_sidebar_over_it") {
         return;

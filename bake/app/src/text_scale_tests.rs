@@ -144,9 +144,13 @@ pub(super) struct Capture {
 
 impl Capture {
     pub(super) fn new() -> Capture {
+        Capture::sized(SIZE)
+    }
+
+    pub(super) fn sized(size: (f32, f32)) -> Capture {
         let gpu = rune::render::Gpu::headless();
         let renderer = rune::render::Renderer::new(&gpu.device, rune::render::OFFSCREEN_FORMAT);
-        let target = rune::render::Offscreen::new(&gpu.device, SIZE.0 as u32, SIZE.1 as u32);
+        let target = rune::render::Offscreen::new(&gpu.device, size.0 as u32, size.1 as u32);
         Capture { gpu, renderer, target }
     }
 
