@@ -6,6 +6,7 @@ mod files;
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use std::sync::Arc;
@@ -48,8 +49,9 @@ const DRAWS: [&str; 7] = ["row", "col", "box", "spacer", "text", "rich", "virtua
 const LIST: usize = 100;
 /// How deep children may be nested, as in Rune, and how many are looked at to count what they draw.
 const DEEPEST: usize = 32;
-/// The most room a list takes when it doesn't say.
-const TALLEST: usize = 2000;
+/// How tall a page is taken to be until it has been drawn once, and where that's kept.
+const TALL: usize = 900;
+const HEIGHT: &str = "plugin-height";
 const SEEN: usize = 4 * MOST_DRAWN;
 /// With one, moving the pointer over a page could do what a person never chose to.
 const NO_HOVER: &str = "Plugins have no onHover. To show what the pointer is over, use hover or revealOnHover.";
@@ -106,6 +108,8 @@ struct Shared {
     by_hand: Cell<bool>,
     /// How much it has drawn this frame.
     drawn: Cell<usize>,
+    /// How tall the page being drawn is.
+    tall: Cell<usize>,
 }
 
 pub struct Plugin {
@@ -231,7 +235,7 @@ fn limit_drawing(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
                     if ctx.is_object(*x) && !ctx.is_array(*x) {
                         *x = props(ctx, *x, &shared)?;
                         if name == "virtualList" {
-                            fit(ctx, *x);
+                            fit(ctx, *x, shared.tall.get());
                         }
                     }
                 }
@@ -250,12 +254,17 @@ fn words(ctx: &Ctx, x: Val) -> usize {
     ctx.as_str(x).map_or(0, |words| words.len() / 200)
 }
 
-/// A text with what goes in its `{1}`, `{2}`… counted for every time it could.
+/// A text with what goes in its `{1}`, `{2}`… each time it does.
 fn written(ctx: &Ctx, given: &[Val]) -> usize {
-    let long = |x: &Val| ctx.as_str(*x).map_or(0, |x| x.len());
-    let Some((said, values)) = given.split_first() else { return 0 };
-    let places = ctx.as_str(*said).map_or(0, |said| said.matches('{').count());
-    (long(said) + places.saturating_mul(values.iter().map(long).max().unwrap_or(0))) / 200
+    let long = |x: Option<&Val>| x.and_then(|x| ctx.as_str(*x)).map_or(0, |x| x.len());
+    let Some(said) = given.first().and_then(|x| ctx.as_str(*x)) else { return 0 };
+    let mut total = said.len();
+    for place in said.split('{').skip(1) {
+        let number = place.split_once('}').and_then(|(n, _)| n.parse::<usize>().ok());
+        // After the text and its props.
+        total += number.filter(|n| *n > 0).map_or(0, |n| long(given.get(n + 1)));
+    }
+    total / 200
 }
 
 /// Words and numbers among children are drawn without a call of their own. What was made by a call was counted there.
@@ -305,17 +314,20 @@ fn props(ctx: &mut Ctx, given: Val, shared: &Rc<Shared>) -> Result<Val, Val> {
     Ok(copy)
 }
 
-/// A list that says nothing of its height would be as tall as all its rows, and so draw every one. This one takes the room
-/// there is, and never more than a window's.
-fn fit(ctx: &mut Ctx, list: Val) {
-    let says = |ctx: &Ctx, name: &str| ctx.obj_get_str(list, name).is_some_and(|x| !x.is_nullish());
-    if says(ctx, "h") && ctx.obj_get_str(list, "h").is_some_and(|h| h.as_f64().is_some()) || says(ctx, "maxH") {
+/// A list that scrolls but says nothing of its height would be as tall as all its rows, and so draw every one. This one is
+/// as tall as its rows up to the page it's on, and gives up room to what's beside it.
+fn fit(ctx: &mut Ctx, list: Val, page: usize) {
+    let field = |ctx: &Ctx, name: &str| ctx.obj_get_str(list, name).filter(|x| !x.is_nullish());
+    let scrolls = field(ctx, "scrollY").and_then(|x| x.as_bool()) != Some(false);
+    let said = field(ctx, "maxH").is_some() || field(ctx, "h").is_some_and(|h| h.as_f64().is_some());
+    if !scrolls || said {
         return;
     }
-    ctx.obj_set_str(list, "maxH", Val::from(TALLEST));
-    if !says(ctx, "h") && !says(ctx, "grow") {
-        ctx.obj_set_str(list, "grow", Val::from(1usize));
-        ctx.obj_set_str(list, "minH", Val::from(0usize));
+    ctx.obj_set_str(list, "maxH", Val::from(page));
+    for (name, usual) in [("minH", Val::from(0usize)), ("shrink", Val::bool(true))] {
+        if field(ctx, name).is_none() {
+            ctx.obj_set_str(list, name, usual);
+        }
     }
 }
 
@@ -407,7 +419,13 @@ impl Plugin {
             return Err(broke.why.clone());
         }
         let dark = cx.system_dark();
-        let made = self.script.with_event_tag(pane as u64, || self.render_fn().and_then(|f| self.script.render_fn::<App>(&self.drawn_as, self.script.version(), dark, &f, &[])));
+        let tall = s.chat().sizes.get(HEIGHT).map_or(TALL, |h| h.max(1.0) as usize);
+        self.shared.tall.set(tall);
+        // Each pane's page has the whole limit.
+        self.shared.drawn.set(0);
+        let mut version = std::hash::DefaultHasher::new();
+        (self.script.version(), tall).hash(&mut version);
+        let made = self.script.with_event_tag(pane as u64, || self.render_fn().and_then(|f| self.script.render_fn::<App>(&self.drawn_as, version.finish(), dark, &f, &[])));
         *self.broke.borrow_mut() = made.as_ref().err().map(|why| {
             eprintln!("agenthail: plugin {}: {}", self.name, why.message);
             Broke { why: why.clone(), version: self.script.version() }
@@ -681,7 +699,7 @@ fn broken(plugin: &Plugin, why: &ScriptError, k: &rune_kit::Kit) -> El {
 }
 
 fn framed(s: &App, cx: &mut Cx<App>, plugin: &Plugin, page: El, chrome: &rune_kit::KitTheme) -> El {
-    let main_kit = cx.kit();
+    let (main_kit, pane) = (cx.kit(), s.chat().id);
     cx.with_kit(chrome, |cx| {
         let k = cx.kit();
         let title = crate::over::nav::title(s, &k, crate::over::ui::crumb(&[(&plugin.manifest.title, true)], &k));
@@ -689,6 +707,11 @@ fn framed(s: &App, cx: &mut Cx<App>, plugin: &Plugin, page: El, chrome: &rune_ki
             .key(s.chat().key("plugin-page"))
             .w_full()
             .h_full()
+            // Whatever is taller than the pane can still be reached.
+            .scroll(rune::ScrollSpec { stick_bottom: false })
+            .on_layout(move |s: &mut App, r: [f32; 4]| {
+                crate::over::ui::keep_width(s, pane, HEIGHT, r[3]);
+            })
             .child(page);
         let page = Page::new(page).title(title).actions(crate::over::ui::needs_button(s, &k));
         crate::over::ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, &main_kit)

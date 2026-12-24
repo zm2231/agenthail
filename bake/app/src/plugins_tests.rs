@@ -510,3 +510,68 @@ fn a_long_list_draws_only_whats_in_view_however_its_written() {
     }
     assert!(built.iter().all(|(_, rows, errors, _)| (1..300).contains(rows) && *errors == 0), "{built:?}");
 }
+
+fn row(rt: &Runtime<App>, words: &str) -> Option<[f32; 4]> {
+    rt.elements().iter().find(|e| !e.exiting && e.text.as_deref() == Some(words)).map(|e| e.rect)
+}
+
+#[test]
+fn a_list_is_as_tall_as_its_rows_and_every_row_can_be_reached() {
+    if !isolated("plugins::a_list_is_as_tall_as_its_rows_and_every_row_can_be_reached") {
+        return;
+    }
+    let dir = Dir::new("plugin-heights");
+    let shown = |name: &'static str, made: &str| {
+        let ui = format!("import * as ui from '@rune/ui'; const list = (count, more = {{}}) => ui.virtualList({{ count, estimatedRowHeight: 24, version: 1, renderRow: (i) => ui.row({{ h: 24 }}, [ui.text(`Row ${{i}}`)]), ...more }}); export function render() {{ return {made}; }}");
+        let (mut rt, _) = with(&dir, name, json!({ "title": name, "page": true }), &ui);
+        rt.update(move |s, _| crate::over::nav::go(s, page(name)));
+        settle(&mut rt);
+        std::fs::remove_dir_all(std::path::PathBuf::from(dir.path()).join("plugins").join(name)).unwrap();
+        rt
+    };
+    for (name, made) in [("loose", "ui.col({}, [list(3), ui.text('Footer')])"), ("filled", "ui.col({ w: 'full', h: 'full' }, [list(3), ui.text('Footer')])")] {
+        let rt = shown(name, made);
+        let (first, footer) = (row(&rt, "Row 0").expect(name), row(&rt, "Footer").expect(name));
+        assert!((footer[1] - first[1] - 72.0).abs() < 12.0, "{name}: the footer is right below three rows: {first:?} {footer:?}");
+    }
+    for (name, made) in [
+        ("long", "ui.col({}, [ui.text('Title'), list(400), ui.text('Footer')])"),
+        ("inline", "ui.col({ w: 'full', h: 'full', scrollY: true }, [list(400, { scrollY: false }), ui.text('Footer')])"),
+    ] {
+        let mut rt = shown(name, made);
+        let at = row(&rt, "Row 3").expect(name);
+        rt.pointer_move(at[0] + 5.0, at[1] + 5.0);
+        for _ in 0..60 {
+            rt.wheel(at[0] + 5.0, at[1] + 5.0, -400.0);
+            rt.frame(DT);
+        }
+        settle(&mut rt);
+        assert!(row(&rt, "Row 399").is_some_and(|r| r[1] < 900.0), "{name}: the last row is in view: {:?}", row(&rt, "Row 399"));
+        assert!(row(&rt, "Footer").is_some_and(|r| r[1] < 900.0), "{name}: and the footer: {:?}", row(&rt, "Footer"));
+    }
+    let rt = shown("wide", "ui.row({ w: 600, h: 'full' }, [list(400, { w: '40%', key: 'one' }), list(400, { w: '40%', key: 'two' })])");
+    let two: Vec<f32> = rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Row 0")).map(|e| e.rect[0]).collect();
+    assert!(two.len() == 2 && (two[1] - two[0] - 240.0).abs() < 1.0, "each keeps its width: {two:?}");
+}
+
+#[test]
+fn words_count_for_what_they_are_and_each_pane_has_its_own_limit() {
+    if !isolated("plugins::words_count_for_what_they_are_and_each_pane_has_its_own_limit") {
+        return;
+    }
+    let dir = Dir::new("plugin-fair");
+    let ui = r#"import * as ui from "@rune/ui";
+    const long = "x".repeat(480);
+    export function render() {
+        return ui.col({ w: "full", h: "full", scrollY: true }, Array.from({ length: 500 }, (_, i) => ui.row({ key: `r${i}` }, [
+            ui.text("{1} {2} {3} {4} {5} {}", {}, long, "a", "b", "c", `n${i}`), ui.text(`Chat ${i}`), ui.text("idle")])));
+    }"#;
+    let (mut rt, _) = with(&dir, "fair", json!({ "title": "Fair", "page": true }), ui);
+    rt.update(|s, _| crate::over::nav::go(s, page("fair")));
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Command('d'), mods: CMD });
+    settle(&mut rt);
+    relisted(&mut rt, &["a", "b"]);
+    assert!(says(&rt, "Chat 499") && !says(&rt, "has a problem"));
+    assert_eq!(rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Chat 7")).count(), 2, "in both panes");
+}
