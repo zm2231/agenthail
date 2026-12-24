@@ -73,7 +73,11 @@ func (d *Daemon) mcpBrowser(ctx context.Context, caller *mcpCaller, input mcpBro
 	if input.Action == "open" {
 		out["next"] = browserHowTo
 	}
-	if file, _ := out["file"].(string); save != "" && file != "" {
+	file, _ := out["file"].(string)
+	if input.Action == "screenshot" && file == "" {
+		return nil, refuse("dialog_open", "No screenshot was taken, because a dialog is open. Answer it with the dialog action first.")
+	}
+	if save != "" {
 		if err := saveScreenshot(file, save); err != nil {
 			return nil, err
 		}

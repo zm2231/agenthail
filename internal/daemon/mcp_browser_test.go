@@ -244,7 +244,7 @@ func TestTextAndLinksFitTheResultAndAScreenshotIsSavedOnlyInsideTheSessionsFolde
 		t.Fatalf("snapshot depth 0: code %q", code)
 	}
 	shallow := browse(t, f.parent, map[string]any{"action": "snapshot", "tab": tab, "depth": 1})
-	if tree, _ := shallow["snapshot"].(string); shallow["file"] != nil || shallow["truncated"] != false || shallow["lines"] != float64(601) || tree == "" || strings.Contains(tree, "link ") {
+	if tree, _ := shallow["snapshot"].(string); shallow["file"] != nil || shallow["truncated"] != false || shallow["lines"] != float64(601) || strings.Count(tree, "- listitem") != 600 || strings.Contains(tree, "link ") {
 		t.Fatalf("snapshot depth 1: %v lines, file %v, want the list and its 600 items whole, without their links or a file", shallow["lines"], shallow["file"])
 	}
 	links := browse(t, f.parent, map[string]any{"action": "links", "tab": tab})
@@ -253,6 +253,13 @@ func TestTextAndLinksFitTheResultAndAScreenshotIsSavedOnlyInsideTheSessionsFolde
 	}
 
 	saved := filepath.Join(work, "page.png")
+	browse(t, f.parent, map[string]any{"action": "evaluate", "tab": tab, "expression": "alert('wait')"})
+	for _, args := range []map[string]any{{"action": "screenshot", "tab": tab}, {"action": "screenshot", "tab": tab, "path": saved}} {
+		if code := refusalCode(t, f.parent, "agenthail_browser", args); code != "dialog_open" {
+			t.Fatalf("%v while a dialog is open: code %q", args, code)
+		}
+	}
+	browse(t, f.parent, map[string]any{"action": "dialog", "tab": tab, "accept": true})
 	shot := browse(t, f.parent, map[string]any{"action": "screenshot", "tab": tab, "path": saved})
 	if png, err := os.ReadFile(saved); err != nil || shot["path"] != filepath.Join(real, "page.png") || !bytes.HasPrefix(png, []byte("\x89PNG")) {
 		t.Fatalf("screenshot = %v, err %v", shot, err)

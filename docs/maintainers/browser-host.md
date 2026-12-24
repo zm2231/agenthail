@@ -106,7 +106,8 @@ keeps the only record of tabs:
   counts as dismissed.
 - `tabs.screenshot` writes a PNG of the viewport, of the whole scrollable page
   (`fullPage`) or of one element (`ref`, not with `fullPage`) and returns
-  `file`, `bytes`, `width` and `height`. Given `path`, the daemon copies it
+  `file`, `bytes`, `width` and `height`. While a dialog is open the daemon
+  answers `dialog_open` instead, since no picture was taken. Given `path`, the daemon copies it
   there: an absolute `.png` whose folder exists, symlinks resolved, inside the
   session's ceiling roots or else its own folder (`out_of_scope` otherwise),
   and not already a file (`exists`). The result's `path` is that real path, the

@@ -32,7 +32,7 @@ function serve(t) {
     }
     if (request.url === '/alerts') {
       response.writeHead(200, { 'content-type': 'text/html' });
-      response.end('<title>Alerts</title><script>alert("loading")</script><p>loaded</p><button onclick="setTimeout(() => alert(\'later\'), 200)">Soon</button>');
+      response.end('<title>Alerts</title><script>alert("loading")</script><p>loaded</p><button onclick="setTimeout(() => alert(\'later\'), 3000)">Soon</button>');
       return;
     }
     if (request.url === '/long') {
