@@ -2455,9 +2455,9 @@ fn showing_one_surface_opens_every_session_of_it_with_the_search_cleared() {
     }
     let dir = Dir::new("show-surface");
     let mut s = app(sessions(&["a"]), &dir);
-    s.ov.sessions_query = rune::TextEdit::new("old search");
-    s.ov.list.scope = 0;
-    s.ov.list.status = Some("idle".into());
+    crate::over::listing::state_mut(&mut s).query = rune::TextEdit::new("old search");
+    crate::over::listing::state_mut(&mut s).scope = 0;
+    crate::over::listing::state_mut(&mut s).status = Some("idle".into());
     crate::over::sessions::show_surface(&mut s, "codex");
     let want = crate::over::listing::request(&s);
     assert!(s.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS)));

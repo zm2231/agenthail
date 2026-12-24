@@ -233,7 +233,12 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
         .child(col().gap(2.0).grow(1.0).min_w(k.text_size(160.0)).child(text("Decisions".to_string()).font(k.text(PAGE)).color(agenthail_ui::theme::ink())).child(text(line).key("decisions-summary").font(k.text(META)).color(agenthail_ui::theme::ink2()).wrap().w_full()))
         .child(filter(s, &k));
     let gutter = agenthail_ui::form::gutter(if narrow(s, &k) { 16.0 } else { 32.0 });
-    let page = col().w_full().items_center().gap(12.0).px(gutter).pt(TOP).pb(48.0).child(crate::shell::beside::head("decisions-page", TOP, heading)).child(body(s, key, &name, &k, main_kit)).on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, PAGE_WIDTH, r[2]));
+    let page = col().w_full().items_center().gap(12.0).px(gutter).pt(TOP).pb(48.0).child(crate::shell::beside::head("decisions-page", TOP, heading)).child(body(s, key, &name, &k, main_kit)).on_layout({
+        let pane = s.chat().id;
+        move |s: &mut App, r: [f32; 4]| {
+            ui::keep_width(s, pane, PAGE_WIDTH, r[2]);
+        }
+    });
     let main = crate::shell::beside::scrolls_headed("decisions-page", col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(page);
     let project = key.to_string();
     let short = narrow(s, &k);

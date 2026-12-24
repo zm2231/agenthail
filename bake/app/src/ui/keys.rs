@@ -171,10 +171,9 @@ pub fn run(s: &mut App, act: Act, tx: &mut Tx) {
             }
         }
         Act::Find => {
-            crate::over::nav::go(s, crate::over::sessions::route());
+            crate::over::sessions::open(s, |list| list.query.focused = true);
             s.chat_mut().composer.focused = false;
-            s.ov.sessions_query.focused = true;
-            tx.focus("sessions-search", false);
+            tx.focus(s.chat().key("sessions-search"), false);
         }
         Act::Talk => crate::voice::open("", ""),
         Act::TextBigger => super::text_size::step(s, Some(1)),

@@ -295,8 +295,7 @@ fn working(s: &App, k: &Kit) -> Vec<El> {
     out.extend(list.iter().take(SHOWN_WORKING).map(|x| working_row(s, x, away, k)));
     if list.len() > SHOWN_WORKING {
         out.push(parts::text_button(&format!("All {} working chats", list.len()), "home-all-working".into(), k).on_press(|s: &mut App| {
-            s.ov.list.status = Some("working".into());
-            crate::over::nav::go(s, crate::over::sessions::route());
+            crate::over::sessions::open(s, |list| list.status = Some("working".into()));
         }));
     }
     out

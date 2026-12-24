@@ -52,6 +52,5 @@ pub fn chat_menu(s: &mut App, id: &str, at: PointerPress) {
 }
 
 pub fn more_chats(s: &mut App, key: Option<&str>) {
-    s.ov.sessions_project = key.map(str::to_string);
-    nav::go(s, over::sessions::route());
+    over::sessions::open(s, |list| list.project = key.map(str::to_string));
 }

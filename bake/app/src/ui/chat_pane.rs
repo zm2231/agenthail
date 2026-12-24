@@ -1,3 +1,5 @@
+use std::any::{Any, TypeId};
+use std::collections::HashMap;
 use std::cell::{Cell, RefCell};
 
 use agenthail_ui::nav::{Nav, Route};
@@ -40,6 +42,10 @@ pub struct ChatPane {
     pub attach_menu: Option<super::attach::Open>,
     pub holder_menu: Option<String>,
     pub dropping: bool,
+    /// What the pages in this pane keep, by type.
+    pages: HashMap<TypeId, Box<dyn Any>>,
+    /// Sizes the last frame gave this pane's elements, for the next one to fit in.
+    pub sizes: HashMap<String, f32>,
 }
 
 impl ChatPane {
@@ -60,7 +66,18 @@ impl ChatPane {
             attach_menu: None,
             holder_menu: None,
             dropping: false,
+            pages: crate::kinds::all().iter().filter_map(|k| k.state()).map(|x| ((*x).type_id(), x)).collect(),
+            sizes: HashMap::new(),
         }
+    }
+
+    /// What a page keeps in this pane: the `T` its kind's `state` makes.
+    pub fn page<T: 'static>(&self) -> &T {
+        self.pages.get(&TypeId::of::<T>()).and_then(|x| x.downcast_ref()).expect("a kind makes this state")
+    }
+
+    pub fn page_mut<T: 'static>(&mut self) -> &mut T {
+        self.pages.get_mut(&TypeId::of::<T>()).and_then(|x| x.downcast_mut()).expect("a kind makes this state")
     }
 
     /// The name of one of this pane's elements. The first pane's names stay bare.
@@ -230,9 +247,11 @@ pub fn activate(s: &mut App, id: Id) {
             paste.edit.focused = false;
         }
     }
-    for kind in crate::kinds::all() {
-        kind.put_down(s);
-    }
+    each(s, |s| {
+        if s.chat().id != id {
+            crate::kinds::all().iter().for_each(|kind| kind.put_down(s));
+        }
+    });
     s.chats.active = id;
     if s.chats.layout.maximized().is_some() {
         s.chats.layout.maximize(id);

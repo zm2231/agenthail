@@ -170,7 +170,7 @@ fn covered(s: &App) -> bool {
         || menus.renaming.is_some()
         || menus.confirm.is_some()
         || s.chat().attach_menu.is_some()
-        || (s.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS)) && (s.ov.list.status_open || s.ov.list.surface_open || s.ov.sessions_project_open))
+        || crate::kinds::menu_open(s)
         || s.chat().holder_menu.is_some()
 }
 

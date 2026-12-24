@@ -251,7 +251,7 @@ pub fn is_on_screen(host: &str, session: &str) -> bool {
 }
 
 fn listed(s: &App, id: &str) -> bool {
-    s.ov.d.session(id).is_some() || s.ov.list.listing.as_ref().is_some_and(|l| l.rows.contains_key(id))
+    s.ov.d.session(id).is_some() || crate::over::listing::row(s, id).is_some()
 }
 
 pub fn arrive(s: &mut App, host: Option<&str>, route: Route) -> Route {

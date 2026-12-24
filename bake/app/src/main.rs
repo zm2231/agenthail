@@ -1664,7 +1664,7 @@ fn poll_all(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     shell::beside::settle::<App>(agenthail_ui::wake::Window::Main, tx);
     changed |= over::extensions::drain(s);
     changed |= over::projects::drain(s);
-    changed |= ui::delivery::poll(s) | ui::ready::poll(s) | over::earlier::poll(s) | over::listing::poll(s) | over::worktrees::poll(s);
+    changed |= ui::delivery::poll(s) | ui::ready::poll(s) | over::earlier::poll(s) | kinds::poll(s) | over::worktrees::poll(s);
     if s.ov.live.next_tail_retry().is_some_and(wake::due) {
         fetch_tails(s);
     }

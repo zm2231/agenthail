@@ -186,7 +186,12 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         .w_full()
         .h_full()
         .scroll(ScrollSpec { stick_bottom: false })
-        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, MEASURED, r[2]));
+        .on_layout({
+            let pane = s.chat().id;
+            move |s: &mut App, r: [f32; 4]| {
+                ui::keep_width(s, pane, MEASURED, r[2]);
+            }
+        });
     let body = crate::shell::beside::scrolls(&format!("work-{}-{}", key.ledger, key.id), body, 0.0).child(page);
 
     let pkey = w.project.clone();

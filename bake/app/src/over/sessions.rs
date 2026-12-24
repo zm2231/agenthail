@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use feed::catalog::{Session, State};
+use feed::catalog::{Session, State as Doing};
 use feed::decisions::Own;
 use feed::derive::needs::need_of as find_need;
 use feed::derive::sessions::live;
@@ -17,6 +17,7 @@ use crate::shell::rows::{self, Second};
 use crate::over::ui::{self, BODY, BODY_STRONG, CAPTION, META, PAGE, base, weak};
 use agenthail_ui::theme;
 use crate::App;
+use crate::over::listing::{State, state, state_mut};
 
 pub fn need_of<'a>(s: &'a App, x: &Session) -> Option<&'a crate::over::Need> {
     find_need(&s.ov.needs, &x.id, None)
@@ -68,7 +69,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, computer: Op
         let (line, _, _) = status_line(s, x, k);
         c.second = Some(crate::over::preview(&line)).filter(|l| l != "Working").map(Second::Gist);
     }
-    c.trailing = if x.archived || !live(x, &s.ov.needs) && x.state(s.ov.d.shown) != State::Done {
+    c.trailing = if x.archived || !live(x, &s.ov.needs) && x.state(s.ov.d.shown) != Doing::Done {
         Some(s.ov.d.ago(&x.last_active))
     } else if !live(x, &s.ov.needs) {
         Some(format!("done {}", s.ov.d.ago(&x.last_active)))
@@ -98,11 +99,11 @@ fn needs_count(n: usize, k: &Kit) -> El {
 }
 
 fn shown_in<'a>(s: &App, p: &TreeProject<'a>) -> TreeProject<'a> {
-    p.shown(s.ov.list.expanded.contains(&p.id), s.selected())
+    p.shown(state(s).expanded.contains(&p.id), s.selected())
 }
 
 fn project_group(s: &App, p: &TreeProject, computers: &HashMap<String, String>, k: &Kit) -> El {
-    let expanded = s.ov.list.expanded.contains(&p.id);
+    let expanded = state(s).expanded.contains(&p.id);
     let keeping = s.selected();
     let shown = shown_in(s, p);
     let rows: Vec<&Session> = p.checkouts.iter().flat_map(|c| c.families.iter().flat_map(|f| f.rows.iter().filter(|r| !r.context_only).map(|r| r.session))).collect();
@@ -166,8 +167,8 @@ fn project_group(s: &App, p: &TreeProject, computers: &HashMap<String, String>, 
                 .label(more.clone())
                 .focusable(true)
                 .on_press(move |s: &mut App| {
-                    if !s.ov.list.expanded.remove(&id) {
-                        s.ov.list.expanded.insert(id.clone());
+                    if !state_mut(s).expanded.remove(&id) {
+                        state_mut(s).expanded.insert(id.clone());
                     }
                 })
                 .child(text(more).font(k.text(META)).color(theme::ink2())),
@@ -189,56 +190,57 @@ fn project_choice(s: &App, id: &str, name: &str) -> Choice {
 }
 
 fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
-    let view = s.ov.list.listing.as_ref().filter(|_| crate::over::listing::current(s)).map(|l| &l.view);
+    let pane = s.chat().id;
+    let view = state(s).listing.as_ref().filter(|_| crate::over::listing::current(s)).map(|l| &l.view);
     let compact = form::compact();
     let labels: Vec<String> = SCOPES.iter().map(|(label, scope)| view.filter(|_| !compact).and_then(|v| v.count(scope)).map_or(label.to_string(), |n| format!("{label} {n}"))).collect();
-    let scopes = SegmentedControl::new(&labels, Some(s.ov.list.scope)).label("Show");
-    let scopes = ui::filter_wide(scopes).on_pick(|s: &mut App, i, _| s.ov.list.scope = i).build(k).key("chats-scope");
+    let scopes = SegmentedControl::new(&labels, Some(state(s).scope)).label("Show");
+    let scopes = ui::filter_wide(scopes).on_pick(|s: &mut App, i, _| state_mut(s).scope = i).build(k).key("chats-scope");
 
     let mut statuses: Vec<String> = vec![ALL_STATUSES.into()];
     statuses.extend(STATUSES.iter().map(|(_, label)| label.to_string()));
-    let status = s.ov.list.status.as_deref().map_or(ALL_STATUSES.to_string(), status_label);
-    let status = Select::new("status-filter", &statuses)
+    let status = state(s).status.as_deref().map_or(ALL_STATUSES.to_string(), status_label);
+    let status = Select::new(s.chat().key("status-filter"), &statuses)
         .title("Status")
         .current(Some(&status))
-        .open(s.ov.list.status_open)
-        .on_toggle(|s: &mut App| s.ov.list.status_open = !s.ov.list.status_open)
-        .on_close(|s: &mut App| s.ov.list.status_open = false)
+        .open(state(s).status_open)
+        .on_toggle(|s: &mut App| { let list = state_mut(s); list.status_open = !list.status_open })
+        .on_close(|s: &mut App| state_mut(s).status_open = false)
         .on_choose(|s: &mut App, v: &str, _| {
-            s.ov.list.status = STATUSES.iter().find(|(_, label)| *label == v).map(|(kind, _)| kind.to_string());
-            s.ov.list.status_open = false;
+            state_mut(s).status = STATUSES.iter().find(|(_, label)| *label == v).map(|(kind, _)| kind.to_string());
+            state_mut(s).status_open = false;
         })
         .build(k, layer);
 
     let mut surfaces: Vec<String> = vec![ALL_AGENTS.into()];
-    surfaces.extend(s.ov.list.surfaces().iter().map(|x| feed::projects::surface_label(x)));
-    let surface = s.ov.list.surface.as_deref().map_or(ALL_AGENTS.to_string(), feed::projects::surface_label);
-    let surface = Select::new("surface-filter", &surfaces)
+    surfaces.extend(state(s).surfaces().iter().map(|x| feed::projects::surface_label(x)));
+    let surface = state(s).surface.as_deref().map_or(ALL_AGENTS.to_string(), feed::projects::surface_label);
+    let surface = Select::new(s.chat().key("surface-filter"), &surfaces)
         .title("Agent")
         .current(Some(&surface))
-        .open(s.ov.list.surface_open)
-        .on_toggle(|s: &mut App| s.ov.list.surface_open = !s.ov.list.surface_open)
-        .on_close(|s: &mut App| s.ov.list.surface_open = false)
+        .open(state(s).surface_open)
+        .on_toggle(|s: &mut App| { let list = state_mut(s); list.surface_open = !list.surface_open })
+        .on_close(|s: &mut App| state_mut(s).surface_open = false)
         .on_choose(|s: &mut App, v: &str, _| {
-            s.ov.list.surface = s.ov.list.surfaces().iter().find(|x| feed::projects::surface_label(x) == v).cloned();
-            s.ov.list.surface_open = false;
+            state_mut(s).surface = state(s).surfaces().iter().find(|x| feed::projects::surface_label(x) == v).cloned();
+            state_mut(s).surface_open = false;
         })
         .build(k, layer);
 
-    let known: Vec<Choice> = s.ov.d.projects.iter().map(|p| (p.key.as_str(), p.name.as_str())).chain(s.ov.list.projects().iter().map(|(id, name)| (id.as_str(), name.as_str()))).map(|(id, name)| project_choice(s, id, name)).collect();
+    let known: Vec<Choice> = s.ov.d.projects.iter().map(|p| (p.key.as_str(), p.name.as_str())).chain(state(s).projects().iter().map(|(id, name)| (id.as_str(), name.as_str()))).map(|(id, name)| project_choice(s, id, name)).collect();
     let choices = project_choices(&known);
     let mut names: Vec<String> = vec![ALL_PROJECTS.into()];
     names.extend(choices.iter().map(|(_, label)| label.clone()));
-    let current = s.ov.sessions_project.as_deref().and_then(|key| choices.iter().find(|(id, _)| id == key)).map_or(ALL_PROJECTS.to_string(), |(_, label)| label.clone());
-    let project = Select::new("project-filter", &names)
+    let current = state(s).project.as_deref().and_then(|key| choices.iter().find(|(id, _)| id == key)).map_or(ALL_PROJECTS.to_string(), |(_, label)| label.clone());
+    let project = Select::new(s.chat().key("project-filter"), &names)
         .title("Project")
         .current(Some(&current))
-        .open(s.ov.sessions_project_open)
-        .on_toggle(|s: &mut App| s.ov.sessions_project_open = !s.ov.sessions_project_open)
-        .on_close(|s: &mut App| s.ov.sessions_project_open = false)
+        .open(state(s).project_open)
+        .on_toggle(|s: &mut App| { let list = state_mut(s); list.project_open = !list.project_open })
+        .on_close(|s: &mut App| state_mut(s).project_open = false)
         .on_choose(move |s: &mut App, v: &str, _| {
-            s.ov.sessions_project = choices.iter().find(|(_, label)| label == v).map(|(id, _)| id.clone());
-            s.ov.sessions_project_open = false;
+            state_mut(s).project = choices.iter().find(|(_, label)| label == v).map(|(id, _)| id.clone());
+            state_mut(s).project_open = false;
         })
         .build(k, layer);
 
@@ -255,18 +257,18 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
         .fill(theme::raised())
         .child(icon(&icons::MAGNIFYING_GLASS, k.text_size(14.0)).color(theme::ink3()))
         .child(
-            text_input(&s.ov.sessions_query, k.text(BODY))
+            text_input(&state(s).query, k.text(BODY))
                 .single_line()
-                .key("sessions-search")
+                .key(s.chat().key("sessions-search"))
                 .label("Search chats")
                 .grow(1.0)
                 .shrink()
                 .color(theme::ink())
                 .placeholder("Search chats".to_string(), theme::ink3())
-                .on_edit(|s: &mut App| &mut s.ov.sessions_query),
+                .on_edit(move |s: &mut App| s.chats.edit(pane, |p| Some(&mut p.page_mut::<State>().query))),
         );
-    let refined = s.ov.list.status.is_some() || s.ov.list.surface.is_some();
-    let clear = || Button::new("Clear filters").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| s.ov.list.clear_refinement()).build(k);
+    let refined = state(s).status.is_some() || state(s).surface.is_some();
+    let clear = || Button::new("Clear filters").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| state_mut(s).clear_refinement()).build(k);
     if compact {
         let filters = row().w_full().gap(theme::space::S8).items_center().flex_wrap().child(status).child(surface).child(project).children(refined.then(clear));
         let found = col().w_full().gap(theme::space::S12).child(search.w_full()).child(scopes);
@@ -283,15 +285,15 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
 fn empty_note(s: &App) -> &'static str {
     if s.hosts.client().is_none() {
         "Connect to Agenthail to list chats."
-    } else if s.ov.list.loading() || !crate::over::listing::current(s) && s.ov.list.error.is_none() {
+    } else if state(s).loading() || !crate::over::listing::current(s) && state(s).error.is_none() {
         "Loading…"
-    } else if s.ov.list.error.is_some() {
+    } else if state(s).error.is_some() {
         ""
-    } else if SCOPES[s.ov.list.scope.min(SCOPES.len() - 1)].1 == "archived" {
+    } else if SCOPES[state(s).scope.min(SCOPES.len() - 1)].1 == "archived" {
         "No archived chats."
-    } else if s.ov.list.status.as_deref() == Some("waiting") {
+    } else if state(s).status.as_deref() == Some("waiting") {
         "No chats need you."
-    } else if SCOPES[s.ov.list.scope.min(SCOPES.len() - 1)].1 == "running" {
+    } else if SCOPES[state(s).scope.min(SCOPES.len() - 1)].1 == "running" {
         "No chats are working."
     } else {
         "No chats match."
@@ -299,14 +301,14 @@ fn empty_note(s: &App) -> &'static str {
 }
 
 pub fn lists_rows(s: &App) -> bool {
-    let listing = s.ov.list.listing.as_ref().filter(|_| crate::over::listing::current(s));
+    let listing = state(s).listing.as_ref().filter(|_| crate::over::listing::current(s));
     listing.is_some_and(|l| !tree(&l.view, |id| s.ov.d.session(id).or_else(|| l.rows.get(id))).is_empty())
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> El {
     let k = cx.kit();
     let mut list = col().w_full().max_w(880.0).gap(theme::space::S24).px(form::gutter(theme::space::S32)).pt(form::gutter(theme::space::S24)).pb(theme::space::S32).child(bar(s, layer, &k));
-    let listing = s.ov.list.listing.as_ref().filter(|_| crate::over::listing::current(s));
+    let listing = state(s).listing.as_ref().filter(|_| crate::over::listing::current(s));
     let projects = listing.map(|l| tree(&l.view, |id| s.ov.d.session(id).or_else(|| l.rows.get(id)))).unwrap_or_default();
     if projects.is_empty() {
         let note = empty_note(s);
@@ -319,7 +321,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
     for p in &projects {
         list = list.child(project_group(s, p, &computers, &k));
     }
-    if let Some(error) = &s.ov.list.error {
+    if let Some(error) = &state(s).error {
         list = list.child(
             row()
                 .w_full()
@@ -328,7 +330,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
                 .child(text(error.clone()).font(k.text(META)).color(theme::fail()).wrap().shrink())
                 .child(Button::new("Try again").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(crate::over::listing::retry).build(&k).key("sessions-retry")),
         );
-    } else if s.ov.list.loading_more() {
+    } else if state(s).loading_more() {
         list = list.child(text("Loading…".to_string()).font(k.text(META)).color(theme::ink3()));
     } else if listing.is_some_and(|l| l.next.is_some()) {
         list = list.child(Button::new("Show more").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(crate::over::listing::more).build(&k).key("sessions-more"));
@@ -342,10 +344,20 @@ pub fn route() -> agenthail_ui::nav::Route {
     agenthail_ui::nav::Route::chats()
 }
 
+/// Goes to the list of chats, wherever it's open, and narrows it.
+pub fn open(s: &mut App, narrow: impl FnOnce(&mut State)) {
+    crate::over::nav::go(s, route());
+    let pane = s.chats.active();
+    if let Some(pane) = s.chats.get_mut(pane) {
+        narrow(pane.page_mut());
+    }
+}
+
 pub fn show_surface(s: &mut App, surface: &str) {
-    s.ov.sessions_query = rune::TextEdit::new("");
-    s.ov.list.scope = SCOPES.iter().position(|(_, scope)| *scope == "all").unwrap_or_default();
-    s.ov.list.surface = Some(surface.to_string());
     crate::menubar::front(s);
-    crate::over::nav::go(s, crate::over::sessions::route());
+    open(s, |list| {
+        list.query = rune::TextEdit::new("");
+        list.scope = SCOPES.iter().position(|(_, scope)| *scope == "all").unwrap_or_default();
+        list.surface = Some(surface.to_string());
+    });
 }

@@ -128,8 +128,7 @@ pub fn agents(s: &App, p: &Project, k: &Kit) -> Option<El> {
     if list.len() > AGENTS_CAP {
         let key = p.key.clone();
         c = c.child(parts::text_button(&format!("All chats ({all}) →"), "agents-all".into(), k).on_press(move |s: &mut App| {
-            s.ov.sessions_project = Some(key.clone());
-            go(s, crate::over::sessions::route());
+            crate::over::sessions::open(s, |list| list.project = Some(key.clone()));
         }));
     }
     Some(c)

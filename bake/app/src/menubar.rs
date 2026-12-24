@@ -198,8 +198,7 @@ fn open_more(s: &mut App, more: More) {
     crate::ui::window::within(s, crate::ui::window::MAIN, |s| match more {
         More::Needs(_) => crate::over::nav::go(s, agenthail_ui::nav::Route::home()),
         More::Working(_) => {
-            s.ov.list.status = Some("working".into());
-            crate::over::nav::go(s, crate::over::sessions::route());
+            crate::over::sessions::open(s, |list| list.status = Some("working".into()));
         }
     });
 }

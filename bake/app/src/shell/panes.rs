@@ -115,7 +115,7 @@ pub fn fit_panes(window: f32, side: Option<(&mut PaneState, &mut Fit)>, rail: Op
 // rect when a screen adds, drops, opens or closes a pane, so the probe is keyed by the panes shown.
 pub fn window_measured(e: El, has_side: bool, has_rail: bool, open: (bool, bool)) -> El {
     let probe = rune::el().key(format!("window-fit-{has_side}-{has_rail}-{}-{}", open.0, open.1)).absolute(0.0, 0.0).w_full().h(0.0).on_layout(move |s: &mut App, r: [f32; 4]| {
-        if crate::over::ui::fit_width(s, WINDOW_WIDTH).is_none_or(|w| (w - r[2]).abs() > 0.5) {
+        if s.ov.widths.get(WINDOW_WIDTH).is_none_or(|w| (w - r[2]).abs() > 0.5) {
             s.ov.widths.insert(WINDOW_WIDTH.to_string(), r[2]);
         }
         let ov = &mut s.ov;

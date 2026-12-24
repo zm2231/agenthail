@@ -1,3 +1,4 @@
+use rune::TextEdit;
 use std::collections::HashSet;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -29,6 +30,9 @@ enum Got {
 type Reply = (u64, Read, Request, Result<Got, String>);
 
 pub struct State {
+    pub query: TextEdit,
+    pub project: Option<String>,
+    pub project_open: bool,
     pub scope: usize,
     pub status: Option<String>,
     pub surface: Option<String>,
@@ -57,6 +61,9 @@ impl Default for State {
         let (tx, rx) = channel();
         State {
             scope: RECENT,
+            query: TextEdit::new(""),
+            project: None,
+            project_open: false,
             status: None,
             surface: None,
             status_open: false,
@@ -98,25 +105,48 @@ impl State {
         &self.projects
     }
 
+    pub fn menu_open(&self) -> bool {
+        self.status_open || self.surface_open || self.project_open
+    }
+
     pub fn clear_refinement(&mut self) {
         self.status = None;
         self.surface = None;
     }
 }
 
+/// The list in this pane.
+pub fn state(s: &App) -> &State {
+    s.chat().page()
+}
+
+pub fn state_mut(s: &mut App) -> &mut State {
+    s.chat_mut().page_mut()
+}
+
+/// A chat any of the window's lists has read.
+pub fn row<'a>(s: &'a App, id: &str) -> Option<&'a feed::catalog::Session> {
+    crate::ui::window::main_panes(s).iter().find_map(|p| p.page::<State>().listing.as_ref()?.rows.get(id))
+}
+
+/// Runs `f` for the list in every pane.
+fn each(s: &mut App, mut f: impl FnMut(&mut App)) {
+    crate::ui::window::within(s, crate::ui::window::MAIN, |s| crate::ui::chat_pane::each(s, &mut f));
+}
+
 pub fn request(s: &App) -> Request {
     Request {
-        scope: SCOPES[s.ov.list.scope.min(SCOPES.len() - 1)].1.to_string(),
-        project: s.ov.sessions_project.clone(),
-        surface: s.ov.list.surface.clone(),
-        status: s.ov.list.status.clone(),
-        query: s.ov.sessions_query.text.trim().to_string(),
+        scope: SCOPES[state(s).scope.min(SCOPES.len() - 1)].1.to_string(),
+        project: state(s).project.clone(),
+        surface: state(s).surface.clone(),
+        status: state(s).status.clone(),
+        query: state(s).query.text.trim().to_string(),
     }
 }
 
 fn ask(s: &mut App, read: Read, request: Request) {
     let Some(client) = s.hosts.client().cloned() else { return };
-    let st = &mut s.ov.list;
+    let st = state_mut(s);
     st.seq += 1;
     if matches!(read, Read::First | Read::Again) {
         st.due = None;
@@ -140,7 +170,7 @@ fn ask(s: &mut App, read: Read, request: Request) {
 }
 
 pub fn more(s: &mut App) {
-    let st = &s.ov.list;
+    let st = state(s);
     if st.asked.is_some() || st.listing.as_ref().is_none_or(|l| l.next.is_none()) {
         return;
     }
@@ -150,31 +180,31 @@ pub fn more(s: &mut App) {
 
 #[cfg(test)]
 pub fn show(s: &mut App, listing: Listing) {
-    s.ov.list.shown = Some(request(s));
-    s.ov.list.listing = Some(listing);
+    state_mut(s).shown = Some(request(s));
+    state_mut(s).listing = Some(listing);
 }
 
 #[cfg(test)]
 pub fn refreshed(s: &mut App, page: Page) {
     let want = request(s);
-    let st = &mut s.ov.list;
+    let st = state_mut(s);
     st.seq += 1;
     st.asked = Some((st.seq, Read::Again, want.clone()));
     st.tx.send((st.seq, Read::Again, want, Ok(Got::Page(page)))).unwrap();
 }
 
 pub fn current(s: &App) -> bool {
-    s.ov.list.shown.as_ref() == Some(&request(s))
+    state(s).shown.as_ref() == Some(&request(s))
 }
 
 pub fn retry(s: &mut App) {
     let want = request(s);
-    let read = if s.ov.list.shown.as_ref() == Some(&want) && s.ov.list.listing.is_some() { Read::Again } else { Read::First };
+    let read = if state(s).shown.as_ref() == Some(&want) && state(s).listing.is_some() { Read::Again } else { Read::First };
     ask(s, read, want);
 }
 
 fn soon(s: &mut App, after: Duration) {
-    let st = &mut s.ov.list;
+    let st = state_mut(s);
     if st.listing.is_none() && st.asked.is_none() {
         return;
     }
@@ -187,24 +217,28 @@ fn soon(s: &mut App, after: Duration) {
 }
 
 pub fn news(s: &mut App) {
-    soon(s, SETTLE);
+    each(s, |s| soon(s, SETTLE));
 }
 
 pub fn reopened(s: &mut App) {
-    s.ov.list.failed = None;
-    soon(s, Duration::ZERO);
+    each(s, |s| {
+        state_mut(s).failed = None;
+        soon(s, Duration::ZERO);
+    });
 }
 
 pub fn removed(s: &mut App, gone: &[Removal]) {
-    let mut again = s.ov.list.asked.is_some();
-    if let Some(listing) = s.ov.list.listing.as_mut() {
-        for x in gone {
-            again |= listing.remove(&x.id) || x.unlisted;
+    each(s, |s| {
+        let mut again = state(s).asked.is_some();
+        if let Some(listing) = state_mut(s).listing.as_mut() {
+            for x in gone {
+                again |= listing.remove(&x.id) || x.unlisted;
+            }
         }
-    }
-    if again {
-        soon(s, SETTLE);
-    }
+        if again {
+            soon(s, SETTLE);
+        }
+    });
 }
 
 fn refresh_at(listing: &Listing) -> Option<Duration> {
@@ -214,7 +248,7 @@ fn refresh_at(listing: &Listing) -> Option<Duration> {
 }
 
 fn take(s: &mut App, read: Read, request: Request, got: Result<Got, String>) {
-    let st = &mut s.ov.list;
+    let st = state_mut(s);
     match got {
         Ok(Got::Page(page)) if matches!(read, Read::Fill(_)) => {
             if let Some(held) = st.listing.as_mut() {
@@ -270,60 +304,60 @@ fn shown(st: &State) -> Shown {
 
 pub fn poll(s: &mut App) -> bool {
     let mut changed = false;
-    while let Ok((seq, read, request, got)) = s.ov.list.rx.try_recv() {
-        if s.ov.list.asked.as_ref().is_none_or(|a| a.0 != seq) {
+    while let Ok((seq, read, request, got)) = state(s).rx.try_recv() {
+        if state(s).asked.as_ref().is_none_or(|a| a.0 != seq) {
             continue;
         }
-        s.ov.list.asked = None;
+        state_mut(s).asked = None;
         let loading = read == Read::More || !crate::over::sessions::lists_rows(s);
         if request != self::request(s) {
             changed |= loading;
             continue;
         }
-        let before = shown(&s.ov.list);
+        let before = shown(state(s));
         take(s, read, request, got);
-        changed |= loading || shown(&s.ov.list) != before;
+        changed |= loading || shown(state(s)) != before;
     }
     let visible = s.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS));
-    s.ov.list.visible = visible;
+    state_mut(s).visible = visible;
     if !visible || s.hosts.client().is_none() {
         return changed;
     }
     let want = request(s);
-    let asked = s.ov.list.asked.as_ref().map(|a| &a.2);
-    let current = asked.or(s.ov.list.failed.as_ref()).or(s.ov.list.shown.as_ref());
+    let asked = state(s).asked.as_ref().map(|a| &a.2);
+    let current = asked.or(state(s).failed.as_ref()).or(state(s).shown.as_ref());
     if current != Some(&want) {
         let typing = current.is_some_and(|c| Request { query: want.query.clone(), ..c.clone() } == want);
-        if typing && s.ov.list.typed.as_ref().is_none_or(|t| t.0 != want) {
-            s.ov.list.typed = Some((want, Instant::now() + TYPING));
+        if typing && state(s).typed.as_ref().is_none_or(|t| t.0 != want) {
+            state_mut(s).typed = Some((want, Instant::now() + TYPING));
             agenthail_ui::wake::due(Instant::now() + TYPING);
             return changed;
         }
-        if typing && s.ov.list.typed.as_ref().is_some_and(|t| !agenthail_ui::wake::due(t.1)) {
+        if typing && state(s).typed.as_ref().is_some_and(|t| !agenthail_ui::wake::due(t.1)) {
             return changed;
         }
         ask(s, Read::First, want);
         return true;
     }
-    s.ov.list.typed = None;
-    if s.ov.list.asked.is_some() {
+    state_mut(s).typed = None;
+    if state(s).asked.is_some() {
         return changed;
     }
-    if s.ov.list.stale {
-        s.ov.list.due = Some(Instant::now());
+    if state(s).stale {
+        state_mut(s).due = Some(Instant::now());
     }
-    if s.ov.list.due.is_some_and(agenthail_ui::wake::due) {
+    if state(s).due.is_some_and(agenthail_ui::wake::due) {
         ask(s, Read::Again, want);
         return true;
     }
-    let st = &s.ov.list;
+    let st = state(s);
     let short = st.listing.as_ref().map(Listing::short).unwrap_or_default();
     let paged = st.listing.as_ref().is_some_and(|l| l.next.is_some());
     if let Some(project) = short.into_iter().find(|p| st.expanded.contains(p) && !st.filled.contains(p) && (!p.is_empty() || paged)) {
         if project.is_empty() {
             ask(s, Read::More, want);
         } else {
-            s.ov.list.filled.insert(project.clone());
+            state_mut(s).filled.insert(project.clone());
             ask(s, Read::Fill(project), want);
         }
         return true;

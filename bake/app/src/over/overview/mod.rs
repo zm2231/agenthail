@@ -149,7 +149,12 @@ fn touch_header(s: &App, p: &Project, archived: bool, k: &Kit) -> El {
         .pr(agenthail_ui::form::beside_clock())
         .children(sentence(s, p, k))
         .child(actions)
-        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, HEADER, r[3]))
+        .on_layout({
+            let pane = s.chat().id;
+            move |s: &mut App, r: [f32; 4]| {
+                ui::keep_width(s, pane, HEADER, r[3]);
+            }
+        })
 }
 
 fn band(s: &App) -> Option<f32> {
@@ -329,7 +334,12 @@ pub fn page(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
-        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, WIDTH, r[2]));
+        .on_layout({
+            let pane = s.chat().id;
+            move |s: &mut App, r: [f32; 4]| {
+                ui::keep_width(s, pane, WIDTH, r[2]);
+            }
+        });
     let scroll = crate::shell::beside::scrolls_headed("board", scroll, 0.0);
     let scroll = if agenthail_ui::form::touch() { scroll.pr(0.0).scroll_edge_fade(space::S24) } else { scroll }.child(body);
     let mut main = crate::shell::swipe::measured(s, col().w_full().h_full().child(scroll), |s, r| {

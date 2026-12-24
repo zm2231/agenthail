@@ -118,8 +118,7 @@ fn sentence(s: &App, mine: Option<usize>, projects: usize, k: &Kit) -> El {
         theme::ink2(),
         "home-count-working",
         |s: &mut App, _: &mut Tx| {
-            s.ov.list.status = Some("working".into());
-            crate::over::nav::go(s, crate::over::sessions::route());
+            crate::over::sessions::open(s, |list| list.status = Some("working".into()));
         },
         k,
     );
@@ -141,7 +140,7 @@ fn sentence(s: &App, mine: Option<usize>, projects: usize, k: &Kit) -> El {
 }
 
 fn header(s: &App, mine: Option<usize>, projects: usize, k: &Kit) -> El {
-    col().key("home-header").w_full().gap(space::S4).child(parts::words("Home", PAGE, theme::ink(), k)).child(sentence(s, mine, projects, k)).on_layout_tx(height(HEADER_H.into()))
+    col().key("home-header").w_full().gap(space::S4).child(parts::words("Home", PAGE, theme::ink(), k)).child(sentence(s, mine, projects, k)).on_layout_tx(height(s, HEADER_H.into()))
 }
 
 fn more_button(key: &str, label: String, fold: &'static str, k: &Kit) -> El {
@@ -166,24 +165,17 @@ fn fitting(s: &App, moves: &[Move]) -> usize {
     cap
 }
 
-fn kept(s: &mut App, key: &str, v: f32) -> bool {
-    let changed = ui::fit_width(s, key).is_none_or(|w| (w - v).abs() > 0.5);
-    if changed {
-        s.ov.widths.insert(key.to_string(), v);
-    }
-    changed
-}
-
-fn height(key: String) -> impl Fn(&mut App, [f32; 4], &mut Tx) + 'static {
+fn height(s: &App, key: String) -> impl Fn(&mut App, [f32; 4], &mut Tx) + 'static {
+    let pane = s.chat().id;
     move |s: &mut App, r: [f32; 4], tx: &mut Tx| {
-        if !kept(s, &key, r[3]) {
+        if !ui::keep_width(s, pane, &key, r[3]) {
             tx.live_only();
         }
     }
 }
 
-fn measured_card(card: El, id: String) -> El {
-    col().key(format!("home-move-{id}")).w_full().child(card).on_layout_tx(height(format!("{CARD_H}{id}")))
+fn measured_card(s: &App, card: El, id: String) -> El {
+    col().key(format!("home-move-{id}")).w_full().child(card).on_layout_tx(height(s, format!("{CARD_H}{id}")))
 }
 
 fn looking(s: &App, moves: &[Move]) -> bool {
@@ -222,7 +214,7 @@ fn your_move(s: &App, moves: &[Move], k: &Kit, main_kit: &Kit) -> El {
         return c.child(parts::words(said, BODY, theme::ink2(), k).key("home-nothing")).children(notes);
     }
     let heading = row().w_full().gap(space::S8).items_center().child(parts::words("Your move", TITLE, theme::ink(), k)).children(crate::over::needs_count(s).map(|n| parts::words(n.to_string(), META, theme::you(), k).key("home-move-count")));
-    c = c.child(col().key("home-move-head").w_full().gap(space::S12).child(heading).children(problem).children(notes).on_layout_tx(height(MOVE_HEAD_H.into())));
+    c = c.child(col().key("home-move-head").w_full().gap(space::S12).child(heading).children(problem).children(notes).on_layout_tx(height(s, MOVE_HEAD_H.into())));
     let open = s.ov.open_lanes.contains(MORE_MOVES);
     let fit = fitting(s, moves);
     let shown = if open { moves.len() } else { fit };
@@ -231,12 +223,12 @@ fn your_move(s: &App, moves: &[Move], k: &Kit, main_kit: &Kit) -> El {
             Move::Decision(d) => decision_card::card(s, d, Some(crate::ui::waiting::QUESTIONS_MAX), k, main_kit),
             Move::Need(n) => overview::need_card(n, k),
         };
-        measured_card(card, m.id())
+        measured_card(s, card, m.id())
     });
     c = c.child(col().key("home-cards").w_full().gap(space::S12).children(cards));
     if moves.len() > fit {
         let label = if open { "Show fewer".to_string() } else { format!("Show {} more", moves.len() - fit) };
-        c = c.child(more_button("home-more-moves", label, MORE_MOVES, k).on_layout_tx(height(MORE_H.into())));
+        c = c.child(more_button("home-more-moves", label, MORE_MOVES, k).on_layout_tx(height(s, MORE_H.into())));
     }
     c
 }
@@ -338,7 +330,7 @@ fn no_projects(k: &Kit) -> El {
 }
 
 fn projects(s: &App, active: &[&Project], quiet: &[&Project], k: &Kit) -> El {
-    let mut c = col().key(PROJECTS).w_full().gap(space::S4).child(parts::heading("Projects", None, k).pb(space::S8).on_layout_tx(height(PROJECTS_HEAD_H.into())));
+    let mut c = col().key(PROJECTS).w_full().gap(space::S4).child(parts::heading("Projects", None, k).pb(space::S8).on_layout_tx(height(s, PROJECTS_HEAD_H.into())));
     if !listed(s) {
         return c.child(parts::skeleton_rows("home-projects", 4, k));
     }
@@ -394,9 +386,10 @@ fn talk(room: Room, k: &Kit) -> El {
 }
 
 fn title(s: &App, k: &Kit) -> El {
-    let leading = crate::over::nav::lead(s, k, el()).key("home-leading").on_layout(|s: &mut App, r: [f32; 4]| {
-        ui::keep_width(s, LEADING_START, r[0]);
-        ui::keep_width(s, LEADING_WIDTH, r[2]);
+    let pane = s.chat().id;
+    let leading = crate::over::nav::lead(s, k, el()).key("home-leading").on_layout(move |s: &mut App, r: [f32; 4]| {
+        ui::keep_width(s, pane, LEADING_START, r[0]);
+        ui::keep_width(s, pane, LEADING_WIDTH, r[2]);
     });
     match crate::ui::tabs::strip_part(s, k) {
         None => leading,
@@ -406,11 +399,11 @@ fn title(s: &App, k: &Kit) -> El {
 
 fn actions(s: &App, k: &Kit) -> El {
     let room = room(s, k);
-    let measure = trailing_key(room, k);
+    let (pane, measure) = (s.chat().id, trailing_key(room, k));
     let new = if room == Room::Labels { ui::new_session_button(None, k) } else { ui::new_session_icon(None, k) };
     row().key("home-trailing").gap(10.0).items_center().child(talk(room, k)).child(new).on_layout(move |s: &mut App, b: [f32; 4]| {
-        ui::keep_width(s, &measure, b[2]);
-        ui::keep_width(s, TRAILING_END, b[0] + b[2]);
+        ui::keep_width(s, pane, &measure, b[2]);
+        ui::keep_width(s, pane, TRAILING_END, b[0] + b[2]);
     })
 }
 
@@ -418,6 +411,7 @@ fn body(s: &App, k: &Kit, main_kit: &Kit) -> El {
     let moves = moves(s);
     let mine = crate::over::needs_count(s);
     let (active, quiet) = active(s);
+    let pane = s.chat().id;
     let body = col()
         .key("home-body")
         .w_full()
@@ -426,18 +420,18 @@ fn body(s: &App, k: &Kit, main_kit: &Kit) -> El {
         .px(space::S32)
         .pt(space::S24)
         .pb(space::S48)
-        .on_layout_tx(|s: &mut App, r: [f32; 4], tx: &mut Tx| {
-            let known = ui::fit_width(s, BODY_W).is_some();
-            if !kept(s, BODY_W, r[2]) {
+        .on_layout_tx(move |s: &mut App, r: [f32; 4], tx: &mut Tx| {
+            let known = s.chats.get(pane).is_some_and(|p| p.sizes.contains_key(BODY_W));
+            if !ui::keep_width(s, pane, BODY_W, r[2]) {
                 tx.live_only();
-            } else if known {
-                s.ov.widths.retain(|key, _| !key.starts_with(CARD_H));
+            } else if let Some(p) = s.chats.get_mut(pane).filter(|_| known) {
+                p.sizes.retain(|key, _| !key.starts_with(CARD_H));
             }
         })
         .child(header(s, mine, active.len(), k))
         .child(your_move(s, &moves, k, main_kit))
         .child(projects(s, &active, &quiet, k));
-    col().key("home-page").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).chain_on_layout_tx(height(VIEW_H.into())).child(body)
+    col().key("home-page").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).chain_on_layout_tx(height(s, VIEW_H.into())).child(body)
 }
 
 pub fn page(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {

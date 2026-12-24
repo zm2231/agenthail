@@ -100,7 +100,23 @@ pub trait Kind: Sync {
         false
     }
 
-    /// Another pane has the keyboard now.
+    /// Runs for every pane between frames, to take in what was read. Whether anything on screen changed.
+    fn poll(&self, _: &mut App) -> bool {
+        false
+    }
+
+    /// What the page keeps in each pane: its search, filters and what it has read. Reached by its type, with
+    /// `ChatPane::page`.
+    fn state(&self) -> Option<Box<dyn std::any::Any>> {
+        None
+    }
+
+    /// Whether a menu of the page's is open in this pane, so window-wide shortcuts wait.
+    fn menu_open(&self, _: &App) -> bool {
+        false
+    }
+
+    /// This pane doesn't have the keyboard any more.
     fn put_down(&self, _: &mut App) {}
 
     /// Whether two panes can have the same page.
@@ -143,6 +159,23 @@ impl Kind for Missing {
             rune::col().grow(1.0).w_full().center().child(rune::text("Agenthail can't open this page.").font(k.text(agenthail_ui::theme::BODY)).color(agenthail_ui::theme::ink2()))
         })
     }
+}
+
+pub fn poll(s: &mut App) -> bool {
+    let mut changed = false;
+    crate::ui::window::within(s, crate::ui::window::MAIN, |s| {
+        crate::ui::chat_pane::each(s, |s| {
+            for kind in all() {
+                changed |= kind.poll(s);
+            }
+        });
+    });
+    changed
+}
+
+/// Whether the page in this pane has a menu open.
+pub fn menu_open(s: &App) -> bool {
+    s.route().is_some_and(|at| of(at).menu_open(s))
 }
 
 /// The project the page in this pane is about.

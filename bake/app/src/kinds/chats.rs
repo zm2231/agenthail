@@ -1,4 +1,5 @@
 use super::*;
+use crate::over::listing;
 
 pub struct Chats;
 
@@ -27,6 +28,18 @@ impl Kind for Chats {
     }
 
     fn put_down(&self, s: &mut App) {
-        s.ov.sessions_query.focused = false;
+        listing::state_mut(s).query.focused = false;
+    }
+
+    fn state(&self) -> Option<Box<dyn std::any::Any>> {
+        Some(Box::new(listing::State::default()))
+    }
+
+    fn poll(&self, s: &mut App) -> bool {
+        listing::poll(s)
+    }
+
+    fn menu_open(&self, s: &App) -> bool {
+        listing::state(s).menu_open()
     }
 }

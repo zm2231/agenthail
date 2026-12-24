@@ -272,7 +272,7 @@ fn the_working_count_opens_the_working_chats() {
     assert!(says(&rt, "4 working"));
     press(&mut rt, "home-count-working");
     assert!(rt.state.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS)), "the count opens the chat list");
-    assert_eq!(rt.state.ov.list.status.as_deref(), Some("working"), "filtered to the working ones");
+    assert_eq!(crate::over::listing::state(&rt.state).status.as_deref(), Some("working"), "filtered to the working ones");
 }
 
 #[test]

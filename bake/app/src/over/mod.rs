@@ -72,10 +72,6 @@ pub struct Over {
     pub timeout_due: bool,
     pub session_notices: HashMap<String, (u64, String)>,
     notices_said: u64,
-    pub list: listing::State,
-    pub sessions_project: Option<String>,
-    pub sessions_project_open: bool,
-    pub sessions_query: TextEdit,
     pub inbox: inbox::State,
     pub ext: extensions::State,
     pub search: search::State,
@@ -121,10 +117,6 @@ impl Over {
             timeout_due: false,
             session_notices: HashMap::new(),
             notices_said: 0,
-            list: listing::State::default(),
-            sessions_project: None,
-            sessions_project_open: false,
-            sessions_query: TextEdit::new(""),
             inbox: inbox::State::default(),
             ext: extensions::State::new(),
             search: search::State::default(),
@@ -456,7 +448,7 @@ pub fn pages_covered(s: &App) -> bool {
         || s.accounts.planning.is_some()
         || !s.limits.warnings.is_empty()
         || s.limits.picking.is_some()
-        || (s.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS)) && (s.ov.list.status_open || s.ov.list.surface_open || s.ov.sessions_project_open))
+        || crate::kinds::menu_open(s)
 }
 
 pub fn note_open(s: &App) -> bool {

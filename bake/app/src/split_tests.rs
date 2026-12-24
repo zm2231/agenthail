@@ -656,3 +656,47 @@ fn splitting_takes_the_cursor_from_every_field_of_the_form() {
         assert!(rt.state.chats.active() == 1 && !crate::ui::new_session::focused_for_test(&rt.state), "field {field}");
     }
 }
+
+#[test]
+fn two_lists_of_chats_keep_their_own_search_and_filters() {
+    if !isolated("split::two_lists_of_chats_keep_their_own_search_and_filters") {
+        return;
+    }
+    let dir = Dir::new("split-two-lists");
+    let mut rt = opened(&dir);
+    rt.update(|s, _| crate::over::sessions::open(s, |list| list.query = rune::TextEdit::new("left")));
+    settle(&mut rt);
+    press(&mut rt, Key::Command('d'), CMD);
+    let words = |rt: &Runtime<App>| rt.state.chats.iter().map(|p| p.page::<crate::over::listing::State>().query.text.clone()).collect::<Vec<_>>();
+    assert_eq!(words(&rt), ["left", ""]);
+    press(&mut rt, Key::Command('f'), CMD);
+    press(&mut rt, Key::Text("r".into()), Mods::default());
+    assert_eq!(words(&rt), ["left", "r"], "typing goes to the pane in use");
+    rt.update(|s, _| crate::over::sessions::open(s, |list| list.status = Some("working".into())));
+    settle(&mut rt);
+    let status = |id| rt.state.chats.get(id).unwrap().page::<crate::over::listing::State>().status.clone();
+    assert_eq!((status(FIRST), status(1)), (None, Some("working".into())));
+}
+
+#[test]
+fn a_page_in_a_wide_pane_and_a_narrow_one_fits_each() {
+    if !isolated("split::a_page_in_a_wide_pane_and_a_narrow_one_fits_each") {
+        return;
+    }
+    let dir = Dir::new("split-two-widths");
+    let mut rt = opened(&dir);
+    rt.update(|s, _| crate::over::nav::go(s, Route::project("p1")));
+    settle(&mut rt);
+    press(&mut rt, Key::Command('d'), CMD);
+    rt.update(|s, _| {
+        s.chats.layout.set_ratio(&rune_kit::DockPath::root(), 0.7);
+    });
+    settle(&mut rt);
+    let sizes = |rt: &Runtime<App>| rt.state.chats.iter().map(|p| p.sizes["overview-width"]).collect::<Vec<_>>();
+    let was = sizes(&rt);
+    assert!(was[0] > was[1] * 1.5, "each has its own width: {was:?}");
+    for _ in 0..5 {
+        rt.frame(DT);
+    }
+    assert_eq!(sizes(&rt), was, "and they don't take turns");
+}

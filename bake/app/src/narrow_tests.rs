@@ -321,7 +321,7 @@ fn menus_and_pickers_open_as_sheets_in_one_half_of_a_bent_phone() {
         s.ov.inspector.set_open(on);
         s.panel.adding = on;
     };
-    let status: Set = |s, on| s.ov.list.status_open = on;
+    let status: Set = |s, on| crate::over::listing::state_mut(s).status_open = on;
     let project: Set = |s, _| crate::over::projects::open_menu(s, "p1", None);
     for (route, set, sheet) in [
         (Route::session("a"), session, "session-menu-sheet"),
@@ -355,13 +355,13 @@ fn a_menu_on_a_phone_does_what_was_tapped_and_closes_from_its_shade() {
     press(&mut rt, "status-filter-trigger");
     assert!(shown(&rt, "status-filter-sheet"));
     press(&mut rt, "status-filter-1");
-    assert!(rt.state.ov.list.status.is_some() && !rt.state.ov.list.status_open);
+    assert!(crate::over::listing::state(&rt.state).status.is_some() && !crate::over::listing::state(&rt.state).status_open);
     press(&mut rt, "status-filter-trigger");
     rt.pointer_move(200.0, 30.0);
     rt.pointer_down(200.0, 30.0);
     rt.pointer_up(200.0, 30.0);
     settle(&mut rt);
-    assert!(!rt.state.ov.list.status_open);
+    assert!(!crate::over::listing::state(&rt.state).status_open);
 }
 
 #[test]
@@ -378,7 +378,7 @@ fn a_sheet_on_a_phone_is_all_a_screen_reader_can_reach() {
     let sheet = read(&mut rt);
     assert!(sheet.contains("Waiting on you") && !sheet.contains("Search chats"), "only the sheet is read: {sheet}");
     press(&mut rt, "status-filter-sheet-close");
-    assert!(!rt.state.ov.list.status_open && read(&mut rt).contains("Search chats"));
+    assert!(!crate::over::listing::state(&rt.state).status_open && read(&mut rt).contains("Search chats"));
 
     go(&mut rt, Route::session("a"));
     rt.update(|s, _| s.menus.open = Some(crate::ui::session_menu::Open { session: "a".into(), at: None, sub: true }));

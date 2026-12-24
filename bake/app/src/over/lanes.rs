@@ -123,7 +123,12 @@ pub fn view(s: &App, cx: &mut Cx<App>, l: &Lanes, main_kit: &Kit) -> El {
         .w_full()
         .h_full()
         .scroll(ScrollSpec { stick_bottom: false })
-        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, MEASURED, r[2]));
+        .on_layout({
+            let pane = s.chat().id;
+            move |s: &mut App, r: [f32; 4]| {
+                ui::keep_width(s, pane, MEASURED, r[2]);
+            }
+        });
     let main = crate::shell::beside::scrolls("lanes", main, 0.0).child(page);
     let pkey = key.to_string();
     let crumb = row().shrink().min_w(0.0).items_center().on_press(move |s: &mut App| crate::over::nav::send(s, agenthail_ui::nav::Event::ProjectRow(pkey.clone()))).child(ui::crumb(&[(&p.name, false), ("Work", true)], &k));

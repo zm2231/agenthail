@@ -82,7 +82,7 @@ fn shown_elsewhere(s: &App, route: &Route) -> Option<usize> {
 
 pub fn keep_listed(s: &mut App, id: &str) {
     if s.ov.d.session(id).is_none()
-        && let Some(row) = s.ov.list.listing.as_ref().and_then(|l| l.rows.get(id)).cloned()
+        && let Some(row) = super::listing::row(s, id).cloned()
     {
         super::search::pin_read(s, row);
     }
@@ -345,7 +345,7 @@ pub fn width(s: &App) -> f32 {
     if !shows_arrows(s) {
         return 0.0;
     }
-    super::ui::fit_width(s, MEASURED).map_or(0.0, |w| w + GAP)
+    s.ov.widths.get(MEASURED).map_or(0.0, |w| w + GAP)
 }
 
 pub fn arrows(s: &App, k: &Kit) -> Option<El> {
@@ -359,7 +359,9 @@ pub fn arrows(s: &App, k: &Kit) -> Option<El> {
         forward(s);
     });
     let forward = (!agenthail_ui::form::touch()).then(|| forward.build(k).key("nav-forward"));
-    Some(row().key("nav-arrows").gap(ARROW_GAP).items_center().child(back.build(k).key("nav-back")).children(forward).on_layout(|s: &mut App, r: [f32; 4]| super::ui::keep_width(s, MEASURED, r[2])))
+    Some(row().key("nav-arrows").gap(ARROW_GAP).items_center().child(back.build(k).key("nav-back")).children(forward).on_layout(|s: &mut App, r: [f32; 4]| {
+        s.ov.widths.insert(MEASURED.to_string(), r[2]);
+    }))
 }
 
 pub fn lead(s: &App, k: &Kit, content: El) -> El {
