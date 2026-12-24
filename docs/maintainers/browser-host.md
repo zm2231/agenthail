@@ -67,11 +67,11 @@ keeps the only record of tabs:
   `not_found` (tab ids are random, so one never names a newer tab), and `open`
   starts a fresh tab.
 - `tabs.snapshot` takes the page's accessibility tree in Playwright's `ai`
-  mode, with `[ref=eN]` element refs, writes all of it to a file (see
-  [Output files](#output-files)) and returns `file`, `bytes`, `lines` and
+  mode, with `[ref=eN]` element refs, and returns `bytes`, `lines` and
   `snapshot`. When the whole result fits the caller's `limit` (encoded bytes,
   counting `<`, `>` and `&` as the daemon's six-byte escapes), `snapshot` is the
-  whole tree and `truncated` is false. Otherwise `snapshot` is its head, cut at
+  whole tree, `truncated` is false and there is no `file`. Otherwise the whole
+  tree is written to `file` (see [Output files](#output-files)), `snapshot` is its head, cut at
   a line to fit (a line over an eighth of the limit is itself cut and ends in
   `…`, which is not in the file), `truncated` is true and `full` says, in words a model reads,
   that the whole tree is in `file` and its refs are valid until the next
@@ -123,7 +123,10 @@ keeps the only record of tabs:
   network idle, at most 30 seconds.
 - `tabs.open`, `tabs.navigate`, `tabs.act` and `tabs.dialog` return once the
   page they lead to has loaded, the data it asked for has arrived and its DOM
-  has been still for 100 ms, or after 2 seconds with `settled: false`. A tab
+  has been still for 100 ms, or after 2 seconds with `settled: false`.
+  `tabs.navigate` first stops a script that has held the page for 3 seconds.
+  When the server answers the page with an HTTP error, `tabs.open` and
+  `tabs.navigate` return its `status`. A tab
   the page opened belongs to the same owner and is listed in `opened`. An
   action that closes its own tab returns `closed: true`.
 - `tabs.evaluate` runs JavaScript in the page: an expression, a function
@@ -145,7 +148,7 @@ keeps the only record of tabs:
 
 ## Output files
 
-Snapshots, text, link lists, script results and screenshots go under `~/.agenthail/browser-host/out/`, in one
+Screenshots, and snapshots, text, link lists and script results too long to return whole, go under `~/.agenthail/browser-host/out/`, in one
 directory per owner (named by a hash of the owner id, mode 0700; files 0600).
 Each owner keeps at most 64 MiB: a write removes that owner's oldest files
 beyond it, and a single result larger than that is refused (`too_large`).

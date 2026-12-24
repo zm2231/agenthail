@@ -244,8 +244,8 @@ func TestTextAndLinksFitTheResultAndAScreenshotIsSavedOnlyInsideTheSessionsFolde
 		t.Fatalf("snapshot depth 0: code %q", code)
 	}
 	shallow := browse(t, f.parent, map[string]any{"action": "snapshot", "tab": tab, "depth": 1})
-	if tree, err := os.ReadFile(shallow["file"].(string)); err != nil || shallow["lines"] != float64(601) || strings.Contains(string(tree), "link ") {
-		t.Fatalf("snapshot depth 1: %v lines, want the list and its 600 items without their links (err %v)", shallow["lines"], err)
+	if tree, _ := shallow["snapshot"].(string); shallow["file"] != nil || shallow["truncated"] != false || shallow["lines"] != float64(601) || tree == "" || strings.Contains(tree, "link ") {
+		t.Fatalf("snapshot depth 1: %v lines, file %v, want the list and its 600 items whole, without their links or a file", shallow["lines"], shallow["file"])
 	}
 	links := browse(t, f.parent, map[string]any{"action": "links", "tab": tab})
 	if !strings.HasPrefix(links["links"].(string), `["quoted" & 0](`+f.page+`/long#0)`) {
