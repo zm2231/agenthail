@@ -17,6 +17,7 @@ type Store struct {
 	repairs  atomic.Uint64
 	vectors  vectorCache
 	feeds    workFeeds
+	digests  runningDigests
 }
 
 func NewStore(db, read *sql.DB) *Store {

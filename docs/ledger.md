@@ -431,7 +431,7 @@ After going back to an older Agenthail with `agenthail registry restore`, the ol
 
 ### Checking that two hosts agree
 
-On every pull, the owner sends a digest of its log through the laptop's new cursor. The laptop compares it with a digest of its own log over the same range. If the two differ, the laptop finds the first owner position where they diverge, and doctor reports it.
+On every pull, the owner sends a digest of its log through the laptop's new cursor. The laptop compares it with a digest of its own log over the same range. If the two differ, the laptop finds the first owner position where they diverge, and doctor reports it. Each host keeps a running digest and adds only new events to it. It hashes its whole log at the first pull after the daemon starts, when a stored event gains or loses its owner position, after a repair, and at least once an hour, so an event altered in place is found within the hour. The laptop also hashes its whole log before it reports a difference.
 
 To check by hand, run on each host:
 

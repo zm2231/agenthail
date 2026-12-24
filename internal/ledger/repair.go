@@ -199,7 +199,7 @@ func (r Repair) Equal(other Repair) bool {
 }
 
 func (s *Store) TakeOwnerLog(projectKey, owner string, r Repair) error {
-	return s.syncWrite(projectKey, true, func(tx *sql.Tx) error {
+	err := s.syncWrite(projectKey, true, func(tx *sql.Tx) error {
 		s.repairs.Add(1)
 		var current string
 		if err := tx.QueryRow(`SELECT owner_host_id FROM ledger_state WHERE project_key=?`, projectKey).Scan(&current); err != nil {
@@ -248,6 +248,8 @@ func (s *Store) TakeOwnerLog(projectKey, owner string, r Repair) error {
 		_, err = tx.Exec(`UPDATE ledger_state SET owner_cursor=MIN(owner_cursor,(SELECT COALESCE(MAX(owner_seq),0) FROM ledger_events WHERE project_key=?1)) WHERE project_key=?1`, projectKey)
 		return err
 	})
+	s.digests.forget([]string{projectKey})
+	return err
 }
 
 func issued(e Event) (id, title string) {

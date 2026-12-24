@@ -38,7 +38,7 @@ func TestTheReplicaChecksItsLogAgainstTheOwnersAndFindsTheFirstDifference(t *tes
 	if err := mac.reg.ReadDB().QueryRow(`SELECT owner_seq FROM ledger_events WHERE project_key=? AND owner_seq>0 ORDER BY owner_seq LIMIT 1 OFFSET 1`, widgetKey).Scan(&changed); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := mac.reg.WriteDB().Exec(`UPDATE ledger_events SET payload=CAST(payload AS TEXT)||' ' WHERE project_key=? AND owner_seq=?`, widgetKey, changed); err != nil {
+	if _, err := mac.reg.WriteDB().Exec(`DELETE FROM ledger_events WHERE project_key=? AND owner_seq=?`, widgetKey, changed); err != nil {
 		t.Fatal(err)
 	}
 	host, ok := mac.daemon.pairedHost(record.ID)
