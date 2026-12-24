@@ -8,6 +8,11 @@ use crate::App;
 pub type Id = u32;
 pub const FIRST: Id = 0;
 
+pub struct Recall {
+    pub shown: String,
+    pub unsent: String,
+}
+
 /// What one chat on screen owns. Two panes never share any of it.
 pub struct ChatPane {
     pub id: Id,
@@ -15,8 +20,10 @@ pub struct ChatPane {
     pub chat: Option<String>,
     pub composer: TextEdit,
     pub composer_for: Option<String>,
-    /// The draft this pane and the saved one last agreed on. Anything else in the box was put there since.
+    /// The draft this pane and the saved one last agreed on. Anything else in the box was typed since.
     pub agreed: String,
+    /// An older prompt shown in place of the unsent words. It never becomes the saved draft unless it's changed.
+    pub recall: Option<Recall>,
     pub paste: Option<super::paste::Editing>,
     pub cover: Cover,
     pub popup: super::complete::Popup,
@@ -33,6 +40,7 @@ impl ChatPane {
             composer: TextEdit::new(""),
             composer_for: None,
             agreed: String::new(),
+            recall: None,
             paste: None,
             cover: Cover::default(),
             popup: Default::default(),
@@ -209,10 +217,9 @@ pub fn fill(s: &mut App, chat: &str, draft: &str, focus: bool) -> bool {
     any
 }
 
-/// Puts words that came back in front of the unsent draft for `chat`, ending any look at an older prompt first.
+/// Puts words that came back in front of the unsent words for `chat`.
 pub fn hand_back(s: &mut App, chat: &str, words: &str, focus: bool) {
-    super::complete::stop_recall(s, chat);
-    let merged = feed::composer::put_back(&crate::shown_text(s, chat), words);
+    let merged = feed::composer::put_back(&crate::unsent_text(s, chat), words);
     if !fill(s, chat, &merged, focus) {
         s.drafts.set(chat, &merged);
     }

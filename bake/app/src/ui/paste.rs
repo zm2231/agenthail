@@ -52,9 +52,30 @@ pub fn tokenized(text: &str) -> String {
     paste::shared().add(text).unwrap_or_else(|| text.to_string())
 }
 
+/// What this pane's message box holds that hasn't been sent, not an older prompt it's showing.
+pub fn unsent(s: &App) -> String {
+    let shown = draft(s);
+    match &s.chat().recall {
+        Some(r) if r.shown == shown => r.unsent.clone(),
+        _ => shown,
+    }
+}
+
+/// Shows an older prompt without saving it over the unsent words.
+pub fn recall(s: &mut App, prompt: &str) {
+    finish(s);
+    let unsent = unsent(s);
+    set_composer(s, &unsent);
+    let focused = s.chat().composer.focused;
+    s.chat_mut().composer = edit(prompt);
+    s.chat_mut().composer.focused = focused;
+    s.chat_mut().recall = Some(super::chat_pane::Recall { shown: draft(s), unsent });
+}
+
 /// Replaces the message box and saves it at once, so only typing can leave it ahead of the saved draft.
 pub fn set_composer(s: &mut App, text: &str) {
     finish(s);
+    s.chat_mut().recall = None;
     let focused = s.chat().composer.focused;
     s.chat_mut().composer = edit(text);
     s.chat_mut().composer.focused = focused;

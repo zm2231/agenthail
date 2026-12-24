@@ -59,11 +59,7 @@ fn unsent(s: &App) -> Value {
 }
 
 fn drafts(s: &App) -> feed::composer::Drafts {
-    let mut drafts = s.drafts.clone();
-    for (id, origin) in crate::ui::complete::browse_origins(s) {
-        drafts.set(&id, &origin);
-    }
-    drafts
+    s.drafts.clone()
 }
 
 fn pasted(s: &App, drafts: &feed::composer::Drafts) -> Value {

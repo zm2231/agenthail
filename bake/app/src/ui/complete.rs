@@ -200,16 +200,6 @@ fn line_end(t: &str, caret: usize) -> bool {
     !t[caret.min(t.len())..].contains('\n')
 }
 
-pub fn browse_origins(s: &App) -> Vec<(String, String)> {
-    let shown = |id: &str| crate::shown_text(s, id);
-    s.complete
-        .history
-        .iter()
-        .filter(|&(id, h)| h.current().is_some_and(|c| super::paste::expand(c) == super::paste::expand(&shown(id))))
-        .map(|(id, h)| (id.clone(), h.origin().unwrap_or_default().to_string()))
-        .collect()
-}
-
 pub(super) fn replace_composer(s: &mut App, text: &str) {
     super::paste::set_composer(s, text);
 }
@@ -256,23 +246,29 @@ pub fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     let draft = super::paste::draft(s);
     if let Some(h) = s.complete.history.get_mut(&id).filter(|h| h.browsing() && h.current() != Some(draft.as_str())) {
         h.stop();
-        return false;
+        if s.chat().recall.as_ref().is_none_or(|r| r.shown != draft) {
+            return false;
+        }
     }
     match ev.key {
         Key::Up if line_start(&s.chat().composer.text, s.chat().composer.focus) => {
-            let current = draft;
+            let current = super::paste::unsent(s);
             let history = s.complete.history.entry(id).or_default();
             match history.older(&current) {
                 Some(text) => {
-                    replace_composer(s, &text);
+                    super::paste::recall(s, &text);
                     true
                 }
                 None => history.browsing(),
             }
         }
         Key::Down if line_end(&s.chat().composer.text, s.chat().composer.focus) => {
-            let Some(text) = s.complete.history.get_mut(&id).filter(|h| h.browsing()).and_then(History::newer) else { return false };
-            replace_composer(s, &text);
+            let newer = s.complete.history.get_mut(&id).filter(|h| h.browsing()).and_then(|h| h.newer().filter(|_| h.browsing()));
+            match newer {
+                Some(text) => super::paste::recall(s, &text),
+                None if s.chat().recall.is_some() => end_recall(s),
+                None => return false,
+            }
             true
         }
         _ => false,
@@ -406,38 +402,24 @@ pub fn pump(s: &mut App) -> bool {
 }
 
 fn leave_history(s: &mut App, left: &str) {
-    if super::window::writing_to(s, left) {
-        return;
-    }
-    let Some(h) = s.complete.history.get_mut(left) else { return };
-    let recalled = h.current().map(super::paste::expand);
-    if let Some(draft) = h.leave()
-        && recalled == Some(super::paste::expand(s.drafts.get(left)))
+    if !super::window::writing_to(s, left)
+        && let Some(h) = s.complete.history.get_mut(left)
     {
-        s.drafts.set(left, &draft);
-    }
-}
-
-/// Puts the unsent draft for `id` back if an older prompt is showing in its place.
-pub fn stop_recall(s: &mut App, id: &str) {
-    if let Some((_, origin)) = browse_origins(s).into_iter().find(|(chat, _)| chat == id)
-        && !super::chat_pane::fill(s, id, &origin, false)
-    {
-        s.drafts.set(id, &origin);
-    }
-    if let Some(h) = s.complete.history.get_mut(id) {
         h.leave();
     }
 }
 
 pub fn leave_all_history(s: &mut App) {
-    for (id, origin) in browse_origins(s) {
-        if !super::chat_pane::fill(s, &id, &origin, false) {
-            s.drafts.set(&id, &origin);
-        }
-    }
+    super::chat_pane::each(s, end_recall);
     for h in s.complete.history.values_mut() {
         h.leave();
+    }
+}
+
+fn end_recall(s: &mut App) {
+    if s.chat().recall.is_some() {
+        let unsent = super::paste::unsent(s);
+        super::paste::set_composer(s, &unsent);
     }
 }
 
@@ -653,7 +635,13 @@ pub fn done(s: &mut App, done: Done) {
                 s.complete.goal_keys.retain(|(_, text), (_, sent)| *text != goal || feed::composer::current(&s.rekeyed, sent) != id);
             }
             if result.as_ref().is_ok_and(|d| *d != feed::composer::Delivered::Unconfirmed) && !super::attach::has(s, &id) {
-                let same = super::paste::expand(&crate::shown_text(s, &id)).trim() == super::paste::expand(&typed).trim();
+                let typed = super::paste::expand(&typed).trim().to_string();
+                super::chat_pane::each(s, |s| {
+                    if s.chat().composer_for.as_deref() == Some(id.as_str()) && super::paste::expand(&super::paste::draft(s)).trim() == typed {
+                        end_recall(s);
+                    }
+                });
+                let same = super::paste::expand(&crate::unsent_text(s, &id)).trim() == typed;
                 if same && !super::chat_pane::fill(s, &id, "", false) {
                     s.drafts.set(&id, "");
                 }

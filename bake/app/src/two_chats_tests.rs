@@ -232,7 +232,7 @@ fn leaving_one_copy_while_an_old_prompt_is_recalled_keeps_the_unsent_words() {
     letters(&mut rt, "unsent");
     key(&mut rt, Key::Up);
     settle(&mut rt);
-    assert_eq!(boxes(&rt), ["an old prompt", "an old prompt"]);
+    assert_eq!(boxes(&rt), ["unsent", "an old prompt"]);
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session(RIGHT)));
     settle(&mut rt);
     assert_eq!(boxes(&rt), ["", "an old prompt"], "the other copy goes on browsing");
@@ -349,7 +349,7 @@ fn a_message_handed_back_during_recall_keeps_the_unsent_words_too() {
         settle(&mut rt);
         let saved = crate::over::layout::encode(&rt.state);
         for words in ["unsent", "taken back"] {
-            assert!(crate::shown_text(&rt.state, LEFT).contains(words), "elsewhere {elsewhere}: {words}");
+            assert!(crate::unsent_text(&rt.state, LEFT).contains(words), "elsewhere {elsewhere}: {words}");
             assert!(saved.contains(words), "elsewhere {elsewhere}: {words} is saved");
         }
     }
@@ -415,4 +415,88 @@ fn a_send_that_fails_late_comes_back_to_its_own_chat() {
     letters(&mut rt, "!");
     assert_eq!(said(&rt).0, "left!");
     assert!(rt.state.unsent.list(LEFT).is_empty() && rt.state.unsent.list(RIGHT)[0].text == "for the right");
+}
+
+/// One chat with unsent words, showing an older prompt in their place.
+fn recalling(dir: &Dir, prompt: &str, unsent: &str) -> Runtime<App> {
+    let mut rt = two_chats(dir);
+    let prompt = prompt.to_string();
+    rt.update(move |s, _| crate::ui::complete::delivered(s, LEFT, &prompt));
+    click(&mut rt, 300.0);
+    letters(&mut rt, unsent);
+    key(&mut rt, Key::Up);
+    settle(&mut rt);
+    rt
+}
+
+#[test]
+fn an_older_prompt_on_show_is_never_the_saved_draft() {
+    if !isolated("two_chats::an_older_prompt_on_show_is_never_the_saved_draft") {
+        return;
+    }
+    let dir = Dir::new("recall-saved");
+    let mut rt = recalling(&dir, "an old prompt", "unsent");
+    assert_eq!((boxes(&rt)[0].as_str(), rt.state.drafts.get(LEFT)), ("an old prompt", "unsent"));
+    letters(&mut rt, "!");
+    settle(&mut rt);
+    assert_eq!(rt.state.drafts.get(LEFT), boxes(&rt)[0], "changing it makes it the draft");
+    assert!(boxes(&rt)[0].contains('!') && boxes(&rt)[0].contains("old prompt"));
+}
+
+#[test]
+fn a_goal_set_late_leaves_the_unsent_words_under_a_recalled_command() {
+    if !isolated("two_chats::a_goal_set_late_leaves_the_unsent_words_under_a_recalled_command") {
+        return;
+    }
+    let dir = Dir::new("recall-goal");
+    let mut rt = recalling(&dir, "/goal plan", "unsent");
+    assert_eq!(boxes(&rt)[0], "/goal plan");
+    let window = rt.state.windows.current();
+    let done = crate::ui::complete::Done::Goal(LEFT.into(), "/goal plan".into(), "plan".into(), "k".into(), window, None, Ok(feed::composer::Delivered::Sent));
+    send(&rt, Bg::Complete(done));
+    settle(&mut rt);
+    assert_eq!((boxes(&rt)[0].as_str(), rt.state.drafts.get(LEFT)), ("unsent", "unsent"));
+}
+
+#[test]
+fn recall_in_one_copy_leaves_the_other_showing_the_unsent_words() {
+    if !isolated("two_chats::recall_in_one_copy_leaves_the_other_showing_the_unsent_words") {
+        return;
+    }
+    let dir = Dir::new("recall-copies");
+    let mut rt = two_chats(&dir);
+    rt.update(|s, _| crate::ui::complete::delivered(s, LEFT, "an old prompt"));
+    both_on_the_left_chat(&mut rt);
+    click(&mut rt, 300.0);
+    letters(&mut rt, "unsent");
+    key(&mut rt, Key::Up);
+    settle(&mut rt);
+    assert_eq!(boxes(&rt), ["an old prompt", "unsent"]);
+    click(&mut rt, 900.0);
+    letters(&mut rt, "!");
+    settle(&mut rt);
+    let words = rt.state.drafts.get(LEFT).to_string();
+    assert!(words.contains("unsent") && words.contains('!'));
+    assert_eq!(boxes(&rt), [words.clone(), words], "typing in one ends the look back in the other");
+}
+
+#[test]
+fn words_for_a_new_lead_join_the_unsent_words_not_the_recalled_prompt() {
+    if !isolated("two_chats::words_for_a_new_lead_join_the_unsent_words_not_the_recalled_prompt") {
+        return;
+    }
+    let dir = Dir::new("recall-lead");
+    let mut rt = recalling(&dir, "an old prompt", "unsent");
+    rt.update(|s, _| {
+        s.ov.projects.lead_drafts.insert("p1".into(), rune::TextEdit::new("for the lead"));
+    });
+    let ready = |id: &str| session(id, 0, json!({"capabilities": {"send": true, "attach": true}}));
+    let mut raw = recorded(2, vec![ready(LEFT), ready(RIGHT)]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "a", "sessionId": LEFT, "surface": "claude"}])).unwrap();
+    send(&rt, Bg::Overview(Box::new(fetched(raw))));
+    settle(&mut rt);
+    assert!(rt.state.ov.projects.lead_drafts.is_empty(), "the words moved to the lead");
+    let saved = rt.state.drafts.get(LEFT).to_string();
+    assert!(saved.contains("unsent") && saved.contains("for the lead") && !saved.contains("old prompt"), "{saved:?}");
+    assert_eq!(boxes(&rt)[0], saved);
 }

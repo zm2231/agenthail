@@ -505,10 +505,11 @@ pub fn drain(s: &mut App) -> bool {
         if let Some(draft) = s.ov.projects.lead_drafts.remove(&key)
             && !draft.text.trim().is_empty()
         {
-            let held = crate::shown_text(s, &lead);
+            let held = crate::unsent_text(s, &lead);
             let text = if held.trim().is_empty() { draft.text.clone() } else { format!("{}\n{}", held.trim_end(), draft.text) };
-            s.drafts.set(&lead, &text);
-            crate::ui::chat_pane::fill(s, &lead, &text, false);
+            if !crate::ui::chat_pane::fill(s, &lead, &text, false) {
+                s.drafts.set(&lead, &text);
+            }
         }
         changed = true;
     }

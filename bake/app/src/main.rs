@@ -995,7 +995,7 @@ fn waiting_earlier(s: &App, id: &str) -> bool {
 
 fn clear_sent(s: &mut App, id: &str, unsent: &Unsent) {
     let chips = s.attach.tray.chips(id).len();
-    let same = ui::attach::adding(s, id) == 0 && ui::paste::expand(&shown_text(s, id)).trim() == unsent.text && chips == unsent.attachments.len() && s.attach.tray.ready(id).is_ok_and(|now| unsent.same(&unsent.text, &now));
+    let same = ui::attach::adding(s, id) == 0 && ui::paste::expand(&unsent_text(s, id)).trim() == unsent.text && chips == unsent.attachments.len() && s.attach.tray.ready(id).is_ok_and(|now| unsent.same(&unsent.text, &now));
     if !same {
         return;
     }
@@ -1161,7 +1161,7 @@ pub fn unsent_held(s: &App, id: &str) -> bool {
 
 fn shows(s: &App, id: &str, unsent: &Unsent) -> bool {
     let attached = s.attach.tray.ready(id).unwrap_or_default();
-    ui::paste::expand(&shown_text(s, id)).trim() == unsent.text && unsent.attachments.iter().all(|a| attached.iter().any(|b| b.id == a.id))
+    ui::paste::expand(&unsent_text(s, id)).trim() == unsent.text && unsent.attachments.iter().all(|a| attached.iter().any(|b| b.id == a.id))
 }
 
 pub fn offers_new_send(s: &App, id: &str) -> bool {
@@ -1176,7 +1176,7 @@ fn new_send_target(s: &App, id: &str) -> Option<Unsent> {
 }
 
 fn boxed(s: &App, id: &str, unsent: &Unsent) -> bool {
-    ui::attach::adding(s, id) == 0 && ui::attach::ready(s, id).is_ok_and(|now| unsent.same(ui::paste::expand(&shown_text(s, id)).trim(), &now))
+    ui::attach::adding(s, id) == 0 && ui::attach::ready(s, id).is_ok_and(|now| unsent.same(ui::paste::expand(&unsent_text(s, id)).trim(), &now))
 }
 
 pub fn send_as_new(s: &mut App, id: &str, tx: &mut Tx) {
@@ -1365,6 +1365,14 @@ pub fn put_in_composer(s: &mut App, id: &str, text: &str) {
     over::layout::save(s);
 }
 
+/// The unsent words for a chat, wherever they are. A message box may be showing an older prompt instead.
+fn unsent_text(s: &App, id: &str) -> String {
+    match ui::chat_pane::holding(s, id) {
+        Some(pane) => ui::chat_pane::draw(s, pane, || ui::paste::unsent(s)),
+        None => s.drafts.get(id).to_string(),
+    }
+}
+
 fn shown_text(s: &App, id: &str) -> String {
     match ui::chat_pane::holding(s, id) {
         Some(pane) => ui::chat_pane::draw(s, pane, || ui::paste::draft(s)),
@@ -1373,7 +1381,7 @@ fn shown_text(s: &App, id: &str) -> String {
 }
 
 fn put_back(s: &mut App, id: &str, unsent: &Unsent) {
-    if !shown_text(s, id).trim().is_empty() || ui::attach::has(s, id) {
+    if !unsent_text(s, id).trim().is_empty() || ui::attach::has(s, id) {
         return;
     }
     ui::attach::restore(s, id, unsent);
@@ -1451,13 +1459,13 @@ pub fn switch_composer(s: &mut App) {
     ui::paste::finish(s);
     let carried = match s.chat_mut().composer_for.take() {
         Some(old) => {
-            let draft = ui::paste::draft(s);
+            let draft = ui::paste::unsent(s);
             if draft != s.chat().agreed {
                 s.drafts.set(&old, &draft);
             }
             String::new()
         }
-        None => ui::paste::draft(s).trim().to_string(),
+        None => ui::paste::unsent(s).trim().to_string(),
     };
     let draft = target.as_deref().map(|id| s.drafts.get(id).to_string()).unwrap_or_default();
     ui::paste::set_composer(s, &if carried.is_empty() { draft } else { feed::composer::put_back(&draft, &carried) });

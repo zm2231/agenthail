@@ -201,7 +201,7 @@ pub fn keep_drafts(s: &mut App) {
     for pane in &panes {
         super::chat_pane::within(s, *pane, |s| {
             let Some(id) = s.chat().composer_for.clone() else { return };
-            let draft = super::paste::draft(s);
+            let draft = super::paste::unsent(s);
             if draft != s.chat().agreed && !written.contains(&id) {
                 s.drafts.set(&id, &draft);
                 s.chat_mut().agreed = draft;
@@ -212,7 +212,7 @@ pub fn keep_drafts(s: &mut App) {
     for pane in panes {
         super::chat_pane::within(s, pane, |s| {
             let Some(id) = s.chat().composer_for.clone() else { return };
-            let (saved, draft) = (s.drafts.get(&id).to_string(), super::paste::draft(s));
+            let (saved, draft) = (s.drafts.get(&id).to_string(), super::paste::unsent(s));
             if saved != draft && !(saved.is_empty() && draft.trim().is_empty()) {
                 super::paste::set_composer(s, &saved);
             }
