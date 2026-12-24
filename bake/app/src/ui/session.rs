@@ -660,16 +660,17 @@ fn button_pad(k: &Kit) -> f32 {
 
 fn stuck_actions(s: &App, id: &str, k: &Kit) -> Vec<El> {
     let (again, back, drop, new) = (id.to_string(), id.to_string(), id.to_string(), id.to_string());
+    let pane = s.chat().id;
     let mut out = Vec::new();
     if crate::can_retry(s, id) {
-        out.push(Button::new("Retry").variant(ButtonVariant::Ghost).icon(&icons::ROTATE).build(k).key("send-retry").on_press(move |s: &mut App, tx: &mut Tx| crate::retry(s, &again, tx)));
+        out.push(Button::new("Retry").variant(ButtonVariant::Ghost).icon(&icons::ROTATE).build(k).key("send-retry").on_press(super::chat_pane::act(pane, move |s, tx| crate::retry(s, &again, tx))));
     }
     if crate::unsent_held(s, id) {
-        out.push(Button::new(crate::confirm_label(s, id, Confirm::PutBack)).variant(ButtonVariant::Ghost).build(k).key("send-put-back").on_press(move |s: &mut App| crate::put_back_unsent(s, &back)));
+        out.push(Button::new(crate::confirm_label(s, id, Confirm::PutBack)).variant(ButtonVariant::Ghost).build(k).key("send-put-back").on_press(super::chat_pane::act(pane, move |s, _| crate::put_back_unsent(s, &back))));
     }
-    out.push(Button::new(crate::confirm_label(s, id, Confirm::Discard)).variant(ButtonVariant::Ghost).build(k).key("send-dismiss").on_press(move |s: &mut App| crate::dismiss_unsent(s, &drop)));
+    out.push(Button::new(crate::confirm_label(s, id, Confirm::Discard)).variant(ButtonVariant::Ghost).build(k).key("send-dismiss").on_press(super::chat_pane::act(pane, move |s, _| crate::dismiss_unsent(s, &drop))));
     if crate::offers_new_send(s, id) {
-        out.push(Button::new(crate::confirm_label(s, id, Confirm::SendNew)).variant(ButtonVariant::Ghost).build(k).key("send-new").on_press(move |s: &mut App, tx: &mut Tx| crate::send_as_new(s, &new, tx)));
+        out.push(Button::new(crate::confirm_label(s, id, Confirm::SendNew)).variant(ButtonVariant::Ghost).build(k).key("send-new").on_press(super::chat_pane::act(pane, move |s, tx| crate::send_as_new(s, &new, tx))));
     }
     out
 }

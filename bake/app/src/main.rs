@@ -994,10 +994,13 @@ fn waiting_earlier(s: &App, id: &str) -> bool {
 }
 
 fn clear_sent(s: &mut App, id: &str, unsent: &Unsent) {
-    ui::chat_pane::end_recall_of(s, id, &unsent.text);
     let chips = s.attach.tray.chips(id).len();
-    let same = ui::attach::adding(s, id) == 0 && ui::paste::expand(&unsent_text(s, id)).trim() == unsent.text && chips == unsent.attachments.len() && s.attach.tray.ready(id).is_ok_and(|now| unsent.same(&unsent.text, &now));
-    if !same {
+    let same_files = ui::attach::adding(s, id) == 0 && chips == unsent.attachments.len() && s.attach.tray.ready(id).is_ok_and(|now| unsent.same(&unsent.text, &now));
+    if !same_files {
+        return;
+    }
+    ui::chat_pane::end_recall_of(s, id, &unsent.text);
+    if ui::paste::expand(&unsent_text(s, id)).trim() != unsent.text {
         return;
     }
     if !ui::chat_pane::fill(s, id, "", true) {
@@ -1499,6 +1502,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
     }
     over::layout::touched();
     let before = std::mem::replace(&mut s.rekeyed, rekeyed);
+    ui::window::keep_drafts(s);
     ui::chat_pane::each(s, ui::paste::end_recall);
     ui::window::keep_drafts(s);
     let now = feed::composer::now_ms();

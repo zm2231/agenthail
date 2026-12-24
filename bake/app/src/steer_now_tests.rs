@@ -59,7 +59,7 @@ pub(super) fn steering_daemon() -> (feed::catalog::Client, std::sync::mpsc::Rece
     (feed::catalog::Client::new(&base, "t"), log)
 }
 
-fn working(id: &str, steer: bool) -> Session {
+pub(super) fn working(id: &str, steer: bool) -> Session {
     session(id, 0, json!({"status": "busy", "capabilities": {"send": true, "attach": true, "interrupt": true, "steer": steer}}))
 }
 

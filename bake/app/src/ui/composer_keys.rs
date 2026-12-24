@@ -119,8 +119,7 @@ fn send_now(s: &mut App, x: &Session, tx: &mut Tx) {
         return;
     }
     if crate::busy_now(s, &x.id) && x.capabilities.steer {
-        let text = super::paste::draft(s);
-        crate::steer_text(s, &x.id, text, tx);
+        crate::steer_now(s, &x.id, tx);
     } else {
         super::complete::submit(s, &x.id, tx);
     }
@@ -153,17 +152,16 @@ fn held(s: &App, id: &str) -> bool {
     s.complete.keys.stash.contains_key(id) || super::attach::stashing(s, id)
 }
 
+/// Swaps the unsent draft and its files with the ones put aside. An older prompt on show just closes.
 fn stash(s: &mut App, id: &str) -> bool {
+    let looking = super::paste::recalling(s);
+    super::paste::end_recall(s);
     super::paste::finish(s);
     let empty = s.chat().composer.text.is_empty() && !super::attach::has(s, id);
     if empty && !held(s, id) {
-        return false;
+        return looking;
     }
-    let mut back = s.complete.keys.stash.remove(id).unwrap_or_default();
-    if super::paste::recalling(s) {
-        let unsent = super::paste::unsent(s);
-        back = if back.is_empty() { unsent } else { feed::composer::put_back(&unsent, &back) };
-    }
+    let back = s.complete.keys.stash.remove(id).unwrap_or_default();
     if !s.chat().composer.text.is_empty() {
         s.complete.keys.stash.insert(id.to_string(), super::paste::draft(s));
     }

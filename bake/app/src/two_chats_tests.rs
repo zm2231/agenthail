@@ -563,17 +563,115 @@ fn each_copy_of_a_chat_keeps_its_own_place_in_the_history() {
     assert_eq!(boxes(&rt), ["unsent", "third"]);
 }
 
+fn files(rt: &Runtime<App>) -> Vec<String> {
+    rt.state.attach.tray.chips(LEFT).iter().map(|c| c.name.clone()).collect()
+}
+
+fn attached(rt: &mut Runtime<App>, name: &str) {
+    let upload = feed::attach::Upload { id: format!("up-{name}"), name: name.into(), ..Default::default() };
+    rt.update(|s, _| s.attach.tray.restore(LEFT, &[upload]));
+    settle(rt);
+}
+
 #[test]
-fn putting_a_recalled_prompt_aside_brings_the_unsent_words_back() {
-    if !isolated("two_chats::putting_a_recalled_prompt_aside_brings_the_unsent_words_back") {
+fn putting_a_draft_aside_while_an_older_prompt_shows_keeps_its_files() {
+    if !isolated("two_chats::putting_a_draft_aside_while_an_older_prompt_shows_keeps_its_files") {
         return;
     }
     let dir = Dir::new("recall-stash");
     let mut rt = recalling(&dir, "an old prompt", "unsent");
+    attached(&mut rt, "mine.txt");
     let toggle = |rt: &mut Runtime<App>| {
         rt.key(KeyEvent { key: Key::Text("s".into()), mods: Mods { ctrl: true, ..Mods::default() } });
         settle(rt);
-        boxes(rt)[0].clone()
+        (boxes(rt)[0].clone(), files(rt))
     };
-    assert_eq!([toggle(&mut rt), toggle(&mut rt), toggle(&mut rt)], ["unsent", "an old prompt", "unsent"]);
+    let mine = ("unsent".to_string(), vec!["mine.txt".to_string()]);
+    assert_eq!(toggle(&mut rt), (String::new(), vec![]));
+    assert_eq!(toggle(&mut rt), mine);
+    toggle(&mut rt);
+    letters(&mut rt, "second");
+    attached(&mut rt, "other.txt");
+    let second = ("second".to_string(), vec!["other.txt".to_string()]);
+    key(&mut rt, Key::Up);
+    settle(&mut rt);
+    assert_eq!(boxes(&rt)[0], "an old prompt");
+    assert_eq!([toggle(&mut rt), toggle(&mut rt)], [mine, second], "each draft keeps its own files");
+}
+
+#[test]
+fn a_steer_that_is_refused_leaves_the_unsent_words_under_the_older_prompt() {
+    if !isolated("two_chats::a_steer_that_is_refused_leaves_the_unsent_words_under_the_older_prompt") {
+        return;
+    }
+    let dir = Dir::new("recall-steer");
+    let mut rt = recalling(&dir, "an old prompt", "unsent");
+    let (client, log) = super::steer_now::steering_daemon();
+    rt.update(|s, _| {
+        s.hosts.connected(client);
+        s.fixtures = None;
+        s.sessions = std::sync::Arc::new(vec![super::steer_now::working(LEFT, true), super::steer_now::working(RIGHT, true)]);
+        s.attach.tray.add_failed(LEFT, "bad.txt", "too big".into());
+    });
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods { ctrl: true, ..Mods::default() } });
+    settle(&mut rt);
+    assert!(rt.state.status_line.get(LEFT).is_some_and(|l| l.contains("bad.txt")), "{:?}", rt.state.status_line.get(LEFT));
+    assert_eq!((boxes(&rt)[0].as_str(), rt.state.drafts.get(LEFT)), ("an old prompt", "unsent"));
+    key(&mut rt, Key::Down);
+    settle(&mut rt);
+    assert_eq!(boxes(&rt)[0], "unsent");
+    assert!(!log.try_iter().any(|sent| sent["action"] == "send"));
+}
+
+#[test]
+fn a_chat_that_gets_a_new_id_keeps_what_was_just_typed() {
+    if !isolated("two_chats::a_chat_that_gets_a_new_id_keeps_what_was_just_typed") {
+        return;
+    }
+    let dir = Dir::new("recall-rekey");
+    let mut rt = two_chats(&dir);
+    rt.update(|s, _| crate::ui::complete::delivered(s, LEFT, "an old prompt"));
+    both_on_the_left_chat(&mut rt);
+    for x in [900.0, 300.0] {
+        click(&mut rt, x);
+        key(&mut rt, Key::Up);
+        settle(&mut rt);
+    }
+    assert_eq!(boxes(&rt), ["an old prompt", "an old prompt"]);
+    rt.update(|s, _| {
+        s.chats.composer(chat_pane::FIRST).insert("!");
+        assert!(crate::follow_rekeys(s, [(LEFT.to_string(), "a2".to_string())]));
+    });
+    let saved = rt.state.drafts.get("a2").to_string();
+    assert_eq!(saved.matches('!').count(), 1, "{saved:?}");
+    assert_eq!(boxes(&rt), [saved.clone(), saved]);
+}
+
+#[test]
+fn send_as_new_acts_on_the_pane_it_was_pressed_in() {
+    if !isolated("two_chats::send_as_new_acts_on_the_pane_it_was_pressed_in") {
+        return;
+    }
+    let dir = Dir::new("two-chats-resend");
+    let mut rt = recalling(&dir, "an old prompt", "older");
+    both_on_the_left_chat(&mut rt);
+    let (client, _log) = super::steer_now::steering_daemon();
+    rt.update(|s, _| {
+        s.hosts.connected(client);
+        s.fixtures = None;
+        let made = |text: &str, unknown: bool, order: i64| feed::composer::Unsent::from_json(LEFT, &json!({"text": text, "key": text, "maybeDelivered": unknown, "outcomeUnknown": unknown, "error": "no", "order": order})).unwrap();
+        s.unsent.add(LEFT, made("older", true, 1));
+        s.unsent.add(LEFT, made("newer", false, 2));
+    });
+    settle(&mut rt);
+    assert_eq!(boxes(&rt), ["an old prompt", "older"]);
+    let places: Vec<(f32, f32)> = rt.elements().into_iter().filter(|e| e.key.as_deref() == Some("send-new")).map(|e| (e.rect[0] + e.rect[2] / 2.0, e.rect[1] + e.rect[3] / 2.0)).collect();
+    assert_eq!(places.len(), 1, "only the pane showing the older message offers it");
+    let (x, y) = places[0];
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    assert_eq!(crate::confirm_question(&rt.state, LEFT).as_deref(), Some("The message in the box may already have arrived. Send it again?"));
 }
