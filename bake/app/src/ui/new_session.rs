@@ -601,9 +601,7 @@ fn put_in_box(s: &mut App, session: &str, words: &str) {
         return;
     }
     let both = feed::composer::put_back(&crate::shown_text(s, session), words);
-    if s.composer_for.as_deref() == Some(session) {
-        super::paste::set_composer(s, &both);
-    }
+    super::chat_pane::fill(s, session, &both, false);
     s.drafts.set(session, &both);
     crate::over::layout::save(s);
 }

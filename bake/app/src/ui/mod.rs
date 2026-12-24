@@ -16,6 +16,7 @@ pub(crate) mod basis;
 pub(crate) mod chat_look;
 pub mod bindings;
 pub(crate) mod background;
+pub mod chat_pane;
 mod chips;
 pub mod complete;
 pub mod composer_keys;

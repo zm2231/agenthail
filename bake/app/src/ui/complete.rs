@@ -41,13 +41,8 @@ struct GoalQueued {
 
 #[derive(Default)]
 pub struct Complete {
-    session: Option<String>,
-    highlighted: usize,
-    dismissed: Option<String>,
     commands: HashMap<String, Result<RuntimeCommands, String>>,
     commands_asked: HashSet<String>,
-    files: Option<(String, String, Result<SessionFiles, String>)>,
-    files_asked: Option<(u64, String, String)>,
     history: HashMap<String, History>,
     recorded: HashMap<String, Vec<Prompt>>,
     prompts_asked: HashMap<String, u64>,
@@ -57,12 +52,10 @@ pub struct Complete {
     model_typed: HashMap<String, String>,
     goal_keys: HashMap<(String, String), (String, String)>,
     local: HashMap<String, Vec<(String, time::OffsetDateTime)>>,
-    pub search: Option<Search>,
     seq: u64,
     forking: bool,
     fork_keys: HashMap<String, (String, String)>,
     told_unknown: HashSet<String>,
-    shown_ids: Vec<String>,
     pub keys: super::composer_keys::State,
 }
 
@@ -71,7 +64,7 @@ pub struct Popup {
     session: Option<String>,
     highlighted: usize,
     dismissed: Option<String>,
-    search: Option<Search>,
+    pub search: Option<Search>,
     shown_ids: Vec<String>,
     files: Option<(String, String, Result<SessionFiles, String>)>,
     files_asked: Option<(u64, String, String)>,
@@ -84,18 +77,6 @@ impl Popup {
 
     pub fn asked_files(&self, seq: u64) -> bool {
         self.files_asked.as_ref().is_some_and(|(asked, _, _)| *asked == seq)
-    }
-}
-
-impl Complete {
-    pub fn swap_popup(&mut self, p: &mut Popup) {
-        std::mem::swap(&mut self.session, &mut p.session);
-        std::mem::swap(&mut self.highlighted, &mut p.highlighted);
-        std::mem::swap(&mut self.dismissed, &mut p.dismissed);
-        std::mem::swap(&mut self.search, &mut p.search);
-        std::mem::swap(&mut self.shown_ids, &mut p.shown_ids);
-        std::mem::swap(&mut self.files, &mut p.files);
-        std::mem::swap(&mut self.files_asked, &mut p.files_asked);
     }
 }
 
@@ -122,26 +103,26 @@ fn models(s: &App, id: &str) -> Option<(Vec<(String, String)>, String)> {
 }
 
 fn token(s: &App) -> Option<Token> {
-    let edit = &s.composer;
+    let edit = &s.chat().composer;
     (edit.anchor == edit.focus).then(|| Token::at(&edit.text, edit.focus)).flatten()
 }
 
-fn files_for<'a>(c: &'a Complete, id: &str, query: &str) -> Option<&'a Result<SessionFiles, String>> {
+fn files_for<'a>(c: &'a Popup, id: &str, query: &str) -> Option<&'a Result<SessionFiles, String>> {
     c.files.as_ref().filter(|(s, q, _)| s == id && q == query).map(|(_, _, r)| r)
 }
 
 fn model_mode<'a>(s: &'a App, x: &Session) -> Option<&'a str> {
     let plain = !super::attach::has(s, &x.id);
-    if plain && x.capabilities.model { complete::model_query(&s.composer.text) } else { None }
+    if plain && x.capabilities.model { complete::model_query(&s.chat().composer.text) } else { None }
 }
 
 fn picking_model(s: &App) -> bool {
-    s.composer_for.as_deref().and_then(|id| session(s, id)).is_some_and(|x| model_mode(s, x).is_some())
+    s.chat().composer_for.as_deref().and_then(|id| session(s, id)).is_some_and(|x| model_mode(s, x).is_some())
 }
 
 fn shown(s: &App, x: &Session) -> (Vec<Item>, Option<String>) {
-    let text = s.composer.text.as_str();
-    if s.complete.dismissed.as_deref() == Some(text) || s.complete.search.as_ref().is_some_and(|q| q.session == x.id) {
+    let text = s.chat().composer.text.as_str();
+    if s.chat().popup.dismissed.as_deref() == Some(text) || s.chat().popup.search.as_ref().is_some_and(|q| q.session == x.id) {
         return (Vec::new(), None);
     }
     let plain = !super::attach::has(s, &x.id);
@@ -157,7 +138,7 @@ fn shown(s: &App, x: &Session) -> (Vec<Item>, Option<String>) {
     let commands = runtime.and_then(|r| r.as_ref().ok());
     let mentioning = token.trigger == Trigger::Mention;
     let sessions = if mentioning { complete::sessions(&s.sessions, x) } else { Vec::new() };
-    let files = if mentioning { files_for(&s.complete, &x.id, &token.query) } else { None };
+    let files = if mentioning { files_for(&s.chat().popup, &x.id, &token.query) } else { None };
     let listed = files.and_then(|r| r.as_ref().ok()).map(|f| f.files.as_slice()).unwrap_or_default();
     let items = complete::items(&token, &app, commands, &sessions, listed);
     let notice = match (token.trigger, runtime, files) {
@@ -177,7 +158,7 @@ pub fn menu(s: &App, x: &Session, k: &Kit) -> Option<El> {
     if items.is_empty() && notice.is_none() {
         return None;
     }
-    let at = s.complete.highlighted.min(items.len().saturating_sub(1));
+    let at = s.chat().popup.highlighted.min(items.len().saturating_sub(1));
     let first = at.saturating_sub(SHOWN - 1);
     let mut list = col().key("completions").w_full().gap(1.0).px(8.0).pt(8.0).label("Completions");
     for (i, item) in items.iter().enumerate().skip(first).take(SHOWN) {
@@ -194,7 +175,7 @@ pub fn menu(s: &App, x: &Session, k: &Kit) -> Option<El> {
             .motion(SPRING)
             .hover(agenthail_ui::theme::tone(0.06))
             .label(format!("{} {}", item.title, item.detail))
-            .on_press(move |s: &mut App, _: &mut Tx| accept(s, &picked))
+            .on_press(super::chat_pane::act(s.chat().id, move |s, _| accept(s, &picked)))
             .child(text(item.title.clone()).font(k.text(CAPTION)).color(if on { theme::ink() } else { ink2() }).truncate().max_w(320.0))
             .child(text(item.detail.clone()).font(k.text(META)).color(ink3()).truncate().grow(1.0).min_w(0.0));
         if on {
@@ -220,7 +201,7 @@ fn line_end(t: &str, caret: usize) -> bool {
 }
 
 pub fn browse_origins(s: &App) -> Vec<(String, String)> {
-    let shown = |id: &str| if s.composer_for.as_deref() == Some(id) { super::paste::draft(s) } else { s.drafts.get(id).to_string() };
+    let shown = |id: &str| crate::shown_text(s, id);
     s.complete
         .history
         .iter()
@@ -234,19 +215,19 @@ pub(super) fn replace_composer(s: &mut App, text: &str) {
 }
 
 pub fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    let Some(x) = s.composer_for.as_deref().and_then(|id| session(s, id)).cloned() else { return false };
+    let Some(x) = s.chat().composer_for.as_deref().and_then(|id| session(s, id)).cloned() else { return false };
     let (items, notice) = shown(s, &x);
     let bare = !ev.mods.cmd && !ev.mods.ctrl && !ev.mods.alt;
     if !items.is_empty() && bare {
         let n = items.len();
-        let at = s.complete.highlighted.min(n - 1);
+        let at = s.chat().popup.highlighted.min(n - 1);
         match ev.key {
             Key::Up if !ev.mods.shift => {
-                s.complete.highlighted = (at + n - 1) % n;
+                s.chat_mut().popup.highlighted = (at + n - 1) % n;
                 return true;
             }
             Key::Down if !ev.mods.shift => {
-                s.complete.highlighted = (at + 1) % n;
+                s.chat_mut().popup.highlighted = (at + 1) % n;
                 return true;
             }
             Key::Tab | Key::Enter if !ev.mods.shift => {
@@ -261,14 +242,14 @@ pub fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         }
     }
     if (!items.is_empty() || notice.is_some()) && ev.key == Key::Escape {
-        s.complete.dismissed = Some(s.composer.text.clone());
+        s.chat_mut().popup.dismissed = Some(s.chat().composer.text.clone());
         s.complete.keys.escape_handled();
         return true;
     }
     if super::composer_keys::key(s, &x, ev, tx) {
         return true;
     }
-    if !bare || ev.mods.shift || s.composer.anchor != s.composer.focus {
+    if !bare || ev.mods.shift || s.chat().composer.anchor != s.chat().composer.focus {
         return false;
     }
     let id = x.id.clone();
@@ -278,7 +259,7 @@ pub fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return false;
     }
     match ev.key {
-        Key::Up if line_start(&s.composer.text, s.composer.focus) => {
+        Key::Up if line_start(&s.chat().composer.text, s.chat().composer.focus) => {
             let current = draft;
             let history = s.complete.history.entry(id).or_default();
             match history.older(&current) {
@@ -289,7 +270,7 @@ pub fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
                 None => history.browsing(),
             }
         }
-        Key::Down if line_end(&s.composer.text, s.composer.focus) => {
+        Key::Down if line_end(&s.chat().composer.text, s.chat().composer.focus) => {
             let Some(text) = s.complete.history.get_mut(&id).filter(|h| h.browsing()).and_then(History::newer) else { return false };
             replace_composer(s, &text);
             true
@@ -309,14 +290,14 @@ pub(super) fn clear_into_history(s: &mut App, id: &str) -> bool {
 
 fn completed(s: &App, item: &Item) -> bool {
     if picking_model(s) {
-        return s.composer.text.trim() == item.insertion;
+        return s.chat().composer.text.trim() == item.insertion;
     }
-    token(s).is_some_and(|t| complete::completes(item, &s.composer.text, &t))
+    token(s).is_some_and(|t| complete::completes(item, &s.chat().composer.text, &t))
 }
 
 pub fn submit(s: &mut App, id: &str, tx: &mut Tx) {
-    let open = session(s, id).filter(|_| s.composer_for.as_deref() == Some(id)).map(|x| shown(s, x).0).unwrap_or_default();
-    if let Some(item) = open.get(s.complete.highlighted.min(open.len().saturating_sub(1))).filter(|item| !completed(s, item)).cloned() {
+    let open = session(s, id).filter(|_| s.chat().composer_for.as_deref() == Some(id)).map(|x| shown(s, x).0).unwrap_or_default();
+    if let Some(item) = open.get(s.chat().popup.highlighted.min(open.len().saturating_sub(1))).filter(|item| !completed(s, item)).cloned() {
         accept(s, &item);
         return;
     }
@@ -324,46 +305,46 @@ pub fn submit(s: &mut App, id: &str, tx: &mut Tx) {
 }
 
 fn accept(s: &mut App, item: &Item) {
-    s.complete.highlighted = 0;
-    s.composer.focused = true;
+    s.chat_mut().popup.highlighted = 0;
+    s.chat_mut().composer.focused = true;
     if picking_model(s) {
         replace_composer(s, &item.insertion);
         return;
     }
     let Some(token) = token(s) else { return };
-    let (range, replacement, caret) = complete::edit(item, &s.composer.text, &token);
-    s.composer.anchor = range.start;
-    s.composer.focus = range.end;
-    s.composer.insert(&replacement);
-    s.composer.set_caret(caret);
+    let (range, replacement, caret) = complete::edit(item, &s.chat().composer.text, &token);
+    s.chat_mut().composer.anchor = range.start;
+    s.chat_mut().composer.focus = range.end;
+    s.chat_mut().composer.insert(&replacement);
+    s.chat_mut().composer.set_caret(caret);
 }
 
 pub fn pump(s: &mut App) -> bool {
     let (busy, confirm, rekeyed) = (&s.menus.busy, &s.menus.confirm, &s.rekeyed);
     s.complete.model_typed.retain(|id, _| busy.iter().any(|(k, w)| *w == "model" && feed::composer::current(rekeyed, k) == id) || confirm.as_ref().is_some_and(|c| c.key == "model" && feed::composer::current(rekeyed, &c.session) == id));
     if s.selected().is_none()
-        && let Some(id) = s.composer_for.clone()
+        && let Some(id) = s.chat().composer_for.clone()
     {
         super::session_menu::ensure_models(s, &id);
     }
-    if s.complete.search.as_ref().is_some_and(|q| s.composer_for.as_deref() != Some(q.session.as_str())) {
-        s.complete.search = None;
-        s.composer.focused = true;
+    if s.chat().popup.search.as_ref().is_some_and(|q| s.chat().composer_for.as_deref() != Some(q.session.as_str())) {
+        s.chat_mut().popup.search = None;
+        s.chat_mut().composer.focused = true;
     }
-    let Some(id) = s.composer_for.clone() else {
-        if let Some(left) = s.complete.session.take() {
+    let Some(id) = s.chat().composer_for.clone() else {
+        if let Some(left) = s.chat_mut().popup.session.take() {
             leave_history(s, &left);
         }
         return false;
     };
     let mut changed = false;
-    if s.complete.session.as_deref() != Some(id.as_str()) {
-        if let Some(left) = s.complete.session.clone() {
+    if s.chat().popup.session.as_deref() != Some(id.as_str()) {
+        if let Some(left) = s.chat().popup.session.clone() {
             leave_history(s, &left);
         }
-        s.complete.session = Some(id.clone());
-        s.complete.highlighted = 0;
-        s.complete.dismissed = None;
+        s.chat_mut().popup.session = Some(id.clone());
+        s.chat_mut().popup.highlighted = 0;
+        s.chat_mut().popup.dismissed = None;
         if matches!(s.complete.commands.get(&id), Some(Err(_))) {
             s.complete.commands.remove(&id);
             s.complete.commands_asked.remove(&id);
@@ -371,25 +352,25 @@ pub fn pump(s: &mut App) -> bool {
         refresh(s, &id);
         changed = true;
     }
-    if s.complete.dismissed.as_deref().is_some_and(|d| d != s.composer.text) {
-        s.complete.dismissed = None;
-        s.complete.highlighted = 0;
+    if s.chat().popup.dismissed.as_deref().is_some_and(|d| d != s.chat().composer.text) {
+        s.chat_mut().popup.dismissed = None;
+        s.chat_mut().popup.highlighted = 0;
     }
     match token(s) {
         Some(t) if t.trigger != Trigger::Mention && s.hosts.client().is_some() && s.complete.commands_asked.insert(id.clone()) => {
             let asked = id.clone();
             spawn(s, move |c| Done::Commands(asked.clone(), c.session_commands(&asked)));
         }
-        Some(t) if t.trigger == Trigger::Mention && s.complete.files_asked.as_ref().is_none_or(|(_, i, q)| *i != id || *q != t.query) => {
+        Some(t) if t.trigger == Trigger::Mention && s.chat().popup.files_asked.as_ref().is_none_or(|(_, i, q)| *i != id || *q != t.query) => {
             s.complete.seq += 1;
             let (seq, asked, query) = (s.complete.seq, id.clone(), t.query);
-            s.complete.files_asked = Some((seq, asked.clone(), query.clone()));
+            s.chat_mut().popup.files_asked = Some((seq, asked.clone(), query.clone()));
             spawn(s, move |c| Done::Files(seq, asked.clone(), query.clone(), c.session_files(&asked, &query)));
         }
         Some(t) if t.trigger == Trigger::Mention => {}
-        _ => s.complete.files_asked = None,
+        _ => s.chat_mut().popup.files_asked = None,
     }
-    if let Some(search) = s.complete.search.as_mut() {
+    if let Some(search) = s.chats.current_mut().popup.search.as_mut() {
         let wanted = (search.query.text.trim().to_string(), search.all);
         if search.asked.as_ref() != Some(&wanted) {
             s.complete.seq += 1;
@@ -412,9 +393,9 @@ pub fn pump(s: &mut App) -> bool {
     }
     if let Some(x) = session(s, &id).cloned() {
         let ids: Vec<String> = shown(s, &x).0.into_iter().map(|i| i.id).collect();
-        if ids != s.complete.shown_ids {
-            s.complete.shown_ids = ids;
-            s.complete.highlighted = 0;
+        if ids != s.chat().popup.shown_ids {
+            s.chat_mut().popup.shown_ids = ids;
+            s.chat_mut().popup.highlighted = 0;
         }
     }
     changed
@@ -432,9 +413,7 @@ fn leave_history(s: &mut App, left: &str) {
 
 pub fn leave_all_history(s: &mut App) {
     for (id, origin) in browse_origins(s) {
-        if s.composer_for.as_deref() == Some(id.as_str()) {
-            super::paste::set_composer(s, &origin);
-        } else {
+        if !super::chat_pane::fill(s, &id, &origin, false) {
             s.drafts.set(&id, &origin);
         }
     }
@@ -464,7 +443,7 @@ fn rebuild(s: &mut App, id: &str) {
 
 pub fn sending(s: &mut App, id: &str) {
     super::notice::message_settled(s, id);
-    s.complete.dismissed = None;
+    s.chat_mut().popup.dismissed = None;
     s.complete.history.entry(id.to_string()).or_default().stop();
     super::composer_keys::restore_after_send(s, id);
 }
@@ -523,16 +502,18 @@ pub fn rekey(s: &mut App, old: &str, new: &str) {
     let asked = c.prompts_asked.remove(old).is_some() || c.prompts_asked.contains_key(new);
     c.commands.remove(old);
     c.commands_asked.remove(old);
-    if c.session.as_deref() == Some(old) {
-        c.session = Some(new.to_string());
-    }
-    if let Some(search) = c.search.as_mut().filter(|q| q.session == old) {
-        search.session = new.to_string();
-        search.asked = None;
-        search.results = None;
+    for popup in s.chats.iter_mut().map(|p| &mut p.popup) {
+        if popup.session.as_deref() == Some(old) {
+            popup.session = Some(new.to_string());
+        }
+        if let Some(search) = popup.search.as_mut().filter(|q| q.session == old) {
+            search.session = new.to_string();
+            search.asked = None;
+            search.results = None;
+        }
     }
     rebuild(s, new);
-    if asked || s.complete.session.as_deref() == Some(new) {
+    if asked || s.chat().popup.session.as_deref() == Some(new) {
         refresh(s, new);
     }
     if far {
@@ -550,14 +531,14 @@ pub fn done(s: &mut App, done: Done) {
             s.complete.commands.insert(id, result);
         }
         Done::Files(seq, id, query, result) => {
-            if s.complete.files_asked.as_ref().is_none_or(|(asked, _, _)| *asked != seq)
-                && let Some(w) = super::window::holder(s, |l| l.popup().asked_files(seq))
+            if !s.chats.iter().any(|p| p.popup.asked_files(seq))
+                && let Some(w) = super::window::holder(s, |l| l.popups().any(|p| p.asked_files(seq)))
             {
                 super::window::within(s, w, |s| crate::ui::complete::done(s, Done::Files(seq, id, query, result)));
                 return;
             }
-            if s.complete.files_asked.as_ref().is_some_and(|(asked, _, _)| *asked == seq) {
-                s.complete.files = Some((id, query, result));
+            if let Some(pane) = s.chats.iter_mut().find(|p| p.popup.asked_files(seq)) {
+                pane.popup.files = Some((id, query, result));
             }
         }
         Done::Prompts(seq, asked, result) => {
@@ -578,13 +559,13 @@ pub fn done(s: &mut App, done: Done) {
             }
         }
         Done::Found(seq, result) => {
-            if s.complete.search.as_ref().is_none_or(|x| x.seq != seq)
-                && let Some(w) = super::window::holder(s, |l| l.popup().searching(seq))
+            if !s.chats.iter().any(|p| p.popup.searching(seq))
+                && let Some(w) = super::window::holder(s, |l| l.popups().any(|p| p.searching(seq)))
             {
                 super::window::within(s, w, |s| crate::ui::complete::done(s, Done::Found(seq, result)));
                 return;
             }
-            if let Some(search) = s.complete.search.as_mut().filter(|x| x.seq == seq) {
+            if let Some(search) = s.chats.iter_mut().find_map(|p| p.popup.search.as_mut().filter(|x| x.seq == seq)) {
                 search.ix = 0;
                 match result {
                     Ok(found) => {
@@ -625,7 +606,7 @@ pub fn done(s: &mut App, done: Done) {
                 }
                 Err(error) => {
                     let line = format!("The fork was made, but couldn't be opened: {error}");
-                    if s.composer_for.as_deref() == Some(from.as_str()) {
+                    if s.chat().composer_for.as_deref() == Some(from.as_str()) {
                         say(s, &from, line);
                     } else {
                         crate::over::say_on(s, &from, line);
@@ -653,11 +634,8 @@ pub fn done(s: &mut App, done: Done) {
                 s.complete.goal_keys.retain(|(_, text), (_, sent)| *text != goal || feed::composer::current(&s.rekeyed, sent) != id);
             }
             if result.as_ref().is_ok_and(|d| *d != feed::composer::Delivered::Unconfirmed) && !super::attach::has(s, &id) {
-                if s.composer_for.as_deref() == Some(id.as_str()) {
-                    if super::paste::expand(&super::paste::draft(s)).trim() == super::paste::expand(&typed).trim() {
-                        replace_composer(s, "");
-                    }
-                } else if super::paste::expand(s.drafts.get(&id)).trim() == super::paste::expand(&typed).trim() {
+                let same = super::paste::expand(&crate::shown_text(s, &id)).trim() == super::paste::expand(&typed).trim();
+                if same && !super::chat_pane::fill(s, &id, "", false) {
                     s.drafts.set(&id, "");
                 }
             }
@@ -746,7 +724,7 @@ pub fn run(s: &mut App, id: &str, tx: &mut Tx) -> bool {
         crate::note(s, id, wait);
         return true;
     }
-    s.complete.dismissed = None;
+    s.chat_mut().popup.dismissed = None;
     replace_composer(s, "");
     match command {
         Slash::Name => super::session_menu::rename_to(s, id, &argument),
@@ -798,11 +776,7 @@ fn pick_model(s: &mut App, id: &str, query: &str) {
 pub fn model_settled(s: &mut App, id: &str, failed: bool) {
     let id = feed::composer::current(&s.rekeyed, id).to_string();
     let Some(typed) = s.complete.model_typed.remove(&id).filter(|_| failed) else { return };
-    if s.composer_for.as_deref() == Some(id.as_str()) {
-        if s.composer.text.trim().is_empty() {
-            replace_composer(s, &typed);
-        }
-    } else if s.drafts.get(&id).trim().is_empty() {
+    if crate::shown_text(s, &id).trim().is_empty() && !super::chat_pane::fill(s, &id, &typed, false) {
         s.drafts.set(&id, &typed);
     }
 }
@@ -817,18 +791,18 @@ fn models_note(s: &App, id: &str) -> String {
 pub(super) fn open_search(s: &mut App, id: &str) {
     let mut query = TextEdit::new("");
     query.focused = true;
-    s.composer.focused = false;
-    s.complete.search = Some(Search { session: id.to_string(), query, all: false, ix: 0, seq: 0, asked: None, results: None, problems: Vec::new(), more: false });
+    s.chat_mut().composer.focused = false;
+    s.chat_mut().popup.search = Some(Search { session: id.to_string(), query, all: false, ix: 0, seq: 0, asked: None, results: None, problems: Vec::new(), more: false });
 }
 
 fn close_search(s: &mut App) {
-    s.complete.search = None;
-    s.composer.focused = true;
+    s.chat_mut().popup.search = None;
+    s.chat_mut().composer.focused = true;
 }
 
 fn use_prompt(s: &mut App, text: &str) {
     close_search(s);
-    if let Some(id) = s.composer_for.clone() {
+    if let Some(id) = s.chat().composer_for.clone() {
         s.complete.history.entry(id).or_default().stop();
     }
     replace_composer(s, text);
@@ -842,7 +816,7 @@ impl Search {
 }
 
 fn results(s: &App) -> &[Prompt] {
-    match s.complete.search.as_ref().and_then(Search::current) {
+    match s.chat().popup.search.as_ref().and_then(Search::current) {
         Some(Ok(list)) => list,
         _ => &[],
     }
@@ -850,7 +824,7 @@ fn results(s: &App) -> &[Prompt] {
 
 fn search_key(s: &mut App, ev: &KeyEvent, _: &mut Tx) -> bool {
     let n = results(s).len();
-    let Some(search) = s.complete.search.as_mut() else { return false };
+    let Some(search) = s.chat_mut().popup.search.as_mut() else { return false };
     match ev.key {
         Key::Escape => close_search(s),
         Key::Down => search.ix = (search.ix + 1).min(n.saturating_sub(1)),
@@ -1071,7 +1045,8 @@ fn fork_at(s: &mut App, from: &str, item: &str, turn: Option<String>, text: Stri
 }
 
 pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
-    let search = s.complete.search.as_ref().filter(|q| q.session == x.id && !crate::shell::swipe::peeking(s))?;
+    let search = s.chat().popup.search.as_ref().filter(|q| q.session == x.id && !crate::shell::swipe::peeking(s))?;
+    let pane = s.chat().id;
     let input = text_input(&search.query, k.text(BODY))
         .single_line()
         .key("prompt-search")
@@ -1080,8 +1055,8 @@ pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
         .shrink()
         .color(theme::ink())
         .placeholder("Search what you sent".to_string(), ink3())
-        .on_edit(|s: &mut App| &mut s.complete.search.as_mut().expect("search open").query)
-        .on_input_key(search_key);
+        .on_edit(move |s: &mut App| s.chats.edit(pane, |p| p.popup.search.as_mut().map(|q| &mut q.query)))
+        .on_input_key(super::chat_pane::keyed(pane, search_key));
     let scope = |label: &'static str, all: bool| {
         let on = search.all == all;
         row()
@@ -1091,12 +1066,12 @@ pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
             .radius(7.0)
             .fill(if on { hover() } else { Color::TRANSPARENT })
             .hover(agenthail_ui::theme::tone(0.06))
-            .on_press(move |s: &mut App| {
-                if let Some(q) = s.complete.search.as_mut() {
+            .on_press(super::chat_pane::act(pane, move |s, _| {
+                if let Some(q) = s.chat_mut().popup.search.as_mut() {
                     q.all = all;
                     q.query.focused = true;
                 }
-            })
+            }))
             .child(text(label).font(k.text(CAPTION)).color(if on { theme::ink() } else { ink3() }))
     };
     let head = row().w_full().gap(8.0).items_center().child(input).child(scope("This chat", false)).child(scope("All chats", true)).child(text("esc").font(k.text(META)).color(ink3()));
@@ -1132,7 +1107,7 @@ pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
                     .py(5.0)
                     .radius(8.0)
                     .hover(agenthail_ui::theme::tone(0.06))
-                    .on_press(move |s: &mut App| use_prompt(s, &chosen))
+                    .on_press(super::chat_pane::act(pane, move |s, _| use_prompt(s, &chosen)))
                     .child(body);
                 if forks && p.session_id == x.id && complete::forkable(p) {
                     let (from, prompt) = (x.id.clone(), p.clone());
@@ -1149,7 +1124,7 @@ pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
                             .color(ink())
                             .key(format!("fork-{}", p.item_id))
                             .label("Start a new conversation with everything before this prompt, and this prompt in its composer")
-                            .on_press(move |s: &mut App| fork(s, &from, &prompt)),
+                            .on_press(super::chat_pane::act(pane, move |s, _| fork(s, &from, &prompt))),
                     );
                 }
                 if i == at {

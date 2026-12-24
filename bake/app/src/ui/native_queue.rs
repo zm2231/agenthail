@@ -225,7 +225,7 @@ fn open_editor(s: &mut App, id: &str, item: Option<String>, original: String) {
     s.native_queue.menu = None;
     let mut text = TextEdit::new(&original);
     text.focused = true;
-    s.composer.focused = false;
+    s.chat_mut().composer.focused = false;
     s.native_queue.editor = Some(Editor { session: id, item, original, text, saving: None, error: None, unknown: false });
 }
 

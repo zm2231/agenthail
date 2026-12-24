@@ -76,7 +76,7 @@ fn opening_a_chat_on_a_phone_leaves_the_keyboard_down_and_its_panel_is_a_sheet()
     let dir = Dir::new("narrow-chat");
     let mut rt = opened(&dir, PHONE);
     go(&mut rt, Route::session("a"));
-    assert!(!rt.state.composer.focused);
+    assert!(!rt.state.chat().composer.focused);
     assert!(!shown(&rt, "panel-sheet"));
     press(&mut rt, "show-panel");
     assert_eq!(rect(&rt, "panel-sheet")[2], PHONE.0);
@@ -103,7 +103,7 @@ fn unfolding_keeps_the_chat_its_draft_and_its_open_panel() {
         settle(&mut rt);
         assert_eq!(form::now(), form);
         assert_eq!(rt.state.route(), Some(&Route::session("a")));
-        assert_eq!(rt.state.composer.text, "half a thought");
+        assert_eq!(rt.state.chat().composer.text, "half a thought");
         assert!(rt.state.ov.inspector.is_open());
         assert_eq!(shown(&rt, "panel-sheet"), form != Form::Wide);
     }
@@ -1044,7 +1044,7 @@ fn a_touch_anywhere_beside_the_attach_button_puts_the_caret_in_the_message() {
     for route in [Route::session("a"), Route::project("p1")] {
         go(&mut rt, route.clone());
         for low in [false, true] {
-            rt.update(|s, _| s.composer.focused = false);
+            rt.update(|s, _| s.chat_mut().composer.focused = false);
             settle(&mut rt);
             let [x, y, w, h] = rect(&rt, "composer-row");
             let (x, y) = (x + w / 2.0, if low { y + h - 8.0 } else { y + 8.0 });
@@ -1052,7 +1052,7 @@ fn a_touch_anywhere_beside_the_attach_button_puts_the_caret_in_the_message() {
             rt.touch(1, rune::TouchPhase::Started, x, y, at);
             rt.touch(1, rune::TouchPhase::Ended, x, y, at + 0.05);
             settle(&mut rt);
-            assert!(rt.state.composer.focused, "{route:?} at {x},{y}");
+            assert!(rt.state.chat().composer.focused, "{route:?} at {x},{y}");
         }
     }
 }
@@ -1199,13 +1199,13 @@ fn a_swipe_from_the_edge_carries_the_page_with_the_finger_over_the_one_before() 
     assert!((rect(&rt, &front)[0] - 20.0).abs() < 1.0, "the page goes back with the finger");
     finger.lift(&mut rt, 24.0, 300.0);
     assert_eq!((rt.state.route(), rect(&rt, &front)[0], shown(&rt, &under)), (Some(&Route::session("a")), 0.0, false));
-    assert_eq!(rt.state.composer.text, "a draft for a");
+    assert_eq!(rt.state.chat().composer.text, "a draft for a");
 
     finger.pull(&mut rt, 4.0, 204.0, 300.0);
     finger.lift(&mut rt, 204.0, 300.0);
     assert_eq!((rt.state.route(), rect(&rt, &under)[0], shown(&rt, &front)), (Some(&Route::project("p1")), 0.0, false));
     go(&mut rt, Route::session("a"));
-    assert_eq!(rt.state.composer.text, "a draft for a");
+    assert_eq!(rt.state.chat().composer.text, "a draft for a");
 }
 
 fn deep(rt: &mut Runtime<App>) -> (String, String) {
@@ -1245,7 +1245,7 @@ fn a_swipe_from_the_middle_of_a_page_goes_back_folded_and_unfolded() {
         finger.lift(&mut rt, from + 100.0, at);
         assert_eq!((rt.state.route(), rect(&rt, &under)[0], shown(&rt, &front)), (Some(&Route::project("p1")), x, false), "{what}");
         go(&mut rt, Route::session("a"));
-        assert_eq!(rt.state.composer.text, "a draft for a", "{what}");
+        assert_eq!(rt.state.chat().composer.text, "a draft for a", "{what}");
 
         let own = form::one_page() && fold.is_none();
         for bar in [(own || fold.is_some()).then_some(if own { y + 20.0 } else { y - 16.0 }), rt.presented("session-header").map(|(r, _)| r[1] + r[3] / 2.0)].into_iter().flatten() {
@@ -1371,7 +1371,7 @@ fn a_swipe_that_turned_round_or_outlived_its_screen_leaves_everything_as_it_was(
         finger.touch(&mut rt, rune::TouchPhase::Moved, from + 150.0, 300.0, 0.05);
         assert!(!crate::shell::swipe::sliding(&rt.state), "{size:?}: and the finger doesn't pick it up again");
         finger.lift(&mut rt, from + 150.0, 300.0);
-        assert_eq!((rt.state.route(), rt.state.composer.text.as_str()), (Some(&Route::session("a")), "a draft for a"), "{size:?}");
+        assert_eq!((rt.state.route(), rt.state.chat().composer.text.as_str()), (Some(&Route::session("a")), "a draft for a"), "{size:?}");
     }
 }
 
@@ -1446,7 +1446,7 @@ fn a_sidebar_over_the_page_follows_the_finger_away() {
         finger.pull(&mut rt, 260.0, 60.0, 300.0);
         finger.lift(&mut rt, 60.0, 300.0);
         assert!(!rt.state.ov.drawer.open && !shown(&rt, "sidebar-screen"));
-        assert_eq!((rt.state.route(), rt.state.composer.text.as_str()), (Some(&Route::session("a")), "half a thought"));
+        assert_eq!((rt.state.route(), rt.state.chat().composer.text.as_str()), (Some(&Route::session("a")), "half a thought"));
     }
 }
 

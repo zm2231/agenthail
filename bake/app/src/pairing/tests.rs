@@ -282,7 +282,7 @@ fn one_pairing_joins_every_computer_and_a_lost_one_hands_over_without_mixing_up_
     rt.update(|s, _| super::close(s));
 
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("s1")));
-    until(&mut rt, "the chat", |rt| rt.state.composer_for.as_deref() == Some("s1"));
+    until(&mut rt, "the chat", |rt| rt.state.chat().composer_for.as_deref() == Some("s1"));
     rt.update(|s, _| crate::ui::paste::set_composer(s, "only for h-a"));
     rt.frame(1.0 / 60.0);
     a.up.store(false, Ordering::Release);
@@ -341,7 +341,7 @@ fn a_message_caught_by_a_lost_computer_is_never_sent_again_by_itself() {
     press(&mut rt, "pairing-accept");
     until(&mut rt, "both", |rt| live(rt, "h-a") && computers::with(|k| k.get("h-b").is_some()) == Some(true));
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("s1")));
-    until(&mut rt, "the chat", |rt| rt.state.composer_for.as_deref() == Some("s1"));
+    until(&mut rt, "the chat", |rt| rt.state.chat().composer_for.as_deref() == Some("s1"));
     a.dies_on_send.store(true, Ordering::Release);
     rt.update(|s, _| crate::ui::paste::set_composer(s, "ship it"));
     rt.update(crate::send);

@@ -507,8 +507,9 @@ pub fn start(s: &mut App, key: &WorkKey, m: Move) {
     let held = sends.held_key(key, m).map(str::to_string);
     let mut text = TextEdit::new(sends.kept_words(key, m).unwrap_or_default().to_string()).with_return_inserts_newline(agenthail_ui::form::touch());
     text.focused = true;
-    s.composer.focused = false;
-    s.ov.work.words = Some(Words { item: key.clone(), title: plain(&w.text), m, text, held });
+    let title = plain(&w.text);
+    s.chat_mut().composer.focused = false;
+    s.ov.work.words = Some(Words { item: key.clone(), title, m, text, held });
 }
 
 fn changed_while_held(s: &App, n: &Words) -> bool {

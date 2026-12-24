@@ -38,7 +38,7 @@ fn renamed_chats_read_their_sent_prompts_only_once_they_are_on_screen() {
     assert_eq!(*asked.lock().unwrap(), ["n5"], "a renamed chat opened later reads its prompts then");
     rt.key(rune::KeyEvent { key: rune::Key::Up, mods: rune::Mods::default() });
     rt.frame(DT);
-    assert_eq!(rt.state.composer.text, "said in n5", "and Up brings back what was sent in it");
+    assert_eq!(rt.state.chat().composer.text, "said in n5", "and Up brings back what was sent in it");
 }
 
 fn chats_and_authors(slow: Arc<std::sync::atomic::AtomicBool>) -> (feed::catalog::Client, Arc<std::sync::atomic::AtomicUsize>, Arc<Mutex<Vec<String>>>, Arc<std::sync::atomic::AtomicUsize>) {

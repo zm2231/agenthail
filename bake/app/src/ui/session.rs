@@ -113,15 +113,17 @@ fn lead_strip(s: &App, x: &Session, k: &Kit) -> Option<El> {
 }
 
 pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
-    let input = super::paste::field(text_input(crate::shell::swipe::draft(s), k.text(BODY))
-        .key("composer")
+    let pane = s.chat().id;
+    let input = super::paste::field(s, text_input(crate::shell::swipe::draft(s), k.text(BODY))
+        .key(s.chat().key("composer"))
         .label(format!("Message {}", x.title()))
         .w_full()
         .min_h(k.text_size(22.0))
         .color(agenthail_ui::theme::ink())
-        .on_edit(|s: &mut App| &mut s.composer))
-        .on_input_key(super::complete::key)
-        .on_submit(|s: &mut App, tx: &mut Tx| send(s, tx));
+        .on_edit(move |s: &mut App| s.chats.composer(pane)))
+        .on_input_key(super::chat_pane::keyed(pane, super::complete::key))
+        .on_submit(super::chat_pane::act(pane, send))
+        .chain_on_focus_change(super::chat_pane::focused(pane));
     let send_button = super::send_bar::send(s, &x.id, k);
     let attention = super::send_bar::attention(s, x, k);
     let (stuck, line) = match (s.unsent.has(&x.id), attention) {
@@ -147,7 +149,7 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .radius(radius::CARD)
         .backdrop_blur(agenthail_ui::theme::paint().blur)
         .fill(agenthail_ui::theme::glass())
-        .border(if s.attach.dropping { 1.5 } else { 1.0 }, if s.attach.dropping { agenthail_ui::theme::accent() } else { agenthail_ui::theme::glass_edge().unwrap_or_else(agenthail_ui::theme::line) })
+        .border(if s.chat().dropping { 1.5 } else { 1.0 }, if s.chat().dropping { agenthail_ui::theme::accent() } else { agenthail_ui::theme::glass_edge().unwrap_or_else(agenthail_ui::theme::line) })
         .child(super::composer_fit::docks(
             s,
             "composer-stack",
@@ -174,12 +176,12 @@ pub(crate) fn foot_most(k: &Kit) -> Option<f32> {
 }
 
 fn dock(s: &App, x: &Session, box_el: El, k: &Kit) -> El {
-    let box_el = crate::shell::swipe::measured(s, box_el, |s, r| s.cover.set_box_top(r[1]));
+    let box_el = crate::shell::swipe::measured(s, box_el, |s, r| s.chat_mut().cover.set_box_top(r[1]));
     let box_el = if form::touch() { col().w_full().items_center().child(rune::el().key("composer-corners").pin(Some(0.0), Some(0.0), Some(0.0), None).h(radius::CARD).fill(agenthail_ui::theme::ground()).a11y_hidden()).child(box_el) } else { box_el };
     let (column, edge) = if form::touch() { (look::COLUMN - 2.0 * look::COLUMN_PAD, look::COLUMN_PAD) } else { (look::COLUMN, agenthail_ui::form::gutter(space::S24)) };
     let covered = col().key("composer-dock").w_full().max_w(column).items_center().children(crate::over::lead::crew_line(s, &x.id, k)).child(box_el);
-    let covered = crate::shell::swipe::measured(s, covered, |s, r| s.cover.set_composer(r));
-    crate::shell::narrow::foot_of(col()).items_center().px(edge).pb(COMPOSER_BELOW + agenthail_ui::form::foot()).mt(-s.cover.composer.map_or(COMPOSER_OVER, |r| (r[3] - radius::CARD).max(0.0))).child(covered)
+    let covered = crate::shell::swipe::measured(s, covered, |s, r| s.chat_mut().cover.set_composer(r));
+    crate::shell::narrow::foot_of(col()).items_center().px(edge).pb(COMPOSER_BELOW + agenthail_ui::form::foot()).mt(-s.chat().cover.composer.map_or(COMPOSER_OVER, |r| (r[3] - radius::CARD).max(0.0))).child(covered)
 }
 
 fn placeholder(s: &App, x: &Session) -> String {
@@ -569,8 +571,8 @@ pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
         Some(why) => read_only(s, x, why, k),
         None => composer(s, x, k),
     };
-    let screen = crate::shell::swipe::measured(s, conversation(s, &id, center, k).child(bottom), |s, r| s.cover.set_bottom(r[1] + r[3]));
-    if x.read_only || !x.capabilities.send { screen } else { super::attach::drop_target(screen) }
+    let screen = crate::shell::swipe::measured(s, conversation(s, &id, center, k).child(bottom), |s, r| s.chat_mut().cover.set_bottom(r[1] + r[3]));
+    if x.read_only || !x.capabilities.send { screen } else { super::attach::drop_target(s, screen) }
 }
 
 pub(crate) fn every_refused_reply(s: &App, k: &Kit) -> Option<El> {
@@ -621,7 +623,7 @@ pub(crate) fn read_only(s: &App, x: &Session, why: String, k: &Kit) -> El {
 }
 
 pub(crate) fn conversation(s: &App, id: &str, center: El, k: &Kit) -> El {
-    let center = center.child(crate::shell::swipe::measured(s, el().w_full().h(0.0), |s, r| s.cover.set_top(r[1] + r[3])));
+    let center = center.child(crate::shell::swipe::measured(s, el().w_full().h(0.0), |s, r| s.chat_mut().cover.set_top(r[1] + r[3])));
     let empty = s.panes.get(id).is_none_or(|p| p.blocks.is_empty());
     let body = if empty {
         let status = s.panes.get(id).map(|p| p.status.clone()).unwrap_or_default();

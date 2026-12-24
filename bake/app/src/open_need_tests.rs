@@ -37,13 +37,13 @@ fn a_needs_row_for_the_open_session_shows_what_it_wants() {
     assert_eq!(rt.state.ov.needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>(), [crate::over::Target::Session("c".into())]);
     rt.update(|s, _| {
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("c"));
-        s.composer.focused = false;
+        s.chat_mut().composer.focused = false;
     });
     settle(&mut rt);
     assert!(!says(&rt, "is already open"));
     next_need(&mut rt);
     assert!(rt.state.selected().is_some() && rt.state.selected() == Some("c"), "it stays on the chat");
-    assert!(rt.state.composer.focused, "the reply box takes the keyboard");
+    assert!(rt.state.chat().composer.focused, "the reply box takes the keyboard");
     assert!(says(&rt, "Charlie three is already open. Wants your answer: Which branch should this land on?"), "it says what the chat wants");
 }
 

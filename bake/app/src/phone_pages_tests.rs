@@ -641,7 +641,7 @@ fn cover_chat_shot() {
         shots.take(&mut rt, COVER, &format!("chat-long-end-cover-{look}"));
         let end = offset(&rt);
         shots.scrolled_to(&mut rt, COVER, "transcript-a", end - 200.0);
-        let view = rt.state.cover.view.map_or(0.0, |v| v[1]);
+        let view = rt.state.chat().cover.view.map_or(0.0, |v| v[1]);
         for (words, tag) in [("Question 5", "bubble"), ("fn clamp", "code")] {
             let top = top_of(&rt, words).unwrap_or_else(|| panic!("{words} is in view"));
             let at = offset(&rt) + top - view - 50.0;

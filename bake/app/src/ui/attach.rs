@@ -83,8 +83,6 @@ pub struct Attach {
     import_chips: HashMap<u64, PathBuf>,
     pub unsaved: Option<String>,
     next_job: u64,
-    pub menu: Option<Open>,
-    pub dropping: bool,
     pub rev: u64,
     wanted: VecDeque<(String, Attachment)>,
     fetching: usize,
@@ -306,16 +304,23 @@ fn notice_saving(s: &mut App) -> bool {
 }
 
 pub fn dropped(s: &mut App, paths: &[PathBuf]) {
-    s.attach.dropping = false;
+    s.chat_mut().dropping = false;
     if let Some(id) = target(s) {
         add_paths(s, &id, paths.to_vec());
     }
 }
 
-pub fn drop_target(view: El) -> El {
-    view.on_drop_files(|s: &mut App, paths, _: &mut Tx| dropped(s, paths))
-        .accepts_drag(|s: &App, _| target(s).is_some())
-        .on_drop_hover(|s: &mut App, over, _: &mut Tx| s.attach.dropping = over)
+pub fn drop_target(s: &App, view: El) -> El {
+    use super::chat_pane::{activate, draw, within};
+    let pane = s.chat().id;
+    view.on_drop_files(move |s: &mut App, paths, _: &mut Tx| {
+        activate(s, pane);
+        within(s, pane, |s| dropped(s, paths));
+    })
+        .accepts_drag(move |s: &App, _| draw(s, pane, || target(s).is_some()))
+        .on_drop_hover(move |s: &mut App, over, _: &mut Tx| {
+            within(s, pane, |s| s.chat_mut().dropping = over);
+        })
 }
 
 pub fn paste(s: &mut App, content: &ClipboardContent) -> bool {
@@ -609,7 +614,7 @@ pub fn button(s: &App, id: &str, k: &Kit) -> Option<El> {
             .hover(agenthail_ui::theme::tone(0.08))
             .label("Attach files or images")
             .help("Attach files or images")
-            .on_press(add::pressed)
+            .on_press(super::chat_pane::act(s.chat().id, add::pressed))
             .child(icon(&icons::PAPERCLIP, k.text_size(15.0)).color(ink2()))
     })
 }
@@ -783,7 +788,7 @@ pub fn files_el(s: &App, block: &str, files: &[AttachedFile], k: &Kit) -> El {
         let (menu_key, menu_path) = (key.clone(), file.path.clone());
         chip = chip.on_secondary_press(move |s: &mut App, at, _: &mut Tx| {
             let reason = attach::local_reason(&menu_path);
-            s.attach.menu = Some(Open { target: Target::Path { key: menu_key.clone(), path: menu_path.clone(), reason }, at });
+            s.chat_mut().attach_menu = Some(Open { target: Target::Path { key: menu_key.clone(), path: menu_path.clone(), reason }, at });
         });
         if !file.path.is_empty() {
             let path = file.path.clone();

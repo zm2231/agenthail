@@ -287,7 +287,7 @@ fn focused(value: &str) -> TextEdit {
 }
 
 fn open_sheet(s: &mut App, sheet: Sheet) {
-    s.composer.focused = false;
+    s.chat_mut().composer.focused = false;
     s.ov.projects.menu = None;
     s.ov.projects.archived_menu = false;
     s.ov.projects.error = None;
@@ -505,12 +505,10 @@ pub fn drain(s: &mut App) -> bool {
         if let Some(draft) = s.ov.projects.lead_drafts.remove(&key)
             && !draft.text.trim().is_empty()
         {
-            let held = if s.composer_for.as_deref() == Some(lead.as_str()) { s.composer.text.clone() } else { s.drafts.get(&lead).to_string() };
+            let held = crate::shown_text(s, &lead);
             let text = if held.trim().is_empty() { draft.text.clone() } else { format!("{}\n{}", held.trim_end(), draft.text) };
             s.drafts.set(&lead, &text);
-            if s.composer_for.as_deref() == Some(lead.as_str()) {
-                s.composer = TextEdit::new(text.as_str());
-            }
+            crate::ui::chat_pane::fill(s, &lead, &text, false);
         }
         changed = true;
     }
@@ -797,7 +795,7 @@ fn line_input(edit: &TextEdit, key: &'static str, label: &str, pick: fn(&mut She
         .placeholder(label.to_string(), weak(k))
         .on_edit(move |s: &mut App| match s.ov.projects.sheet.as_mut().and_then(pick) {
             Some(edit) => edit,
-            None => &mut s.composer,
+            None => &mut s.chats.current_mut().composer,
         })
         .on_submit(|s: &mut App, _: &mut Tx| save(s))
 }
@@ -896,7 +894,7 @@ fn sheet_view(s: &App, sheet: &Sheet, layer: &mut Vec<El>, k: &Kit) {
                         .placeholder("Message".to_string(), weak(k))
                         .on_edit(|s: &mut App| match s.ov.projects.sheet.as_mut() {
                             Some(Sheet::Broadcast { text, .. }) => text,
-                            _ => &mut s.composer,
+                            _ => &mut s.chats.current_mut().composer,
                         })
                         .on_input_change(|s: &mut App, _: &mut Tx| {
                             if let Some(Sheet::Broadcast { key, unknown, .. }) = s.ov.projects.sheet.as_mut() {

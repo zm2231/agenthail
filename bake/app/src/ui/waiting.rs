@@ -361,7 +361,7 @@ fn decline(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Kit) -
 }
 
 pub(crate) fn put_down_composer(s: &mut App, _: &mut Tx) {
-    s.composer.focused = false;
+    s.chat_mut().composer.focused = false;
 }
 
 fn pager_hint(numbers: bool, arrows: bool, k: &Kit) -> El {
@@ -692,7 +692,7 @@ pub(crate) fn waiting_card(s: &App, x: &Session, pick: fn(&OpenRequest) -> bool,
     let reply = Button::new(if offers { "Something else" } else { "Reply" }).variant(if offers { ButtonVariant::Neutral } else { ButtonVariant::Submit }).icon(&icons::CORNER).build(k).key("waiting-reply");
     let reply = match shown.filter(|r| !field_only(r)).map(|r| (r.id.clone(), answer_field(s, r))) {
         None if shown.is_some() => None,
-        None => Some(reply.on_press(|_: &mut App, tx: &mut Tx| tx.focus("composer", true))),
+        None => Some(reply.on_press(super::chat_pane::act(s.chat().id, |s, tx| tx.focus(s.chat().key("composer"), true)))),
         Some((_, None)) => None,
         Some((id, Some(field))) => Some(reply.on_press(move |s: &mut App, tx: &mut Tx| focus_answer(s, &id, &field, tx))),
     };

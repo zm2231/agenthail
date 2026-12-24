@@ -25,11 +25,11 @@ fn settled(rt: &mut Runtime<App>, chips: usize) {
 
 fn blur(rt: &mut Runtime<App>) {
     rt.update(|s, tx| {
-        s.composer.focused = false;
+        s.chat_mut().composer.focused = false;
         tx.blur();
     });
     settle(rt);
-    assert!(!rt.state.composer.focused);
+    assert!(!rt.state.chat().composer.focused);
 }
 
 #[test]
@@ -46,8 +46,8 @@ fn a_paste_with_the_message_box_unfocused_attaches_to_the_open_session() {
     rt.paste_content(rune::ClipboardContent::new("notes.txt").with_files([file]));
     settled(&mut rt, 1);
     assert_eq!(names(&rt), ["notes.txt"]);
-    assert!(rt.state.composer.focused, "the message box takes focus");
-    assert_eq!(rt.state.composer.text, "");
+    assert!(rt.state.chat().composer.focused, "the message box takes focus");
+    assert_eq!(rt.state.chat().composer.text, "");
 
     blur(&mut rt);
     let png: Vec<u8> = vec![
@@ -62,15 +62,15 @@ fn a_paste_with_the_message_box_unfocused_attaches_to_the_open_session() {
     blur(&mut rt);
     rt.paste_content(rune::ClipboardContent::new("short words"));
     settle(&mut rt);
-    assert_eq!(rt.state.composer.text, "short words");
-    assert!(rt.state.composer.focused);
+    assert_eq!(rt.state.chat().composer.text, "short words");
+    assert!(rt.state.chat().composer.focused);
 
     blur(&mut rt);
     let long = (1..=40).map(|n| format!("line {n}")).collect::<Vec<_>>().join("\n");
     assert!(feed::paste::is_long(&long));
     rt.paste_content(rune::ClipboardContent::new(long.clone()));
     settle(&mut rt);
-    let shown = rt.state.composer.text.clone();
+    let shown = rt.state.chat().composer.text.clone();
     assert!(shown.starts_with("short words") && shown.len() > "short words".len() && !shown.contains("line 40"), "{shown}");
     assert_eq!(crate::ui::paste::expand(&crate::ui::paste::draft(&rt.state)), format!("short words{long}"));
 }
@@ -87,6 +87,6 @@ fn a_paste_with_nothing_focused_off_a_session_page_does_nothing() {
     settle(&mut rt);
     rt.paste_content(rune::ClipboardContent::new("short words"));
     settle(&mut rt);
-    assert_eq!(rt.state.composer.text, "");
+    assert_eq!(rt.state.chat().composer.text, "");
     assert!(names(&rt).is_empty());
 }

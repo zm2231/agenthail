@@ -442,7 +442,7 @@ fn a_fork_result_lands_in_the_window_that_asked() {
     done(&mut s, Done::Forked("b".into(), "b/".into(), String::new(), "k4".into(), w, Ok("d".into())));
     close(&mut s, w);
     let v = open(&mut s, "b");
-    within(&mut s, v, |s| s.composer_for = Some("b".into()));
+    within(&mut s, v, |s| s.chat_mut().composer_for = Some("b".into()));
     done(&mut s, Done::ForkRead("b".into(), "d".into(), w, Box::new(Ok(codex("d")))));
     assert!(s.windows.of("d").is_some(), "a fork from a session window opens in a window, even after the asking one closed and another shows its session");
     assert!(crate::session(&s, "d").is_some());
@@ -488,7 +488,7 @@ fn a_fork_not_listed_yet_opens_from_its_own_record_never_as_a_missing_session() 
     let w = open(&mut s, "a");
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("f"));
     done(&mut s, Done::Forked("a".into(), "a/".into(), String::new(), "k6".into(), w, Ok("n".into())));
-    within(&mut s, w, |s| s.composer_for = Some("f".into()));
+    within(&mut s, w, |s| s.chat_mut().composer_for = Some("f".into()));
     s.ov.notice = None;
     done(&mut s, Done::ForkRead("a".into(), "n".into(), w, Box::new(Err("status code 500".into()))));
     assert_eq!(s.ov.notice.as_deref(), Some("The fork was made, but couldn't be opened: status code 500"), "a failed read from a window that moved on shows in the main window");

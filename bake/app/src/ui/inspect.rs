@@ -370,7 +370,7 @@ fn press_goal(s: &mut App, id: &str, act: GoalAct) {
     }
     let mut text = TextEdit::new(&start);
     text.focused = true;
-    s.composer.focused = false;
+    s.chat_mut().composer.focused = false;
     s.inspect.editing = Some(Editing { session: id.to_string(), act, text });
 }
 

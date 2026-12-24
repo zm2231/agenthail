@@ -266,6 +266,9 @@ pub fn dismiss_window_notice(s: &mut App, session: &str) {
 }
 
 pub fn composer_target(s: &App) -> Option<String> {
+    if let Some(chat) = &s.chat().chat {
+        return Some(feed::composer::current(&s.rekeyed, chat).to_string());
+    }
     let target = s.route()?.composer_target(&nav::facts(s))?;
     Some(feed::composer::current(&s.rekeyed, &target).to_string())
 }
@@ -322,7 +325,7 @@ pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
     }
     match answers {
         Some((request, field)) => crate::ui::waiting::focus_answer(s, &request, &field, tx),
-        None => s.composer.focused = true,
+        None => s.chat_mut().composer.focused = true,
     }
     tx.scroll_to_bottom(format!("transcript-{id}"));
     if let Some(n) = s.ov.needs.iter().find(|n| &n.target == t) {
@@ -463,8 +466,8 @@ pub fn pages_covered(s: &App) -> bool {
         || menus.chip.is_some()
         || menus.confirm.is_some()
         || menus.renaming.is_some()
-        || s.attach.menu.is_some()
-        || s.holder_menu.is_some()
+        || s.chat().attach_menu.is_some()
+        || s.chat().holder_menu.is_some()
         || s.accounts.open
         || s.accounts.planning.is_some()
         || !s.limits.warnings.is_empty()
@@ -656,7 +659,7 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.ov.sidebar.toggle();
         return true;
     }
-    if s.composer.focused {
+    if s.chat().composer.focused {
         return false;
     }
     match &ev.key {

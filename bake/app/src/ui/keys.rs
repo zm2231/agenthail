@@ -151,7 +151,7 @@ pub fn run(s: &mut App, act: Act, tx: &mut Tx) {
         }
         Act::Find => {
             crate::over::nav::go(s, crate::over::sessions::route());
-            s.composer.focused = false;
+            s.chat_mut().composer.focused = false;
             s.ov.sessions_query.focused = true;
             tx.focus("sessions-search", false);
         }

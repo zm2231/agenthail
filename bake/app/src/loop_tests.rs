@@ -108,6 +108,8 @@ mod polish;
 mod composer_fit;
 #[path = "diff_colours_tests.rs"]
 mod diff_colours;
+#[path = "two_chats_tests.rs"]
+mod two_chats;
 #[path = "steer_now_tests.rs"]
 mod steer_now;
 #[path = "session_rows_tests.rs"]
@@ -918,12 +920,12 @@ fn a_change_reaches_the_saved_layout_with_no_wake_but_its_own() {
     };
     frames(&mut rt);
     rt.update(|s, tx| {
-        s.composer.focused = true;
+        s.chat_mut().composer.focused = true;
         tx.focus("composer", false);
     });
     frames(&mut rt);
     run(&mut rt, 500);
-    assert!(rt.presented("composer").is_some_and(|_| rt.state.composer.focused), "the message box is ready: {:?} {:?}", rt.state.route(), rt.elements().iter().filter(|e| e.focused).map(|e| e.path.clone()).collect::<Vec<_>>());
+    assert!(rt.presented("composer").is_some_and(|_| rt.state.chat().composer.focused), "the message box is ready: {:?} {:?}", rt.state.route(), rt.elements().iter().filter(|e| e.focused).map(|e| e.path.clone()).collect::<Vec<_>>());
     type Change = (&'static str, fn(&mut Runtime<App>));
     let changes: [Change; 4] = [
         ("typed in the box", |rt| rt.ime(rune::Ime::Commit("typed in the box".into()))),
@@ -940,7 +942,7 @@ fn a_change_reaches_the_saved_layout_with_no_wake_but_its_own() {
             missed.push(mark);
         }
     }
-    assert!(rt.state.composer.text.contains("typed in the box and more"), "{:?}", rt.state.composer.text);
+    assert!(rt.state.chat().composer.text.contains("typed in the box and more"), "{:?}", rt.state.chat().composer.text);
     let (views, encodes) = (agenthail_ui::rows::built::views(), crate::over::layout::encodes());
     run(&mut rt, 1500);
     assert_eq!((agenthail_ui::rows::built::views() - views, crate::over::layout::encodes() - encodes), (0, 0), "a save redraws nothing, and nothing more is encoded once it is made");

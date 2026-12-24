@@ -50,7 +50,7 @@ fn line_sits_over_the_box(rt: &Runtime<App>, what: &str) {
     assert!(lines[0].path.contains("/composer-dock/"), "{what}: the line rides with the box, outside the transcript: {}", lines[0].path);
     let (line, boxed) = (lines[0].rect, rect(rt, "composer-box").expect("the box"));
     assert!(line[1] + line[3] <= boxed[1] + 0.5, "{what}: the line {line:?} sits right above the box {boxed:?}");
-    let covered = rt.state.cover.composer.expect("the box tells the transcript what it covers");
+    let covered = rt.state.chat().cover.composer.expect("the box tells the transcript what it covers");
     assert!(covered[1] <= line[1] + 0.5, "{what}: the transcript keeps clear of the line {line:?}, not just the box {covered:?}");
 }
 

@@ -333,8 +333,8 @@ pub fn page(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
     let scroll = crate::shell::beside::scrolls_headed("board", scroll, 0.0);
     let scroll = if agenthail_ui::form::touch() { scroll.pr(0.0).scroll_edge_fade(space::S24) } else { scroll }.child(body);
     let mut main = crate::shell::swipe::measured(s, col().w_full().h_full().child(scroll), |s, r| {
-        s.cover.set_top(r[1]);
-        s.cover.set_bottom(r[1] + r[3]);
+        s.chat_mut().cover.set_top(r[1]);
+        s.chat_mut().cover.set_bottom(r[1] + r[3]);
     });
     if let (Some(lead), false) = (&p.lead, archived) {
         let composer = crate::over::project::composer(s, &format!("Tell {}…", lead_name(s, &p)), lead, true, &k, main_kit).max_w(crate::over::lanes::PAGE_MAX).px(gutter).pt(space::S8);

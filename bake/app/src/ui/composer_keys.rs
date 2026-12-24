@@ -97,7 +97,7 @@ pub fn key(s: &mut App, x: &Session, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
     let id = x.id.as_str();
     match edit {
-        Edit::Newline => s.composer.insert("\n"),
+        Edit::Newline => s.chat_mut().composer.insert("\n"),
         Edit::DeleteToLineStart => edit_key(s, Mods { cmd: true, ..Mods::default() }),
         Edit::DeleteWordBackward => edit_key(s, Mods { alt: true, ..Mods::default() }),
         Edit::Paste => tx.request_paste(),
@@ -111,11 +111,11 @@ pub fn key(s: &mut App, x: &Session, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn edit_key(s: &mut App, mods: Mods) {
-    s.composer.key(&KeyEvent { key: Key::Backspace, mods }, None);
+    s.chat_mut().composer.key(&KeyEvent { key: Key::Backspace, mods }, None);
 }
 
 fn send_now(s: &mut App, x: &Session, tx: &mut Tx) {
-    if s.composer.text.trim().is_empty() && !super::attach::has(s, &x.id) {
+    if s.chat().composer.text.trim().is_empty() && !super::attach::has(s, &x.id) {
         return;
     }
     if crate::busy_now(s, &x.id) && x.capabilities.steer {
@@ -155,12 +155,12 @@ fn held(s: &App, id: &str) -> bool {
 
 fn stash(s: &mut App, id: &str) -> bool {
     super::paste::finish(s);
-    let empty = s.composer.text.is_empty() && !super::attach::has(s, id);
+    let empty = s.chat().composer.text.is_empty() && !super::attach::has(s, id);
     if empty && !held(s, id) {
         return false;
     }
     let back = s.complete.keys.stash.remove(id).unwrap_or_default();
-    if !s.composer.text.is_empty() {
+    if !s.chat().composer.text.is_empty() {
         s.complete.keys.stash.insert(id.to_string(), super::paste::draft(s));
     }
     super::attach::swap_stash(s, id);
@@ -169,7 +169,7 @@ fn stash(s: &mut App, id: &str) -> bool {
 }
 
 pub fn restore_after_send(s: &mut App, id: &str) {
-    if s.composer_for.as_deref() == Some(id) && s.composer.text.is_empty() && !super::attach::has(s, id) && held(s, id) {
+    if s.chat().composer_for.as_deref() == Some(id) && s.chat().composer.text.is_empty() && !super::attach::has(s, id) && held(s, id) {
         stash(s, id);
     }
 }

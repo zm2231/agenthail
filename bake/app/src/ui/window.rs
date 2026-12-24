@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 use std::mem::swap;
 
-use feed::composer::Cover;
 use feed::windows::{Frame, Saved};
 use rune::{Chrome, SharedWindowSpec, TextEdit, Tx, WindowOptions, WindowPlacement};
 use rune_kit::diff::DiffState;
@@ -20,16 +19,10 @@ pub const MAIN: Id = 0;
 pub struct Local {
     nav: Nav,
     tab: Tab,
-    composer: TextEdit,
-    composer_for: Option<String>,
     diff: DiffState,
     diff_shown: crate::ui::session::Shown,
-    cover: Cover,
     revealed: Option<String>,
     wake: agenthail_ui::wake::Wake,
-    paste: Option<super::paste::Editing>,
-    holder_menu: Option<String>,
-    attach_menu: Option<super::attach::Open>,
     menu: Option<super::session_menu::Open>,
     chip: Option<(String, &'static str)>,
     confirm: Option<super::session_menu::Confirm>,
@@ -38,7 +31,7 @@ pub struct Local {
     rename_error: Option<String>,
     rename_saving: bool,
     rename_seq: u64,
-    popup: super::complete::Popup,
+    chats: super::chat_pane::Chats,
     inspector: rune_kit::shell::PaneState,
     inspector_chosen: crate::shell::panes::Fit,
     panel_web: crate::web::Webs,
@@ -50,16 +43,10 @@ impl Local {
         Local {
             nav,
             tab: crate::ui::panel::OVERVIEW.to_string(),
-            composer: TextEdit::new(""),
-            composer_for: None,
             diff: DiffState::new(Vec::new()),
             diff_shown: Default::default(),
-            cover: Cover::default(),
             revealed: None,
             wake: agenthail_ui::wake::Wake::default(),
-            paste: None,
-            holder_menu: None,
-            attach_menu: None,
             menu: None,
             chip: None,
             confirm: None,
@@ -68,7 +55,7 @@ impl Local {
             rename_error: None,
             rename_saving: false,
             rename_seq: id << 32,
-            popup: Default::default(),
+            chats: Default::default(),
             inspector: {
                 let mut p = rune_kit::shell::PaneState::new(284.0).range(260.0, 520.0);
                 p.set_open(false);
@@ -90,8 +77,8 @@ impl Local {
         self.rename_seq
     }
 
-    pub fn popup(&self) -> &super::complete::Popup {
-        &self.popup
+    pub fn popups(&self) -> impl Iterator<Item = &super::complete::Popup> {
+        self.chats.iter().map(|p| &p.popup)
     }
 }
 
@@ -187,16 +174,10 @@ pub fn main_inspector(s: &App) -> (&rune_kit::shell::PaneState, &crate::shell::p
 fn swap_in(s: &mut App, l: &mut Local) {
     swap(&mut s.nav, &mut l.nav);
     swap(&mut s.tab, &mut l.tab);
-    swap(&mut s.composer, &mut l.composer);
-    swap(&mut s.composer_for, &mut l.composer_for);
     swap(&mut s.diff, &mut l.diff);
     swap(&mut s.diff_shown, &mut l.diff_shown);
-    swap(&mut s.cover, &mut l.cover);
     swap(&mut s.revealed, &mut l.revealed);
     swap(&mut s.wake, &mut l.wake);
-    swap(&mut s.paste, &mut l.paste);
-    swap(&mut s.holder_menu, &mut l.holder_menu);
-    swap(&mut s.attach.menu, &mut l.attach_menu);
     swap(&mut s.menus.open, &mut l.menu);
     swap(&mut s.menus.chip, &mut l.chip);
     swap(&mut s.menus.confirm, &mut l.confirm);
@@ -205,39 +186,53 @@ fn swap_in(s: &mut App, l: &mut Local) {
     swap(&mut s.menus.rename_error, &mut l.rename_error);
     swap(&mut s.menus.rename_saving, &mut l.rename_saving);
     s.menus.swap_rename_seq(&mut l.rename_seq);
-    s.complete.swap_popup(&mut l.popup);
+    swap(&mut s.chats, &mut l.chats);
     swap(&mut s.ov.inspector, &mut l.inspector);
     swap(&mut s.ov.chosen.inspector, &mut l.inspector_chosen);
     swap(&mut s.panel_web, &mut l.panel_web);
     swap(&mut s.windows.look, &mut l.look);
 }
 
-fn keep_draft(s: &mut App) {
-    if let Some(id) = s.composer_for.clone() {
-        s.drafts.set(&id, &super::paste::draft(s));
+/// Saves every message box of this window. The active pane's words win where two show one chat.
+pub fn keep_drafts(s: &mut App) {
+    let mut kept: Vec<String> = Vec::new();
+    for pane in s.chats.active_first() {
+        super::chat_pane::within(s, pane, |s| {
+            let Some(id) = s.chat().composer_for.clone() else { return };
+            let draft = super::paste::draft(s);
+            if !kept.contains(&id) {
+                s.drafts.set(&id, &draft);
+                kept.push(id);
+            } else if s.drafts.get(&id) != draft {
+                let shared = s.drafts.get(&id).to_string();
+                super::paste::set_composer(s, &shared);
+            }
+        });
     }
 }
 
-fn take_draft(s: &mut App) {
-    let Some(id) = s.composer_for.clone() else { return };
-    let saved = s.drafts.get(&id).to_string();
-    if saved != super::paste::draft(s) {
-        super::paste::finish(s);
-        super::paste::set_composer(s, &saved);
-    }
+pub fn take_drafts(s: &mut App) {
+    super::chat_pane::each(s, |s| {
+        let Some(id) = s.chat().composer_for.clone() else { return };
+        let saved = s.drafts.get(&id).to_string();
+        if saved != super::paste::draft(s) {
+            super::paste::finish(s);
+            super::paste::set_composer(s, &saved);
+        }
+    });
 }
 
 pub fn enter(s: &mut App, w: Id) {
     if s.windows.current == w || (w != MAIN && !s.windows.open.iter().any(|o| o.id == w)) {
         return;
     }
-    keep_draft(s);
+    keep_drafts(s);
     let mut next = s.windows.stash.remove(&w).unwrap_or_else(|| Local::blank(w, Nav::new(Route::Home)));
     swap_in(s, &mut next);
     let left = s.windows.current;
     s.windows.stash.insert(left, next);
     s.windows.current = w;
-    take_draft(s);
+    take_drafts(s);
 }
 
 pub fn main_nav(s: &App) -> &Nav {
@@ -341,8 +336,8 @@ pub fn close(s: &mut App, id: Id) {
     }
     let back = if s.windows.current == id { MAIN } else { s.windows.current };
     enter(s, id);
-    super::paste::finish(s);
-    keep_draft(s);
+    super::chat_pane::each(s, super::paste::finish);
+    keep_drafts(s);
     enter(s, back);
     if let Some(session) = s.windows.session(id).map(|x| feed::composer::current(&s.rekeyed, x).to_string())
         && !s.windows.open.iter().any(|o| o.id != id && feed::composer::current(&s.rekeyed, &o.session) == session)
@@ -470,9 +465,7 @@ pub fn rekeyed(s: &mut App, old: &str, new: &str) {
     let facts = crate::over::nav::facts(s);
     for l in s.windows.stash.values_mut() {
         let _ = agenthail_ui::nav::step(&mut l.nav, &facts, Event::Rekeyed { from: old.to_string(), to: new.to_string() });
-        if l.composer_for.as_deref() == Some(old) {
-            l.composer_for = Some(new.to_string());
-        }
+        l.chats.rekeyed(old, new);
     }
 }
 
@@ -719,10 +712,12 @@ pub fn poll(s: &mut App, _: f64, tx: &mut rune::Tx) -> bool {
     if let Some(o) = s.windows.open.iter_mut().find(|o| o.id == id) {
         o.note_normal();
     }
-    crate::switch_composer(s);
-    changed |= super::complete::pump(s);
-    keep_draft(s);
-    super::paste::settle(s);
+    super::chat_pane::each(s, |s| {
+        crate::switch_composer(s);
+        changed |= super::complete::pump(s);
+    });
+    keep_drafts(s);
+    super::chat_pane::each(s, super::paste::settle);
     if changed {
         crate::over::layout::touched();
     }

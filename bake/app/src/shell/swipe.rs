@@ -129,12 +129,18 @@ pub fn nav(s: &App) -> &Nav {
 pub fn draft(s: &App) -> &TextEdit {
     match before(s).filter(|_| peeking(s)) {
         Some(b) => &b.draft,
-        None => &s.composer,
+        None => &s.chat().composer,
     }
 }
 
 pub fn measured(s: &App, e: El, f: impl Fn(&mut App, [f32; 4]) + 'static) -> El {
-    if peeking(s) { e } else { e.chain_on_layout_tx(move |s: &mut App, r, _| f(s, r)) }
+    if peeking(s) {
+        return e;
+    }
+    let pane = s.chat().id;
+    e.chain_on_layout_tx(move |s: &mut App, r, _| {
+        crate::ui::chat_pane::within(s, pane, |s| f(s, r));
+    })
 }
 
 fn peek<T>(s: &App, f: impl FnOnce() -> T) -> T {

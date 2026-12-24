@@ -22,11 +22,8 @@ pub fn signed_out(s: &mut App) {
 }
 
 fn kept(s: &mut App) -> Value {
-    crate::ui::paste::finish(s);
-    if let Some(id) = s.composer_for.clone() {
-        let draft = crate::ui::paste::draft(s);
-        s.drafts.set(&id, &draft);
-    }
+    crate::ui::chat_pane::each(s, crate::ui::paste::finish);
+    crate::ui::window::keep_drafts(s);
     serde_json::from_str(&layout::encode(s)).unwrap_or(Value::Null)
 }
 

@@ -76,9 +76,7 @@ pub(crate) fn run(s: &mut App, id: &str, row: Queued, op: Op) {
     }
     s.queue_note.remove(id);
     if op != Op::Remove {
-        if let Some(open) = s.composer_for.clone() {
-            s.drafts.set(&open, &super::paste::draft(s));
-        }
+        super::window::keep_drafts(s);
         s.queue_taking.push(Taking { session: id.to_string(), host: row.host.clone(), id: row.id, text: row.message.clone(), attempt: feed::catalog::request_key(), steer: op == Op::Steer });
         if let Err(error) = crate::over::layout::save_now(s) {
             s.queue_taking.retain(|t| (t.host.as_str(), t.id) != (row.host.as_str(), row.id));
@@ -98,10 +96,7 @@ pub(crate) fn run(s: &mut App, id: &str, row: Queued, op: Op) {
 
 fn hand_back(s: &mut App, id: &str, message: &str) {
     let merged = feed::composer::put_back(&crate::shown_text(s, id), message);
-    if s.composer_for.as_deref() == Some(id) {
-        super::paste::set_composer(s, &merged);
-        s.composer.focused = true;
-    }
+    super::chat_pane::fill(s, id, &merged, true);
     s.drafts.set(id, &merged);
 }
 

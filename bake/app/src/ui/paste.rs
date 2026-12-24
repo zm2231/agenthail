@@ -2,6 +2,7 @@ use feed::paste::{self, Piece};
 use rune::{ClipboardContent, El, Key, KeyEvent, Mark, MarkRange, PillStyle, TextEdit, Tx, col, row, text, text_input};
 use rune_kit::{Button, ButtonVariant, Kit};
 
+use super::chat_pane::within;
 use crate::App;
 use agenthail_ui::theme::{self, BODY, META, ink3, line, hover};
 
@@ -35,9 +36,9 @@ pub(crate) fn edit(draft: &str) -> TextEdit {
 // An open edit lives under its own marker so every draft read, save and merge carries it.
 pub fn draft(s: &App) -> String {
     let mut store = paste::shared();
-    let Some(open) = &s.paste else { return store.draft(&s.composer.text, s.composer.pills()) };
+    let Some(open) = &s.chat().paste else { return store.draft(&s.chat().composer.text, s.chat().composer.pills()) };
     store.restore(&open.pending, &open.edit.text);
-    store.draft(&s.composer.text, s.composer.pills().map(|(r, id)| (r, if id == open.marker { open.pending.as_str() } else { id })))
+    store.draft(&s.chat().composer.text, s.chat().composer.pills().map(|(r, id)| (r, if id == open.marker { open.pending.as_str() } else { id })))
 }
 
 pub fn expand(draft: &str) -> String {
@@ -53,9 +54,9 @@ pub fn tokenized(text: &str) -> String {
 
 pub fn set_composer(s: &mut App, draft: &str) {
     finish(s);
-    let focused = s.composer.focused;
-    s.composer = edit(draft);
-    s.composer.focused = focused;
+    let focused = s.chat().composer.focused;
+    s.chat_mut().composer = edit(draft);
+    s.chat_mut().composer.focused = focused;
 }
 
 fn insert(s: &mut App, content: &ClipboardContent) -> bool {
@@ -64,7 +65,7 @@ fn insert(s: &mut App, content: &ClipboardContent) -> bool {
         return false;
     }
     let Some(marker) = paste::shared().add(pasted) else { return false };
-    s.composer.insert_pill(marker, &paste::label(pasted));
+    s.chat_mut().composer.insert_pill(marker, &paste::label(pasted));
     true
 }
 
@@ -77,16 +78,20 @@ pub fn unfocused(s: &mut App, content: &ClipboardContent, tx: &mut Tx) {
         if content.text().is_empty() {
             return;
         }
-        s.composer.paste(content.text());
+        s.chat_mut().composer.paste(content.text());
     }
-    s.composer.focused = true;
-    tx.focus("composer", false);
+    s.chat_mut().composer.focused = true;
+    tx.focus(s.chat().key("composer"), false);
 }
 
-pub fn field(input: El) -> El {
+pub fn field(s: &App, input: El) -> El {
+    let pane = s.chat().id;
     input
-        .on_input_paste(|s: &mut App, content, _: &mut Tx| super::attach::paste(s, content) || insert(s, content))
-        .on_pill_press(|s: &mut App, id, _, tx: &mut Tx| open(s, id, tx))
+        .on_input_paste(move |s: &mut App, content, _: &mut Tx| within(s, pane, |s| super::attach::paste(s, content) || insert(s, content)).unwrap_or(true))
+        .on_pill_press(move |s: &mut App, id, _, tx: &mut Tx| {
+            super::chat_pane::activate(s, pane);
+            within(s, pane, |s| open(s, id, tx)).unwrap_or(true)
+        })
         .pill_copy_text(|id| paste::shared().text(id).map(str::to_string))
         .pill_style(|_| PillStyle::new().bg(hover()).fg(theme::ink()).ring(line(), 1.0).radius(5.0))
 }
@@ -97,9 +102,9 @@ fn open(s: &mut App, marker: &str, tx: &mut Tx) -> bool {
     let Some(pending) = paste::shared().add(&pasted) else { return false };
     let mut edit = TextEdit::new(pasted);
     edit.focused = true;
-    s.composer.focused = false;
-    s.paste = Some(Editing { marker: marker.to_string(), pending, edit });
-    tx.focus("paste-editor", false);
+    s.chat_mut().composer.focused = false;
+    s.chat_mut().paste = Some(Editing { marker: marker.to_string(), pending, edit });
+    tx.focus(s.chat().key("paste-editor"), false);
     true
 }
 
@@ -108,36 +113,36 @@ pub fn unsent_draft(u: &feed::composer::Unsent) -> String {
 }
 
 pub fn settle(s: &mut App) {
-    if s.paste.as_ref().is_some_and(|p| !p.edit.focused) {
+    if s.chat().paste.as_ref().is_some_and(|p| !p.edit.focused) {
         finish(s);
     }
 }
 
 fn done(s: &mut App, tx: &mut Tx) {
     finish(s);
-    s.composer.focused = true;
-    tx.focus("composer", false);
+    s.chat_mut().composer.focused = true;
+    tx.focus(s.chat().key("composer"), false);
 }
 
 pub fn finish(s: &mut App) {
-    let Some(done) = s.paste.take() else { return };
+    let Some(done) = s.chat_mut().paste.take() else { return };
     let edited = done.edit.text.clone();
     paste::shared().restore(&done.pending, &edited);
-    let Some(range) = s.composer.pills().find(|(_, id)| *id == done.marker).map(|(r, _)| r) else { return };
+    let Some(range) = s.chat().composer.pills().find(|(_, id)| *id == done.marker).map(|(r, _)| r) else { return };
     if paste::shared().text(&done.marker) == Some(edited.as_str()) {
         return;
     }
-    let (caret, before) = (s.composer.focus, s.composer.text.len());
+    let (caret, before) = (s.chat().composer.focus, s.chat().composer.text.len());
     let marker = (!edited.is_empty()).then_some(done.pending);
     match marker {
-        Some(marker) => s.composer.replace_with_pill(range.clone(), marker, &paste::label(&edited)),
+        Some(marker) => s.chat_mut().composer.replace_with_pill(range.clone(), marker, &paste::label(&edited)),
         None => {
-            s.composer.set_selection(range.start, range.end);
-            s.composer.insert(&edited);
+            s.chat_mut().composer.set_selection(range.start, range.end);
+            s.chat_mut().composer.insert(&edited);
         }
     }
-    let after = s.composer.text.len();
-    s.composer.set_caret(if caret > range.start { (caret + after).saturating_sub(before) } else { caret });
+    let after = s.chat().composer.text.len();
+    s.chat_mut().composer.set_caret(if caret > range.start { (caret + after).saturating_sub(before) } else { caret });
 }
 
 fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
@@ -149,9 +154,10 @@ fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 pub fn editor(s: &App, k: &Kit) -> Option<El> {
-    let editing = s.paste.as_ref().filter(|_| !crate::shell::swipe::peeking(s))?;
+    let pane = s.chat().id;
+    let editing = s.chat().paste.as_ref().filter(|_| !crate::shell::swipe::peeking(s))?;
     let input = text_input(&editing.edit, k.text(BODY.mono()))
-        .key("paste-editor")
+        .key(s.chat().key("paste-editor"))
         .label("Pasted text")
         .w_full()
         .h(320.0)
@@ -161,9 +167,9 @@ pub fn editor(s: &App, k: &Kit) -> Option<El> {
         .fill(hover())
         .border(1.0, line())
         .color(theme::ink())
-        .on_edit(|s: &mut App| &mut s.paste.as_mut().expect("the pasted text is open").edit)
-        .on_input_key(key);
-    let done = Button::new("Done").variant(ButtonVariant::Contrast).build(k).key("paste-done").on_press(done);
+        .on_edit(move |s: &mut App| s.chats.edit(pane, |p| p.paste.as_mut().map(|e| &mut e.edit)))
+        .on_input_key(super::chat_pane::keyed(pane, key));
+    let done = Button::new("Done").variant(ButtonVariant::Contrast).build(k).key("paste-done").on_press(super::chat_pane::act(pane, done));
     Some(
         col()
             .key("paste-edit")

@@ -128,8 +128,7 @@ pub struct App {
     lru: Vec<String>,
     pub open: HashSet<String>,
     pub counter: u64,
-    pub composer: TextEdit,
-    pub composer_for: Option<String>,
+    pub chats: ui::chat_pane::Chats,
     pub wake: wake::Wake,
     pub drafts: Drafts,
     pub unsent: Unconfirmed,
@@ -151,7 +150,6 @@ pub struct App {
     pub queue_taking: Vec<feed::queue::Taking>,
     pub crew: ui::subagents::Crew,
     pub dock: feed::background::DockChoices,
-    pub cover: feed::composer::Cover,
     pub busy_default: Option<Busy>,
     pub busy_pick: HashMap<String, Busy>,
     pub rekeyed: HashMap<String, String>,
@@ -194,9 +192,7 @@ pub struct App {
     bar: menubar::Bar,
     pub attach: ui::attach::Attach,
     pub complete: ui::complete::Complete,
-    pub paste: Option<ui::paste::Editing>,
     pub notices: ui::notice::Notices,
-    pub holder_menu: Option<String>,
     revealed: Option<String>,
     pub missing: HashMap<String, ui::gone::Missing>,
     pub notify: notify::State,
@@ -359,8 +355,7 @@ fn empty(live: Overview, persist: bool) -> App {
         lru: Vec::new(),
         open: HashSet::new(),
         counter: 0,
-        composer: TextEdit::new(""),
-        composer_for: None,
+        chats: Default::default(),
         wake: wake::Wake::default(),
         drafts: Drafts::default(),
         unsent: Unconfirmed::default(),
@@ -382,7 +377,6 @@ fn empty(live: Overview, persist: bool) -> App {
         queue_taking: Vec::new(),
         crew: Default::default(),
         dock: Default::default(),
-        cover: Default::default(),
         busy_default: None,
         busy_pick: HashMap::new(),
         rekeyed: HashMap::new(),
@@ -425,9 +419,7 @@ fn empty(live: Overview, persist: bool) -> App {
         bar: menubar::Bar::default(),
         attach: ui::attach::Attach::default(),
         complete: ui::complete::Complete::default(),
-        paste: None,
         notices: Default::default(),
-        holder_menu: None,
         revealed: None,
         missing: HashMap::new(),
         notify: notify::State::default(),
@@ -546,7 +538,7 @@ impl App {
     }
 
     pub fn selected(&self) -> Option<&str> {
-        over::nav::session_of(shell::swipe::nav(self))
+        self.chat().chat.as_deref().or_else(|| over::nav::session_of(shell::swipe::nav(self)))
     }
 }
 
@@ -557,7 +549,7 @@ pub fn listed(s: &App) -> bool {
 pub fn select(s: &mut App, id: &str) {
     let id = &feed::composer::current(&s.rekeyed, id).to_string();
     switch_composer(s);
-    s.composer.focused = !agenthail_ui::form::follows_width();
+    s.chat_mut().composer.focused = !agenthail_ui::form::follows_width();
     load_pane(s, id);
     if let Some(work) = session(s, id).and_then(|x| x.primary_work(s.work_pick.get(id)).cloned()) {
         fetch_item(s, &work.key());
@@ -891,9 +883,11 @@ pub fn send_to(s: &mut App, id: &str, tx: &mut Tx) {
     if closed(s, id) {
         return;
     }
-    if !ui::complete::run(s, id, tx) {
-        send_with(s, id, None, tx);
-    }
+    ui::chat_pane::at_chat(s, id, |s| {
+        if !ui::complete::run(s, id, tx) {
+            send_with(s, id, None, tx);
+        }
+    });
 }
 
 pub fn closed(s: &App, id: &str) -> bool {
@@ -914,11 +908,17 @@ pub fn steer_text(s: &mut App, id: &str, text: String, tx: &mut Tx) {
     if closed(s, id) {
         return;
     }
-    ui::paste::set_composer(s, &text);
-    send_with(s, id, Some(Busy::Steer), tx);
+    ui::chat_pane::at_chat(s, id, |s| {
+        ui::paste::set_composer(s, &text);
+        send_with(s, id, Some(Busy::Steer), tx);
+    });
 }
 
 fn send_with(s: &mut App, id: &str, busy: Option<Busy>, tx: &mut Tx) {
+    ui::chat_pane::at_chat(s, id, |s| send_here(s, id, busy, tx));
+}
+
+fn send_here(s: &mut App, id: &str, busy: Option<Busy>, tx: &mut Tx) {
     ui::paste::finish(s);
     let draft = ui::paste::draft(s).trim().to_string();
     let message = ui::paste::expand(&draft).trim().to_string();
@@ -999,10 +999,7 @@ fn clear_sent(s: &mut App, id: &str, unsent: &Unsent) {
     if !same {
         return;
     }
-    if s.composer_for.as_deref() == Some(id) {
-        ui::paste::set_composer(s, "");
-        s.composer.focused = true;
-    } else {
+    if !ui::chat_pane::fill(s, id, "", true) {
         s.drafts.set(id, "");
     }
     ui::attach::clear(s, id);
@@ -1154,10 +1151,7 @@ pub fn put_back_unsent(s: &mut App, id: &str) {
         s.busy_pick.insert(id.to_string(), Busy::Steer);
     }
     let merged = feed::composer::put_back(&shown_text(s, id), &ui::paste::unsent_draft(&unsent));
-    if s.composer_for.as_deref() == Some(id) {
-        ui::paste::set_composer(s, &merged);
-        s.composer.focused = true;
-    }
+    ui::chat_pane::fill(s, id, &merged, true);
     s.drafts.set(id, &merged);
     ui::attach::restore(s, id, &unsent);
     over::layout::save(s);
@@ -1262,9 +1256,8 @@ fn dispatch(s: &mut App, id: &str, pending: Unsent, resent: bool, tx: &mut Tx) {
     let id = id.to_string();
     s.confirming.remove(&id);
     s.in_flight.entry(id.clone()).or_default().push(pending.clone());
-    if s.composer_for.as_deref() == Some(id.as_str()) {
-        s.drafts.set(&id, &ui::paste::draft(s));
-    }
+    let held = shown_text(s, &id);
+    s.drafts.set(&id, &held);
     if let Err(error) = over::layout::save_now(s) {
         settle(s, &id, &pending.key);
         put_back(s, &id, &pending);
@@ -1372,17 +1365,17 @@ pub fn composer_note(s: &App, id: &str) -> Option<String> {
 
 pub fn put_in_composer(s: &mut App, id: &str, text: &str) {
     let merged = feed::composer::put_back(&shown_text(s, id), text);
-    if s.composer_for.as_deref() == Some(id) {
-        ui::paste::set_composer(s, &merged);
-        s.composer.focused = true;
-    } else {
+    if !ui::chat_pane::fill(s, id, &merged, true) {
         s.drafts.set(id, &merged);
     }
     over::layout::save(s);
 }
 
 fn shown_text(s: &App, id: &str) -> String {
-    if s.composer_for.as_deref() == Some(id) { ui::paste::draft(s) } else { s.drafts.get(id).to_string() }
+    match ui::chat_pane::holding(s, id) {
+        Some(pane) => ui::chat_pane::draw(s, pane, || ui::paste::draft(s)),
+        None => s.drafts.get(id).to_string(),
+    }
 }
 
 fn put_back(s: &mut App, id: &str, unsent: &Unsent) {
@@ -1394,9 +1387,7 @@ fn put_back(s: &mut App, id: &str, unsent: &Unsent) {
         s.busy_pick.insert(id.to_string(), Busy::Steer);
     }
     let text = ui::paste::unsent_draft(unsent);
-    if s.composer_for.as_deref() == Some(id) {
-        ui::paste::set_composer(s, &text);
-    } else {
+    if !ui::chat_pane::fill(s, id, &text, false) {
         s.drafts.set(id, &text);
     }
 }
@@ -1460,11 +1451,11 @@ fn answered_now(s: &mut App, id: &str, clock: f64) {
 
 pub fn switch_composer(s: &mut App) {
     let target = over::composer_target(s);
-    if target == s.composer_for {
+    if target == s.chat().composer_for {
         return;
     }
     ui::paste::finish(s);
-    let carried = match s.composer_for.take() {
+    let carried = match s.chat_mut().composer_for.take() {
         Some(old) => {
             s.drafts.set(&old, &ui::paste::draft(s));
             String::new()
@@ -1473,7 +1464,7 @@ pub fn switch_composer(s: &mut App) {
     };
     let draft = target.as_deref().map(|id| s.drafts.get(id).to_string()).unwrap_or_default();
     ui::paste::set_composer(s, &if carried.is_empty() { draft } else { feed::composer::put_back(&draft, &carried) });
-    s.composer_for = target;
+    s.chat_mut().composer_for = target;
 }
 
 pub(crate) fn move_key<V>(map: &mut HashMap<String, V>, old: &str, new: &str) {
@@ -1502,9 +1493,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
     over::layout::touched();
     let before = std::mem::replace(&mut s.rekeyed, rekeyed);
     ui::complete::leave_all_history(s);
-    if let Some(id) = s.composer_for.clone() {
-        s.drafts.set(&id, &ui::paste::draft(s));
-    }
+    ui::window::keep_drafts(s);
     let now = feed::composer::now_ms();
     let mut restored: Vec<(String, String)> = s.unsent.iter().filter(|(id, u)| !u.redelivering(now) && ui::paste::expand(s.drafts.get(id)).trim() == u.text).map(|(id, u)| (id.clone(), ui::paste::unsent_draft(u))).collect();
     restored.dedup_by(|a, b| a.0 == b.0);
@@ -1523,9 +1512,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
     let retired: Vec<(String, String)> = s.rekeyed.keys().map(|old| (old.clone(), feed::composer::current(&s.rekeyed, old).to_string())).filter(|(old, new)| old != new).collect();
     for (old, new) in retired {
         over::nav::rekeyed(s, &old, &new);
-        if s.composer_for.as_deref() == Some(old.as_str()) {
-            s.composer_for = Some(new.clone());
-        }
+        s.chats.rekeyed(&old, &new);
         streams::catch_up(s, &old);
         if let Some(prev) = s.panes.remove(&old) {
             s.lru.retain(|x| x != &old);
@@ -1560,12 +1547,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         s.queue_fetching.remove(&old);
         ui::queue::invalidate(s, &new);
     }
-    if let Some(id) = s.composer_for.clone()
-        && s.drafts.get(&id) != ui::paste::draft(s)
-    {
-        let draft = s.drafts.get(&id).to_string();
-        ui::paste::set_composer(s, &draft);
-    }
+    ui::window::take_drafts(s);
     true
 }
 
@@ -1674,9 +1656,9 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     if s.ov.live.next_tail_retry().is_some_and(wake::due) {
         fetch_tails(s);
     }
-    changed |= ui::complete::pump(s);
+    ui::chat_pane::each(s, |s| changed |= ui::complete::pump(s));
     changed |= look::poll(look::Window::Main, tx);
-    ui::paste::settle(s);
+    ui::chat_pane::each(s, ui::paste::settle);
     changed |= ui::notice::poll(s);
     changed |= ui::tabs::expire(s);
     changed |= over::nav::due(s);
@@ -1687,10 +1669,8 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     }
     ui::window::open_shown(s, tx);
     ui::window::note_frames(s);
-    switch_composer(s);
-    if let Some(id) = s.composer_for.clone() {
-        s.drafts.set(&id, &ui::paste::draft(s));
-    }
+    ui::chat_pane::each(s, switch_composer);
+    ui::window::keep_drafts(s);
     over::layout::save_if_touched(s, changed);
     changed |= minute(s);
     if quiet::shown_minute(s).is_some_and(|m| m != s.ov.d.shown) {
@@ -1754,10 +1734,8 @@ fn on_focus(s: &mut App, focused: bool, _: &mut Tx) {
 }
 
 fn on_quit(s: &mut App, _: &mut Tx) {
-    ui::paste::finish(s);
-    if let Some(id) = s.composer_for.clone() {
-        s.drafts.set(&id, &ui::paste::draft(s));
-    }
+    ui::chat_pane::each(s, ui::paste::finish);
+    ui::window::keep_drafts(s);
     if let Err(error) = over::layout::save_now(s) {
         eprintln!("agenthail: couldn't save before quitting: {error}");
     }

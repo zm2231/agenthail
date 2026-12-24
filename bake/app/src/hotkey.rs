@@ -169,9 +169,9 @@ fn covered(s: &App) -> bool {
         || menus.chip.is_some()
         || menus.renaming.is_some()
         || menus.confirm.is_some()
-        || s.attach.menu.is_some()
+        || s.chat().attach_menu.is_some()
         || (matches!(s.route(), Some(agenthail_ui::nav::Route::Sessions { .. })) && (s.ov.list.status_open || s.ov.list.surface_open || s.ov.sessions_project_open))
-        || s.holder_menu.is_some()
+        || s.chat().holder_menu.is_some()
 }
 
 #[cfg(test)]

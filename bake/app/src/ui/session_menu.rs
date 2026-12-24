@@ -412,7 +412,7 @@ fn start_rename(s: &mut App, id: &str) {
     s.menus.renaming = Some(id.to_string());
     s.menus.rename_text = TextEdit::new(current.as_str());
     s.menus.rename_text.focused = true;
-    s.composer.focused = false;
+    s.chat_mut().composer.focused = false;
     s.menus.rename_error = None;
     s.menus.rename_saving = false;
 }
@@ -615,7 +615,7 @@ fn settled(s: &mut App, done: Done) -> bool {
                     land(s, &id, Patch::Alias((!alias.is_empty()).then_some(alias)));
                     if current {
                         close_rename(s);
-                        s.composer.focused = true;
+                        s.chat_mut().composer.focused = true;
                     }
                 }
                 Err(error) if current => {

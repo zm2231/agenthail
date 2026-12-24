@@ -61,7 +61,7 @@ fn a_secret_answer_is_hidden_kept_nowhere_and_sent_whole() {
     let mut rt = asked_for_a_secret(&dir, json!(true), Arc::new(AtomicBool::new(false)), &actions);
     rt.paste(FAKE);
     settle(&mut rt);
-    assert!(rt.state.typed.is_empty() && rt.state.composer.text.is_empty(), "the words go into neither the ordinary answers nor the message box");
+    assert!(rt.state.typed.is_empty() && rt.state.chat().composer.text.is_empty(), "the words go into neither the ordinary answers nor the message box");
     assert!(!seen(&rt, "fake-value"), "nothing on screen, or read out, shows it");
     assert!(!crate::over::layout::encode(&rt.state).contains("fake-value"), "and the saved layout doesn't hold it");
     let eye = |rt: &Runtime<App>| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("reveal-ask-s|0")).and_then(|e| e.label.map(|l| l.to_string()));
@@ -250,7 +250,7 @@ fn a_secret_answer_stays_behind_when_switching_computers() {
     assert_eq!(held(&rt).as_deref(), Some(FAKE));
     switched(&mut rt);
     assert!(rt.state.typed.is_empty() && !rt.state.secrets.holds_words(), "nothing typed for a secret question goes along to another computer");
-    assert!(rt.state.composer.text.is_empty() && !crate::over::layout::encode(&rt.state).contains("fake-value"));
+    assert!(rt.state.chat().composer.text.is_empty() && !crate::over::layout::encode(&rt.state).contains("fake-value"));
 }
 
 #[test]
@@ -506,7 +506,7 @@ fn a_secret_question_never_offers_a_plain_field() {
         }
         rt.paste("fake-token");
         settle(&mut rt);
-        assert!(rt.state.typed.is_empty() && rt.state.composer.text.is_empty(), "{name}: nothing goes to an ordinary field");
+        assert!(rt.state.typed.is_empty() && rt.state.chat().composer.text.is_empty(), "{name}: nothing goes to an ordinary field");
         assert_eq!(rt.state.secrets.held(&format!("ask-s|{field}")).as_deref(), Some("fake-token"), "{name}: what's typed is held as a secret");
         assert!(!seen(&rt, "fake-token"), "{name}: and shown nowhere");
     }
@@ -524,7 +524,7 @@ fn a_paste_with_nothing_focused_goes_to_the_open_secret_question_never_the_messa
         assert_ne!(focused(&mut rt).as_deref(), Some("composer"), "opening the question leaves nothing in the message box's way");
         rt.paste("fake-token");
         settle(&mut rt);
-        assert!(rt.state.composer.text.is_empty(), "a paste with nothing focused stays out of the message box");
+        assert!(rt.state.chat().composer.text.is_empty(), "a paste with nothing focused stays out of the message box");
         assert!(rt.state.typed.is_empty());
         assert_eq!(held(&rt).as_deref(), Some("fake-token"), "it goes into the hidden field");
         assert_eq!(focused(&mut rt).as_deref(), Some("other-ask-s|0"), "which takes the focus");
@@ -538,7 +538,7 @@ fn a_paste_with_nothing_focused_goes_to_the_open_secret_question_never_the_messa
     let mut rt = asked_unfocused(&dir, lone(json!(false)), Arc::new(AtomicBool::new(false)), &Actions::default());
     rt.paste("hello");
     settle(&mut rt);
-    assert_eq!(rt.state.composer.text, "hello", "with no secret question open, a paste still goes to the message box");
+    assert_eq!(rt.state.chat().composer.text, "hello", "with no secret question open, a paste still goes to the message box");
 }
 
 #[test]
@@ -562,7 +562,7 @@ fn a_refused_secret_answer_is_hidden_kept_for_another_try_and_never_turned_into_
     assert_eq!(actions.lock().unwrap().len(), 1, "one answer, refused");
     assert_eq!(eye(&rt).as_deref(), Some("Show answer"), "a refused answer is hidden again");
     assert_eq!(held(&rt).as_deref(), Some("fake-token"), "and kept exactly, in memory, to try again");
-    assert!(rt.state.composer.text.is_empty() && rt.state.typed.is_empty(), "never put back into the message box or an ordinary field");
+    assert!(rt.state.chat().composer.text.is_empty() && rt.state.typed.is_empty(), "never put back into the message box or an ordinary field");
     assert!(!seen(&rt, "fake-token") && !crate::over::layout::encode(&rt.state).contains("fake-token"), "and shown or saved nowhere");
     assert!(rt.state.status_line.values().chain(rt.state.answer_status.values()).all(|l| !l.contains("fake-token")));
     press(&mut rt, "answer-send");
@@ -597,7 +597,7 @@ fn nothing_saved_for_after_a_quit_holds_a_secret_answer() {
     let mut rt = asked_for_a_secret(&dir, json!(true), Arc::new(AtomicBool::new(false)), &Actions::default());
     rt.paste(FAKE);
     rt.update(|s, _| {
-        let id = s.composer_for.clone().unwrap_or_default();
+        let id = s.chat().composer_for.clone().unwrap_or_default();
         let draft = crate::ui::paste::draft(s);
         s.drafts.set(&id, &draft);
     });

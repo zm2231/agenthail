@@ -18,9 +18,9 @@ fn write_long(rt: &mut Runtime<App>, lines: usize) {
     let text = draft(lines);
     rt.update(move |s, tx| {
         crate::ui::paste::set_composer(s, &text);
-        let end = s.composer.text.len();
-        s.composer.set_caret(end);
-        s.composer.focused = true;
+        let end = s.chat().composer.text.len();
+        s.chat_mut().composer.set_caret(end);
+        s.chat_mut().composer.focused = true;
         tx.focus("composer", false);
     });
     settled(rt);
@@ -161,7 +161,7 @@ fn no_transcript_text_shows_under_the_box() {
             let rows: Vec<[f32; 4]> = rt.elements().into_iter().filter(|e| !e.exiting && e.text.is_some() && e.path.contains("/rows-lead/")).map(|e| e.rect).collect();
             assert!(rows.iter().any(|r| r[1] + r[3] > bottom), "{what}: scrolled to the middle, rows run on past the box");
             let jump = at(&rt, "jump-to-latest").expect("Jump to latest while scrolled up");
-            let covered = rt.state.cover.composer.unwrap();
+            let covered = rt.state.chat().cover.composer.unwrap();
             assert!((covered[1] - (jump[1] + jump[3]) - feed::composer::Cover::GAP - 12.0).abs() < 0.5, "{what}: Jump to latest {jump:?} sits where it did, just above the box {covered:?}");
             let target = "transcript-lead".to_string();
             rt.update(move |_, tx| tx.scroll_to_bottom(target.clone()));

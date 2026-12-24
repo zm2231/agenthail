@@ -358,6 +358,6 @@ pub fn edit(text: String) -> impl Fn(&mut App) + 'static {
     move |s: &mut App| {
         let merged = feed::composer::put_back(&crate::ui::paste::draft(s), &text);
         crate::ui::paste::set_composer(s, &merged);
-        s.composer.focused = true;
+        s.chat_mut().composer.focused = true;
     }
 }

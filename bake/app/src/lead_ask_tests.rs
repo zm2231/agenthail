@@ -214,10 +214,10 @@ fn something_else_answers_the_leads_ask_in_its_own_words() {
     settle(&mut rt);
     open_decisions(&mut rt);
     press(&mut rt, "waiting-reply");
-    assert!(!rt.state.composer.focused, "the reply box below gives up the keyboard");
+    assert!(!rt.state.chat().composer.focused, "the reply box below gives up the keyboard");
     rt.paste("Start with the governor instead");
     settle(&mut rt);
-    assert!(rt.state.composer.text.is_empty(), "the words go into the question, not a message: {:?}", rt.state.composer.text);
+    assert!(rt.state.chat().composer.text.is_empty(), "the words go into the question, not a message: {:?}", rt.state.chat().composer.text);
     press(&mut rt, "pick-submit");
     until(&mut rt, |s| s.answering.is_none() && s.requests.get("lead").is_some_and(|r| r.is_empty()));
     let sent = actions.lock().unwrap().clone();
@@ -249,10 +249,10 @@ fn its_waiting_row_takes_an_answer_to_the_leads_ask() {
     settle(&mut rt);
     next_need(&mut rt);
     assert_eq!(rt.state.selected(), Some("lead"), "the lead chat stays");
-    assert!(!rt.state.composer.focused, "the question takes the keyboard, not the message box");
+    assert!(!rt.state.chat().composer.focused, "the question takes the keyboard, not the message box");
     rt.paste("Start with the governor instead");
     settle(&mut rt);
-    assert!(rt.state.composer.text.is_empty(), "the words go into the question, not a message: {:?}", rt.state.composer.text);
+    assert!(rt.state.chat().composer.text.is_empty(), "the words go into the question, not a message: {:?}", rt.state.chat().composer.text);
     press(&mut rt, "pick-submit");
     until(&mut rt, |s| s.answering.is_none() && s.requests.get("lead").is_some_and(|r| r.is_empty()));
     let sent = actions.lock().unwrap().clone();
@@ -288,7 +288,7 @@ fn its_waiting_row_opens_the_reply_box_of_an_approval() {
     settle(&mut rt);
     assert!(!shown(&rt, "other-ask-1|reply"), "the reply box starts closed");
     next_need(&mut rt);
-    assert!(!rt.state.composer.focused, "the message box gives up the keyboard");
+    assert!(!rt.state.chat().composer.focused, "the message box gives up the keyboard");
     assert!(shown(&rt, "other-ask-1|reply"), "the approval's reply box opens to take it");
 }
 
