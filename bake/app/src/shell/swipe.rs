@@ -294,7 +294,7 @@ pub fn settle(s: &mut App) -> bool {
     }
     match sl.lands {
         Some((at, commit)) if wake::due(at) => {
-            finish(s, commit);
+            crate::ui::window::asked(s, |s| finish(s, commit));
             true
         }
         _ => false,
