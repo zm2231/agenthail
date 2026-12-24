@@ -296,29 +296,37 @@ fn a_plugin_runs_only_when_drawn_or_pressed_and_never_for_long() {
 }
 
 #[test]
-fn a_plugin_acts_in_its_own_pane() {
-    if !isolated("plugins::a_plugin_acts_in_its_own_pane") {
+fn a_plugin_acts_only_for_a_press_and_in_its_own_pane() {
+    if !isolated("plugins::a_plugin_acts_only_for_a_press_and_in_its_own_pane") {
         return;
     }
     let dir = Dir::new("plugin-pane");
     let ui = r#"import { open, run } from "@agenthail/api";
     export function render() {
-        return <col w="full" h="full" onHover={() => { run("closeTab"); open("session/b"); }}><text>Hover me</text></col>;
+        return <col w="full" h="full" scrollY onScroll={() => { run("splitRight"); open("session/b"); }}>
+            <row key="spot" w={200} h={60} hover="hover" onPress={() => open("session/b")}>Press me</row>
+            <box w={10} h={4000} />
+        </col>;
     }"#;
-    let (mut rt, _) = with(&dir, "hovers", json!({ "title": "Hovers", "page": true }), ui);
-    rt.update(|s, _| crate::over::nav::go(s, page("hovers")));
+    let (mut rt, folder) = with(&dir, "acts", json!({ "title": "Acts", "page": true }), ui);
+    rt.update(|s, _| crate::over::nav::go(s, page("acts")));
     settle(&mut rt);
     rt.key(KeyEvent { key: Key::Command('d'), mods: CMD });
     settle(&mut rt);
-    rt.update(|s, _| crate::over::nav::go(s, Route::session("a")));
+    rt.update(|s, _| {
+        crate::over::nav::go(s, Route::session("b"));
+        chat_pane::activate(s, chat_pane::FIRST);
+    });
     settle(&mut rt);
-    rt.update(|s, _| s.chat_mut().composer.focused = true);
-    let area = rt.state.chats.area.expect("two panes");
-    rt.pointer_move(area[0] + 100.0, area[1] + 300.0);
+    let (x, y) = rt.find("spot").unwrap();
+    rt.pointer_move(x, y);
     settle(&mut rt);
-    let at = |rt: &Runtime<App>| rt.state.chats.iter().map(|p| p.nav.route().cloned()).collect::<Vec<_>>();
-    assert_eq!(at(&rt), [Some(Route::session("b")), Some(Route::session("a"))], "only the pane it's in turns, and nothing closes");
-    assert!(rt.state.chats.active() == 1 && rt.state.chat().composer.focused, "typing stays where it was");
+    assert_eq!((rt.state.chats.iter().count(), rt.state.chats.active()), (2, chat_pane::FIRST), "pointing does nothing");
+    press(&mut rt, "spot");
+    assert_eq!(rt.state.chats.active(), 1, "a press goes to the chat where it's open, as any link does");
+    let hovers = "export function render() { return <row onHover={() => {}}>Hover</row>; }";
+    write(&folder, "acts", json!({ "title": "Acts", "page": true }), hovers);
+    until(&mut rt, "there's no hover", |rt| says(rt, "Plugins have no onHover"));
 }
 
 #[test]
@@ -376,7 +384,10 @@ fn a_plugins_keys_are_only_what_nothing_else_has() {
     let close_cleared = br#"{"closeTab":null}"#;
     crate::ui::bindings::change(|sc| *sc = Shortcuts::load(Some(close_cleared), None)).unwrap();
     let keys = |name: &str| shown_keys(&format!("plugin.keys.{name}"));
-    assert_eq!([keys("taken"), keys("closes"), keys("types"), keys("again"), keys("bigger"), keys("quits")], [const { None }; 6]);
+    assert_eq!([keys("taken"), keys("closes"), keys("types"), keys("again"), keys("bigger")], [const { None }; 5]);
+    assert_eq!(keys("quits").as_deref(), Some("⇧⌘1"), "a number with Shift is another key");
+    let mut sc = Shortcuts::default();
+    assert_eq!(sc.set("plugin.keys.free", feed::shortcuts::Stored::parse("shift+mod+equal")), Err("Make text bigger"), "Settings says so too");
     assert_eq!(keys("free").as_deref(), Some("⌥⌘N"));
     crate::ui::bindings::change(|sc| *sc = Shortcuts::load(Some(br#"{"refresh":null}"#), None)).unwrap();
     assert_eq!((keys("taken").as_deref(), shown_keys("refresh")), (Some("⌘R"), None), "what the app gave up is free");
@@ -428,39 +439,14 @@ fn a_page_that_draws_too_much_is_stopped_and_a_long_list_isnt() {
     rt.update(|s, _| crate::over::nav::go(s, page("long")));
     settle(&mut rt);
     assert!(says(&rt, "Long has a problem") && says(&rt, "draws too much at once"));
+    let words = "const rows = Array.from({ length: 5000 }, (_, i) => `Row ${i}`);";
+    for (n, made) in ["<col>{rows}</col>", "<>{rows}</>", "<col><text>Fixed</text><>{rows}</></col>", "<text>{'x'.repeat(1000000)}</text>", "<rich>{rows.map((text) => ({ text }))}</rich>"].into_iter().enumerate() {
+        write(&folder, "long", json!({ "title": format!("Try {n}"), "page": true }), &format!("{words} export function render() {{ return {made}; }}"));
+        until(&mut rt, made, |rt| says(rt, &format!("Try {n} has a problem")) && says(rt, "draws too much at once"));
+    }
     let virtual_list = "import * as ui from '@rune/ui'; export function render() { return ui.col({ w: 'full', h: 'full' }, [ui.virtualList({ count: 5000, estimatedRowHeight: 24, version: 1, renderRow: (i) => ui.text(`Row ${i}`) })]); }";
     write(&folder, "long", json!({ "title": "Long", "page": true }), virtual_list);
     until(&mut rt, "a list that draws what's in view is fine", |rt| says(rt, "Row 3"));
     wait(&mut rt, 50);
     assert!(!says(&rt, "has a problem"));
-}
-
-#[test]
-fn a_press_elsewhere_isnt_a_plugins_and_a_hover_never_moves_a_person() {
-    if !isolated("plugins::a_press_elsewhere_isnt_a_plugins_and_a_hover_never_moves_a_person") {
-        return;
-    }
-    let dir = Dir::new("plugin-hover");
-    let ui = r#"import { open, run } from "@agenthail/api";
-    export function render() {
-        return <col w="full" h="full"><row key="spot" w={200} h={60} onHover={() => { run("splitRight"); open("session/b"); }}>Hover me</row></col>;
-    }"#;
-    let (mut rt, _) = with(&dir, "hovers", json!({ "title": "Hovers", "page": true }), ui);
-    rt.update(|s, _| crate::over::nav::go(s, page("hovers")));
-    settle(&mut rt);
-    rt.key(KeyEvent { key: Key::Command('d'), mods: CMD });
-    settle(&mut rt);
-    rt.update(|s, _| {
-        crate::over::nav::go(s, Route::session("b"));
-        chat_pane::activate(s, chat_pane::FIRST);
-    });
-    settle(&mut rt);
-    let (x, y) = rt.find("spot").unwrap();
-    rt.pointer_move(20.0, 880.0);
-    rt.pointer_down(20.0, 880.0);
-    rt.pointer_up(20.0, 880.0);
-    settle(&mut rt);
-    rt.pointer_move(x, y);
-    settle(&mut rt);
-    assert_eq!((rt.state.chats.iter().count(), rt.state.chats.active()), (2, chat_pane::FIRST), "no command ran and the pane in use is the same");
 }

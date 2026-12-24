@@ -7,7 +7,7 @@ mod files;
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
@@ -33,8 +33,6 @@ const GO: Duration = Duration::from_millis(if cfg!(debug_assertions) { 250 } els
 /// The longest all its goes between two frames may take together.
 const FRAME: Duration = Duration::from_millis(if cfg!(debug_assertions) { 1000 } else { 200 });
 const MEMORY: usize = 64 << 20;
-/// How long after a press what it runs still counts as the person's doing.
-const PRESS_SECS: f64 = 2.0;
 const MOST_ASKED: usize = 8;
 const LONGEST_ASKED: usize = 2048;
 const LONGEST_LINE: usize = 500;
@@ -44,7 +42,11 @@ const NO_TIMERS: [&str; 7] = ["task", "setTimeout", "clearTimeout", "setInterval
 const MOST_DRAWN: usize = 4000;
 const TOO_MUCH: &str = "This page draws too much at once. Long lists need ui.virtualList, which draws only what's in view.";
 /// Everything in `@rune/ui` that makes something to draw.
-const DRAWS: [&str; 8] = ["row", "col", "box", "spacer", "text", "rich", "each", "virtualList"];
+const DRAWS: [&str; 7] = ["row", "col", "box", "spacer", "text", "rich", "virtualList"];
+/// What a virtual list counts for besides its rows, so there can't be one for every row of something.
+const LIST: usize = 100;
+/// With one, moving the pointer over a page could do what a person never chose to.
+const NO_HOVER: &str = "Plugins have no onHover. To show what the pointer is over, use hover or revealOnHover.";
 
 /// `plugin.json`.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -80,8 +82,6 @@ enum What {
 }
 
 struct Ask {
-    /// Whether a person did this, rather than only having the pointer pass over it.
-    by_hand: bool,
     /// The pane the plugin was in when it asked.
     from: Id,
     what: What,
@@ -128,10 +128,6 @@ pub struct State {
     news: VecDeque<News>,
     /// What plugins read, as of the rebuild at this clock.
     now: RefCell<Option<(f64, Rc<Data>)>>,
-    /// Where a person last pressed on a plugin's page, and when.
-    pressed: Cell<Option<(Id, f64)>>,
-    /// The pane whose plugin page has the keyboard.
-    focused: Cell<Option<Id>>,
 }
 
 pub fn dir() -> Option<PathBuf> {
@@ -206,20 +202,31 @@ fn api(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
     Ok(())
 }
 
-/// Counts everything the plugin draws, and stops it at the most there may be.
+/// Counts everything the plugin draws, and stops it at the most there may be. Nothing it drew before is kept to be drawn
+/// again uncounted, so there's no `each` here, nor `view.Memo` in `Plugin::render_fn`: with this limit it needs neither.
 fn limit_drawing(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
     let Some(ui) = host.get_module("@rune/ui") else { return Ok(()) };
     let ctx = host.ctx();
+    ctx.obj_set_str(ui, "each", Val::UNDEFINED);
     for name in DRAWS {
         let Some(draw) = ctx.obj_get_str(ui, name).and_then(|f| ctx.pin_fn(f)) else { continue };
         let shared = Rc::downgrade(shared);
         let counted = ctx.new_local_fn(name, move |ctx, args| {
-            let given: Vec<Val> = (0..args.len()).map(|i| args.get(i)).collect();
+            let mut given: Vec<Val> = (0..args.len()).map(|i| args.get(i)).collect();
+            if given.iter().any(|x| ctx.is_object(*x) && !ctx.is_array(*x) && ctx.obj_get_str(*x, "onHover").is_some_and(|f| !f.is_nullish())) {
+                return Err(JsError::runtime(NO_HOVER).to_val(ctx));
+            }
             if let Some(shared) = shared.upgrade() {
-                let drawn = shared.drawn.get() + 1 + given.first().map_or(0, |first| size(ctx, name, *first));
-                shared.drawn.set(drawn);
-                if drawn > MOST_DRAWN {
-                    return Err(JsError::runtime(TOO_MUCH).to_val(ctx));
+                let first = given.first().copied().unwrap_or(Val::UNDEFINED);
+                let more = match name {
+                    "text" => given.iter().map(|x| words(ctx, *x)).sum(),
+                    "rich" => pieces(ctx, first),
+                    "virtualList" => LIST,
+                    _ => given.iter().map(|x| children(ctx, *x)).sum(),
+                };
+                shared.draw(ctx, 1 + more)?;
+                if name == "virtualList" {
+                    given[0] = counting_rows(ctx, first, &shared);
                 }
             }
             let draw = ctx.get_fn(draw);
@@ -230,23 +237,69 @@ fn limit_drawing(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
     Ok(())
 }
 
-/// How much more than one thing a call draws: the pieces of a rich text or a list, or long words.
-fn size(ctx: &rune_psychoscript::HostCtx, draws: &str, first: Val) -> usize {
-    match draws {
-        "text" => ctx.as_str(first).map_or(0, |words| words.len() / 200),
-        "rich" | "each" => ctx.array_len(first).unwrap_or(0),
-        _ => 0,
+type Ctx<'a> = rune_psychoscript::HostCtx<'a>;
+
+fn words(ctx: &Ctx, x: Val) -> usize {
+    ctx.as_str(x).map_or(0, |words| words.len() / 200)
+}
+
+/// Words and numbers among children are drawn without a call of their own. What was made by a call was counted there.
+fn children(ctx: &Ctx, x: Val) -> usize {
+    if ctx.as_str(x).is_some() {
+        return 1 + words(ctx, x);
     }
+    if let Some(n) = ctx.array_len(x) {
+        return (0..n).filter_map(|i| ctx.array_get(x, i)).map(|x| children(ctx, x)).sum();
+    }
+    usize::from(x.as_f64().is_some())
+}
+
+fn pieces(ctx: &Ctx, x: Val) -> usize {
+    let piece = |x: Val| 1 + words(ctx, x) + if ctx.is_object(x) { ctx.obj_get_str(x, "text").map_or(0, |x| words(ctx, x)) } else { 0 };
+    (0..ctx.array_len(x).unwrap_or(0)).filter_map(|i| ctx.array_get(x, i)).map(piece).sum()
+}
+
+/// A virtual list's props, with its rows counted as they're drawn.
+fn counting_rows(ctx: &mut Ctx, props: Val, shared: &Rc<Shared>) -> Val {
+    let Some(row) = ctx.obj_get_str(props, "renderRow").filter(|f| ctx.is_fn(*f)) else { return props };
+    let counted = counting(ctx, "renderRow", row, Rc::downgrade(shared));
+    let copy = ctx.new_object(8);
+    let mut fields = Vec::new();
+    ctx.obj_for_each(props, |name, value| fields.push((name.to_string(), value)));
+    for (name, value) in fields {
+        ctx.obj_set_str(copy, &name, value);
+    }
+    ctx.obj_set_str(copy, "renderRow", counted);
+    copy
+}
+
+/// `f`, with words and numbers it returns by themselves counted too.
+fn counting(ctx: &mut Ctx, name: &str, f: Val, shared: Weak<Shared>) -> Val {
+    let held = JsFn::pin(ctx, f);
+    ctx.new_local_fn(name, move |ctx, args| {
+        let given: Vec<Val> = (0..args.len()).map(|i| args.get(i)).collect();
+        let Some(f) = held.as_ref().map(|f| f.val(ctx)) else { return Ok(Val::UNDEFINED) };
+        let made = ctx.call_fn_val(f, Val::UNDEFINED, &given)?;
+        if let Some(shared) = shared.upgrade() {
+            let more = children(ctx, made);
+            shared.draw(ctx, more)?;
+        }
+        Ok(made)
+    })
 }
 
 impl Shared {
+    fn draw(&self, ctx: &mut Ctx, more: usize) -> Result<(), Val> {
+        self.drawn.set(self.drawn.get() + more);
+        if self.drawn.get() > MOST_DRAWN { Err(JsError::runtime(TOO_MUCH).to_val(ctx)) } else { Ok(()) }
+    }
+
     fn ask(&self, what: What, text: String) {
         let mut asked = self.asked.borrow_mut();
-        // Only what an event leads to at once is anyone's doing.
+        // Only what a person's press or command leads to at once.
         let Some(from) = self.from.get() else { return };
-        let may = matches!(what, What::Open) || self.by_hand.get();
-        if may && asked.len() < MOST_ASKED && text.len() <= LONGEST_ASKED {
-            asked.push(Ask { by_hand: self.by_hand.get(), from, what, text });
+        if self.by_hand.get() && asked.len() < MOST_ASKED && text.len() <= LONGEST_ASKED {
+            asked.push(Ask { from, what, text });
         }
     }
 
@@ -267,14 +320,6 @@ fn fill(ctx: &mut rune_psychoscript::HostCtx, object: &JsObj, now: &Data) {
     }
 }
 
-fn by_hand(s: &App) -> bool {
-    if s.windows.current() != crate::ui::window::MAIN {
-        return false;
-    }
-    let pressed = s.plugins.pressed.get().is_some_and(|(pane, at)| pane == s.chats.active() && s.clock - at <= PRESS_SECS);
-    pressed || s.plugins.focused.get() == Some(s.chats.active())
-}
-
 fn load(name: &str, built: Built, now: Rc<Data>) -> Plugin {
     static LOADS: AtomicU64 = AtomicU64::new(0);
     let shared = Rc::new(Shared { now: RefCell::new(now), ..Shared::default() });
@@ -284,8 +329,9 @@ fn load(name: &str, built: Built, now: Rc<Data>) -> Plugin {
         .time_limit(GO)
         .memory_limit(MEMORY)
         .setup(move |host| api(host, &made))
-        .around(move |state, tx, run| {
-            around.by_hand.set(state.downcast_ref::<App>().is_some_and(by_hand));
+        .around(move |_, tx, run| {
+            // A press, a drag or a link, as there's no hover. What the page does by itself, such as scroll, brings no `tx`.
+            around.by_hand.set(tx.is_some());
             run(tx);
             around.by_hand.set(false);
         })
@@ -329,7 +375,19 @@ impl Plugin {
             return Ok(f.clone());
         }
         let module = self.script.module();
-        let found = module.and_then(|module| self.script.with_ctx(|ctx| module.get_fn(ctx, "render"))?);
+        let found = module.and_then(|module| {
+            self.script.with_ctx(|ctx| {
+                let render = module.get(ctx, "render").filter(|f| ctx.is_fn(*f))?;
+                let counted = counting(ctx, "render", render, Rc::downgrade(&self.shared));
+                let held = JsFn::pin(ctx, counted)?;
+                let page = ctx.new_local_fn("page", move |ctx, args| {
+                    ctx.obj_set_str(args.get(0), "Memo", Val::UNDEFINED);
+                    let render = held.val(ctx);
+                    ctx.call_fn_val(render, Val::UNDEFINED, &[args.get(0)])
+                });
+                JsFn::pin(ctx, page)
+            })?
+        });
         let found = found.ok_or_else(|| ScriptError::new(ErrorKind::Missing, format!("{ENTRY} doesn't export render")))?;
         *self.render.borrow_mut() = Some(found.clone());
         Ok(found)
@@ -507,10 +565,10 @@ fn answer(s: &mut App, ask: Ask, tx: &mut Tx) {
                 return;
             };
             chat_pane::within(s, ask.from, |s| {
-                if in_use && ask.by_hand {
+                if in_use {
                     crate::ui::window::asked(s, |s| crate::link::follow(s, link, tx));
                 } else if let Some(at) = crate::over::nav::facts(s).landing(&link) {
-                    // Nobody chose to go there, so this pane turns to it alone.
+                    // Another pane has been turned to since, so this one goes there alone.
                     crate::over::nav::go_here(s, at);
                 }
             });
@@ -577,7 +635,7 @@ fn broken(plugin: &Plugin, why: &ScriptError, k: &rune_kit::Kit) -> El {
 }
 
 fn framed(s: &App, cx: &mut Cx<App>, plugin: &Plugin, page: El, chrome: &rune_kit::KitTheme) -> El {
-    let (main_kit, pane) = (cx.kit(), s.chat().id);
+    let main_kit = cx.kit();
     cx.with_kit(chrome, |cx| {
         let k = cx.kit();
         let title = crate::over::nav::title(s, &k, crate::over::ui::crumb(&[(&plugin.manifest.title, true)], &k));
@@ -585,19 +643,6 @@ fn framed(s: &App, cx: &mut Cx<App>, plugin: &Plugin, page: El, chrome: &rune_ki
             .key(s.chat().key("plugin-page"))
             .w_full()
             .h_full()
-            .on_any_press(move |s: &mut App, _, p: rune::PointerEvent, _| {
-                // It hears of every press in the window.
-                if (0.0..=p.w).contains(&p.x) && (0.0..=p.h).contains(&p.y) {
-                    s.plugins.pressed.set(Some((pane, s.clock)));
-                }
-            })
-            .chain_on_focus_within_change(move |s: &mut App, on, _| {
-                if on {
-                    s.plugins.focused.set(Some(pane));
-                } else if s.plugins.focused.get() == Some(pane) {
-                    s.plugins.focused.set(None);
-                }
-            })
             .child(page);
         let page = Page::new(page).title(title).actions(crate::over::ui::needs_button(s, &k));
         crate::over::ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, &main_kit)

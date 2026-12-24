@@ -17,12 +17,11 @@ fn pressed(s: Stored, mac: bool) -> Stored {
     if mac || s.carbon_modifiers & CONTROL == 0 { s } else { Stored { carbon_modifiers: s.carbon_modifiers & !CONTROL | CMD, ..s } }
 }
 
-/// The same for telling presses apart: a key that isn't a letter types something else with Shift, so ⇧⌘= can be read as ⌘=.
+/// The same for telling presses apart: ⇧⌘= can be read as ⌘=, and so with every key that prints but letters and numbers.
 fn felt(s: Stored, mac: bool) -> Stored {
     let s = pressed(s, mac);
-    let letter = s.spec().is_some_and(|spec| spec.rsplit('+').next().is_some_and(|key| key.len() == 1 && key.as_bytes()[0].is_ascii_alphabetic()));
-    let printed = s.spec().is_some_and(|spec| spec.rsplit('+').next().is_some_and(|key| key.len() == 1 || PRINTED.contains(&key)));
-    if printed && !letter { Stored { carbon_modifiers: s.carbon_modifiers & !SHIFT, ..s } } else { s }
+    let printed = s.spec().is_some_and(|spec| spec.rsplit('+').next().is_some_and(|key| PRINTED.contains(&key)));
+    if printed { Stored { carbon_modifiers: s.carbon_modifiers & !SHIFT, ..s } } else { s }
 }
 
 const PRINTED: [&str; 11] = ["minus", "equal", "comma", "period", "slash", "semicolon", "quote", "bracketleft", "bracketright", "backslash", "backquote"];
@@ -130,9 +129,10 @@ impl Shortcuts {
     }
 
     fn owner_on(&self, shortcut: Stored, except: &str, mac: bool) -> Option<&'static str> {
+        let plugins = |id: &str| id.starts_with(PLUGIN) || except.starts_with(PLUGIN);
         // A plugin's own keys give way to anything a person chooses, and what they chose for it to all but the app's defaults.
         let gives_way = |c: &Command| c.id.starts_with(PLUGIN) && !except.starts_with(PLUGIN) && (!self.customized(c.id) || Some(shortcut) == default_of(except));
-        if let Some(c) = all().iter().find(|c| c.id != except && !gives_way(c) && self.get_on(c.id, mac) == Some(shortcut)) {
+        if let Some(c) = all().iter().find(|c| c.id != except && !gives_way(c) && self.get_on(c.id, mac).is_some_and(|s| s == shortcut || plugins(c.id) && felt(s, mac) == felt(shortcut, mac))) {
             return Some(c.title);
         }
         self.reserved_on(shortcut, except, mac)
