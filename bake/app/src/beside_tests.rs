@@ -152,11 +152,11 @@ fn a_finger_beside_the_clock_scrolls_an_apps_page_and_a_tap_there_does_nothing()
         with_a_clock(&mut rt, size);
         rt.update(move |s, _| {
             instant_pages(&mut s.panel_web);
-            instant_pages(&mut s.ov.ext.web);
+            instant_pages(&mut s.chat_mut().web);
             s.hosts.connected(super::panel_tabs::apps_daemon());
             crate::ui::panel::pin_extension(s, app);
         });
-        let web = |s: &App, panel: bool| if panel { opened_current(&s.panel_web) } else { opened_current(&s.ov.ext.web) };
+        let web = |s: &App, panel: bool| if panel { opened_current(&s.panel_web) } else { opened_current(&s.chat().web) };
         for (in_panel, strip) in [(false, strips[0]), (true, strips[1])] {
             if in_panel {
                 go(&mut rt, Route::session("a"));
@@ -173,7 +173,7 @@ fn a_finger_beside_the_clock_scrolls_an_apps_page_and_a_tap_there_does_nothing()
             }
             assert!(web(&rt.state, in_panel), "{size:?}: the app opens");
             rt.update(move |s, _| {
-                let web = if in_panel { &s.panel_web } else { &s.ov.ext.web };
+                let web = if in_panel { &s.panel_web } else { &s.chat().web };
                 current_starts(web, None);
                 current_finishes(web);
             });

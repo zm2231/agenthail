@@ -202,7 +202,7 @@ impl Slides for crate::settings::Prefs {}
 impl Slides for App {
     fn slide(&self, web: &Web, by: Slide) {
         match web {
-            Web::Page => self.ov.ext.web.slide(by),
+            Web::Page => self.chat().web.slide(by),
             Web::Panel => self.panel_web.slide(by),
             Web::View(key) => self.views.slide(key, by),
         }

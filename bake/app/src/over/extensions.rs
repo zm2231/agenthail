@@ -17,7 +17,6 @@ use crate::over::ui::{self, BODY, BODY_STRONG, TITLE, META};
 use agenthail_ui::{form, theme};
 use agenthail_ui::wake::channel;
 use crate::over::extension_web::{Which, address, drive, in_web, own, serving, with_own};
-use crate::web::Webs;
 use crate::App;
 
 const PAIRED_EVERY: Duration = Duration::from_secs(30);
@@ -59,7 +58,6 @@ pub struct State {
     pub hosts_error: Option<String>,
     pub settings: bool,
     pub acting: Option<String>,
-    pub web: Webs,
     pub sheets: Sheets,
     pub pins: BTreeSet<String>,
     fetched_at: Option<Instant>,
@@ -77,7 +75,7 @@ pub struct State {
 impl State {
     pub fn new() -> State {
         let (tx, rx) = channel();
-        State { catalogs: Vec::new(), hosts_error: None, settings: false, acting: None, web: Webs::new(), sheets: Sheets::new(), pins: BTreeSet::new(), fetched_at: None, ages: Vec::new(), hosts_pending: false, hosts_failed_at: None, again: false, listing: HashSet::new(), stale: HashSet::new(), generation: HashMap::new(), tx, rx }
+        State { catalogs: Vec::new(), hosts_error: None, settings: false, acting: None, sheets: Sheets::new(), pins: BTreeSet::new(), fetched_at: None, ages: Vec::new(), hosts_pending: false, hosts_failed_at: None, again: false, listing: HashSet::new(), stale: HashSet::new(), generation: HashMap::new(), tx, rx }
     }
 }
 
@@ -364,8 +362,10 @@ pub fn drain(s: &mut App) -> bool {
         s.ov.ext.ages = ages;
         changed = true;
     }
-    let want = current_entry(s).and_then(address);
-    changed |= drive(s, Which::Screen, want);
+    crate::ui::chat_pane::each(s, |s| {
+        let want = current_entry(s).and_then(address);
+        changed |= drive(s, Which::Screen(crate::transcript::spot(s)), want);
+    });
     for w in crate::ui::window::extension_panels(s) {
         crate::ui::window::within(s, w, |s| {
             let want = crate::ui::panel::extension_tab(s).and_then(|id| find(s, id)).and_then(address);
@@ -385,7 +385,7 @@ pub fn changed(s: &mut App) {
 }
 
 pub fn reopened(s: &mut App) {
-    s.ov.ext.web.recheck();
+    crate::ui::chat_pane::each(s, |s| s.chat_mut().web.recheck());
     for w in crate::ui::window::extension_panels(s) {
         crate::ui::window::within(s, w, |s| s.panel_web.recheck());
     }
@@ -403,7 +403,7 @@ pub fn open(s: &mut App, entry: &Entry) {
         Some(session) => crate::over::nav::go(s, agenthail_ui::nav::Route::session(session)),
         None => {
             if let Some(url) = &entry.url {
-                s.ov.ext.web.retry(url);
+                s.chat_mut().web.retry(url);
             }
             crate::over::nav::open_page(s, &entry.id());
         }

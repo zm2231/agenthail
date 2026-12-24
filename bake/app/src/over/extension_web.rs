@@ -9,7 +9,7 @@ use crate::web::{Web, Webs};
 
 #[derive(Clone, Copy)]
 pub enum Which {
-    Screen,
+    Screen(crate::transcript::Spot),
     Panel(crate::ui::window::Id),
 }
 
@@ -33,20 +33,20 @@ pub(super) fn with_own(mut hosts: Vec<Host>) -> Vec<Host> {
 
 pub(super) fn web(s: &mut App, which: Which) -> &mut Webs {
     match which {
-        Which::Screen => &mut s.ov.ext.web,
+        Which::Screen(_) => &mut s.chat_mut().web,
         Which::Panel(_) => &mut s.panel_web,
     }
 }
 
 pub(super) fn in_web(s: &mut App, which: Which, host: &str, f: impl FnOnce(&mut Web)) {
     match which {
-        Which::Screen => {
-            s.ov.ext.web.of(host).map(f);
-        }
+        Which::Screen((w, pane)) if crate::ui::window::alive(s, w) => crate::ui::window::within(s, w, |s| {
+            crate::ui::chat_pane::within(s, pane, |s| s.chat_mut().web.of(host).map(f));
+        }),
         Which::Panel(w) if crate::ui::window::alive(s, w) => crate::ui::window::within(s, w, |s| {
             s.panel_web.of(host).map(f);
         }),
-        Which::Panel(_) => {}
+        Which::Screen(_) | Which::Panel(_) => {}
     }
 }
 

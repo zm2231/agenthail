@@ -314,9 +314,6 @@ pub fn go(s: &mut App, edge: DockEdge) {
     };
     let best = rects.iter().filter_map(|(id, r)| level(*r).filter(|l| *l > 1e-3).map(|l| (*id, l))).max_by(|a, b| a.1.total_cmp(&b.1));
     if let Some((id, _)) = best {
-        if s.chats.layout.maximized().is_some() {
-            s.chats.layout.maximize(id);
-        }
         chat_pane::activate(s, id);
         if !s.chat().composer.focused && s.selected().is_some() {
             chat_pane::take_cursor(s);
@@ -343,7 +340,7 @@ fn node_of(v: &Value) -> Option<DockNode<Id>> {
 /// The arrangement alone, without what is in each pane. None for a single pane.
 pub fn saved(panes: &chat_pane::Chats) -> Option<Value> {
     let root = panes.layout.node_at(&[])?;
-    (panes.layout.pane_count() > 1).then(|| json!({ "tree": node_json(root), "active": panes.active(), "zoomed": panes.layout.maximized() }))
+    (panes.layout.pane_count() > 1).then(|| json!({ "tree": node_json(root), "active": panes.active(), "zoomed": panes.layout.maximized().is_some() }))
 }
 
 /// Puts saved panes back. Anything that doesn't add up is left as the one pane there is.
@@ -360,6 +357,6 @@ pub fn load(s: &mut App, arranged: &Value, mut navs: std::collections::HashMap<I
     }
     let panes = ids.iter().filter_map(|id| Some((*id, navs.remove(id)?))).collect();
     let read = |v: &Value| v.as_u64().and_then(|id| Id::try_from(id).ok()).filter(|id| ids.contains(id));
-    s.chats = chat_pane::Chats::arranged(panes, tree, read(&arranged["active"]).unwrap_or(ids[0]), read(&arranged["zoomed"]));
+    s.chats = chat_pane::Chats::arranged(panes, tree, read(&arranged["active"]).unwrap_or(ids[0]), arranged["zoomed"] == true);
     true
 }

@@ -328,7 +328,7 @@ fn tabs_part<'a>(s: &'a App, k: &'a Kit) -> Part<'a> {
                 }
             });
         if overflowing {
-            strip = strip.trailing_action(list_button(count, k)).trailing_width(k.text_size(LIST_WIDTH));
+            strip = strip.trailing_action(list_button(s, count, k)).trailing_width(k.text_size(LIST_WIDTH));
         }
         let strip = strip.build(&plain).grow(1.0).min_w(0.0).on_layout(move |s: &mut App, r: [f32; 4]| {
             chat_pane::within(s, pane, |s| measured(s, r[2]));
@@ -351,9 +351,10 @@ fn look_icon(n: u8) -> &'static rune::Icon {
     }
 }
 
-fn list_button(count: usize, k: &Kit) -> El {
+fn list_button(s: &App, count: usize, k: &Kit) -> El {
+    let pane = s.chat().id;
     let button = row()
-        .key("tab-list-button")
+        .key(s.chat().key("tab-list-button"))
         .h(k.text_size(24.0))
         .min_w(k.text_size(28.0))
         .px(6.0)
@@ -364,10 +365,10 @@ fn list_button(count: usize, k: &Kit) -> El {
         .label(format!("All {count} tabs"))
         .focusable(true)
         .hover(k.c.hover)
-        .on_press(|s: &mut App| s.chat_mut().strip.listing = !s.chat().strip.listing)
+        .on_press(chat_pane::act(pane, |s, _| s.chat_mut().strip.listing = !s.chat().strip.listing))
         .child(text(count.to_string()).font(k.text(META)).color(ink2()))
         .child(rune::icon(&agenthail_ui::icons::CHEVRON_DOWN, k.text_size(10.0)).color(ink2()));
-    rune_kit::Menu::new(LIST).trigger(button).build_trigger(k)
+    rune_kit::Menu::new(s.chat().key(LIST)).trigger(button).build_trigger(k)
 }
 
 const BAR_GAP: f32 = 8.0;
@@ -410,6 +411,17 @@ pub fn activate(s: &mut App, id: TabId) {
 pub fn close(s: &mut App, id: TabId) {
     if let Some(shut) = shut(s, id) {
         offer_back(s, vec![shut]);
+    }
+}
+
+/// Closes a tab whose page is over, without offering it back. A pane left with nothing closes.
+pub fn drop_tab(s: &mut App, id: TabId) {
+    let Some(i) = s.chat().nav.index_of(id) else { return };
+    if s.chat().nav.tabs().len() == 1 && crate::shell::splits::on(s) {
+        let pane = s.chat().id;
+        crate::shell::splits::close(s, pane);
+    } else {
+        crate::over::nav::send(s, Event::CloseTab(i));
     }
 }
 
@@ -573,7 +585,7 @@ fn tab_words(s: &App, tab: &Tab, active: bool) -> String {
 
 fn list(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let active = s.chat().nav.active();
-    let mut menu = rune_kit::Menu::new(LIST).open(true).min_width(260.0).max_width(420.0).placement(rune_kit::Placement::BottomEnd).on_close(|s: &mut App| s.chat_mut().strip.listing = false);
+    let mut menu = rune_kit::Menu::new(s.chat().key(LIST)).open(true).min_width(260.0).max_width(420.0).placement(rune_kit::Placement::BottomEnd).on_close(|s: &mut App| s.chat_mut().strip.listing = false);
     let mut closing = Vec::new();
     for (i, (tab, id)) in s.chat().nav.tabs().iter().zip(s.chat().nav.ids()).enumerate() {
         let id = *id;

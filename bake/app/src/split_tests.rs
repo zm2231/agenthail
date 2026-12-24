@@ -289,3 +289,199 @@ fn a_tab_dragged_to_a_side_splits_there_and_to_the_middle_joins() {
     drag(&mut rt, "Chat c", 0, (120.0, 700.0), |_| {});
     assert_eq!(shown(&rt), [["c", "b", "a"]], "let go outside the panes, it goes back");
 }
+
+/// Two panes on "a" and "b", the right one in use.
+fn two(dir: &Dir) -> Runtime<App> {
+    let mut rt = opened(dir);
+    press(&mut rt, Key::Command('d'), CMD);
+    go(&mut rt, "b");
+    rt
+}
+
+fn link(rt: &mut Runtime<App>, to: &str) {
+    let url = format!("{}://{to}", crate::link::SCHEME);
+    rt.update(|s, tx| crate::link::on_open_url(s, &url, tx));
+    settle(rt);
+}
+
+#[test]
+fn opening_a_chat_from_a_zoomed_pane_shows_the_pane_it_is_in() {
+    if !isolated("split::opening_a_chat_from_a_zoomed_pane_shows_the_pane_it_is_in") {
+        return;
+    }
+    let dir = Dir::new("split-zoom-open");
+    let mut rt = two(&dir);
+    press(&mut rt, Key::Left, Mods { alt: true, ..CMD });
+    press(&mut rt, Key::Enter, Mods { shift: true, ..CMD });
+    assert!(rt.presented("pane-0").is_some() && rt.presented("pane-1").is_none());
+    go(&mut rt, "b");
+    letters(&mut rt, "seen");
+    assert!(rt.presented("pane-1").is_some() && rt.presented("pane-0").is_none(), "the pane in use is the one on screen");
+    assert_eq!(crate::unsent_text(&rt.state, "b"), "seen");
+    let saved = crate::ui::tabs::saved(&rt.state);
+    let mut again = app(["a", "b"].into_iter().map(ready).collect(), &dir);
+    crate::ui::tabs::load(&mut again, &saved, &json!(null));
+    assert_eq!((again.chats.active(), again.chats.layout.maximized().copied()), (1, Some(1)));
+}
+
+#[test]
+fn a_late_link_to_questions_leaves_the_panel_of_the_chat_in_use_alone() {
+    if !isolated("split::a_late_link_to_questions_leaves_the_panel_of_the_chat_in_use_alone") {
+        return;
+    }
+    let dir = Dir::new("split-late-decisions");
+    let mut rt = two(&dir);
+    press(&mut rt, Key::Left, Mods { alt: true, ..CMD });
+    link(&mut rt, "session/late/decisions");
+    let right = rect(&rt, "composer@1");
+    press_at(&mut rt, right);
+    letters(&mut rt, "wri");
+    let tab = rt.state.tab.clone();
+    send(&rt, snapshot(2, ["a", "b", "c", "d", "late"].into_iter().map(ready).collect(), None));
+    settle(&mut rt);
+    letters(&mut rt, "ting");
+    assert_eq!((shown(&rt), crate::unsent_text(&rt.state, "b")), (vec![vec!["late".to_string()], vec!["b".to_string()]], "writing".into()));
+    assert!(!rt.state.ov.inspector.is_open() && rt.state.tab == tab, "b's panel stays shut and on its tab");
+    let left = rect(&rt, "composer");
+    press_at(&mut rt, left);
+    assert_eq!(rt.state.tab, crate::ui::panel_decisions::DECISIONS, "it's waiting when you get there");
+}
+
+#[test]
+fn a_new_chat_opens_in_the_pane_its_form_was_in() {
+    if !isolated("split::a_new_chat_opens_in_the_pane_its_form_was_in") {
+        return;
+    }
+    let dir = Dir::new("split-new-chat");
+    let mut rt = two(&dir);
+    rt.update(|s, _| {
+        chat_pane::within(s, FIRST, |s| crate::over::nav::go(s, Route::NewSession { project: None }));
+        crate::ui::new_session::touch_for_test(s);
+    });
+    settle(&mut rt);
+    let right = rect(&rt, "composer@1");
+    press_at(&mut rt, right);
+    letters(&mut rt, "ri");
+    rt.update(|s, _| crate::ui::window::unasked(s, |s| crate::ui::new_session::outcome_for_test(s, feed::create::Outcome::Started { session: "c".into(), note: String::new() })));
+    settle(&mut rt);
+    letters(&mut rt, "ght");
+    assert_eq!((shown(&rt), crate::unsent_text(&rt.state, "b")), (vec![vec!["c".to_string()], vec!["b".to_string()]], "right".into()));
+}
+
+#[test]
+fn a_second_copy_of_a_finished_form_closes() {
+    if !isolated("split::a_second_copy_of_a_finished_form_closes") {
+        return;
+    }
+    let dir = Dir::new("split-two-forms");
+    let mut rt = opened(&dir);
+    rt.update(|s, _| crate::over::nav::go(s, Route::NewSession { project: None }));
+    settle(&mut rt);
+    press(&mut rt, Key::Command('d'), CMD);
+    assert_eq!(rt.state.chats.iter().count(), 2);
+    rt.update(|s, _| {
+        crate::ui::new_session::touch_for_test(s);
+        crate::ui::new_session::outcome_for_test(s, feed::create::Outcome::Started { session: "c".into(), note: String::new() });
+    });
+    settle(&mut rt);
+    assert_eq!(shown(&rt), [["c"]], "no blank form is left behind");
+}
+
+#[test]
+fn archiving_a_chat_moves_its_pane_on_even_if_the_next_one_is_beside_it() {
+    if !isolated("split::archiving_a_chat_moves_its_pane_on_even_if_the_next_one_is_beside_it") {
+        return;
+    }
+    let dir = Dir::new("split-archive");
+    let mut rt = two(&dir);
+    letters(&mut rt, "kept");
+    rt.update(|s, _| crate::ui::window::unasked(s, |s| crate::ui::session_menu::archived_for_test(s, "a", &["a", "b", "c"])));
+    settle(&mut rt);
+    letters(&mut rt, "!");
+    assert_eq!((shown(&rt), crate::unsent_text(&rt.state, "b")), (vec![vec!["c".to_string()], vec!["b".to_string()]], "kept!".into()));
+}
+
+#[test]
+fn a_link_to_a_page_that_is_open_goes_to_its_tab() {
+    if !isolated("split::a_link_to_a_page_that_is_open_goes_to_its_tab") {
+        return;
+    }
+    let dir = Dir::new("split-link");
+    let mut rt = two(&dir);
+    let before: Vec<_> = rt.state.chats.iter().map(|p| p.nav.clone()).collect();
+    link(&mut rt, "session/a");
+    assert_eq!(rt.state.chats.active(), FIRST);
+    assert!(rt.state.chats.iter().map(|p| p.nav.clone()).eq(before), "neither pane's history changed");
+}
+
+#[test]
+fn each_pane_lists_its_own_tabs_beside_its_own_button() {
+    if !isolated("split::each_pane_lists_its_own_tabs_beside_its_own_button") {
+        return;
+    }
+    let dir = Dir::new("split-lists");
+    let mut rt = two(&dir);
+    for pane in [FIRST, 1] {
+        rt.update(|s, _| {
+            chat_pane::within(s, pane, |s| {
+                for n in 0..9 {
+                    crate::over::nav::send(s, agenthail_ui::nav::Event::OpenBehind(Route::session(format!("x{pane}{n}"))));
+                }
+            });
+        });
+    }
+    settle(&mut rt);
+    for (pane, key) in [(FIRST, "tab-list-button"), (1, "tab-list-button@1")] {
+        let button = rect(&rt, key);
+        press_at(&mut rt, button);
+        assert!(rt.state.chats.get(pane).unwrap().strip.listing && rt.state.chats.active() == pane);
+        let menu = rt.elements().into_iter().find(|e| !e.exiting && e.role == "menu").expect("the list is open").rect;
+        let place = rect(&rt, &format!("pane-{pane}"));
+        assert!(menu[0] + menu[2] <= place[0] + place[2] + 1.0 && menu[0] + menu[2] > place[0] + place[2] / 2.0, "pane {pane}: {menu:?} in {place:?}");
+        press(&mut rt, Key::Escape, Mods::default());
+        assert!(!rt.state.chats.get(pane).unwrap().strip.listing);
+    }
+}
+
+#[test]
+fn two_app_pages_side_by_side_each_keep_their_own() {
+    if !isolated("split::two_app_pages_side_by_side_each_keep_their_own") {
+        return;
+    }
+    use crate::web::tests::{current_finishes, current_starts, instant_pages, opened_current};
+    let dir = Dir::new("split-apps");
+    let mut rt = two(&dir);
+    let (client, _asked) = super::project_page::serving(|port| json!([{"id": "notes", "label": "Notes", "state": "loaded", "page": {"port": port, "entry": "/"}}, {"id": "maps", "label": "Maps", "state": "loaded", "page": {"port": port, "entry": "/maps"}}]));
+    rt.update(|s, _| s.hosts.connected(client));
+    for (pane, id) in [(FIRST, "local/notes/page"), (1, "local/maps/page")] {
+        rt.update(|s, _| {
+            chat_pane::within(s, pane, |s| {
+                instant_pages(&mut s.chat_mut().web);
+                crate::over::nav::open_page(s, id);
+            });
+        });
+    }
+    let started = std::time::Instant::now();
+    let open = |rt: &Runtime<App>| rt.state.chats.iter().filter(|p| opened_current(&p.web)).count();
+    while open(&rt) < 2 {
+        assert!(started.elapsed() < WAIT, "{} of 2 opened", open(&rt));
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rt.frame(DT);
+    }
+    for pane in rt.state.chats.iter() {
+        current_starts(&pane.web, None);
+        current_finishes(&pane.web);
+    }
+    settle(&mut rt);
+    let slots = |rt: &Runtime<App>| rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.split('@').next() == Some("ext-page"))).map(|e| e.rect[0]).collect::<Vec<_>>();
+    assert_eq!(slots(&rt).len(), 2, "both pages are on screen");
+    for pane in [FIRST, 1] {
+        rt.update(|s, _| chat_pane::activate(s, pane));
+        settle(&mut rt);
+        assert_eq!(slots(&rt).len(), 2, "and stay there when pane {pane} is in use");
+    }
+    rt.update(|s, _| {
+        chat_pane::within(s, 1, |s| s.chat_mut().web.reload());
+    });
+    assert!(opened_current(&rt.state.chats.get(FIRST).unwrap().web) && !opened_current(&rt.state.chats.get(1).unwrap().web), "reloading one leaves the other");
+}

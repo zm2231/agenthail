@@ -552,6 +552,28 @@ fn form_tabs(s: &App) -> Vec<agenthail_ui::nav::TabId> {
     s.chat().nav.tabs().iter().zip(s.chat().nav.ids()).filter(|(t, _)| matches!(t.route(), Some(agenthail_ui::nav::Route::NewSession { .. }))).map(|(_, id)| *id).collect()
 }
 
+fn has_form(p: &super::chat_pane::ChatPane) -> bool {
+    p.nav.tabs().iter().any(|t| matches!(t.route(), Some(agenthail_ui::nav::Route::NewSession { .. })))
+}
+
+/// Finishes the form in the pane it's in, whichever pane is in use by then, and closes any other copy of it.
+fn in_form<T>(s: &mut App, f: impl FnOnce(&mut App) -> T) -> T {
+    let here = s.chat().id;
+    let pane = if has_form(s.chat()) { here } else { s.chats.iter().find(|p| has_form(p)).map_or(here, |p| p.id) };
+    let out = super::chat_pane::within(s, pane, f).expect("the pane is open");
+    if s.new_session.is_none() {
+        let rest: Vec<_> = s.chats.iter().filter(|p| p.id != pane).map(|p| p.id).collect();
+        for id in rest {
+            super::chat_pane::within(s, id, |s| {
+                for tab in form_tabs(s) {
+                    super::tabs::drop_tab(s, tab);
+                }
+            });
+        }
+    }
+    out
+}
+
 pub fn arrived(s: &mut App) {
     if s.new_session.is_none() {
         let prefill = prefill_for(s);
@@ -563,7 +585,7 @@ pub fn left(s: &mut App) {
     if let Some(sheet) = s.new_session.as_mut() {
         (sheet.panel, sheet.open) = (None, None);
     }
-    if !form_tabs(s).is_empty() || keep_started(s) {
+    if s.chats.iter().any(has_form) || keep_started(s) {
         return;
     }
     if s.new_session.as_ref().is_some_and(Sheet::untouched) {
@@ -584,12 +606,14 @@ pub fn keep_started(s: &mut App) -> bool {
     let Some((session, error, words)) = s.new_session.as_ref().and_then(|x| Some((x.existing.clone()?, x.error.clone(), x.message.text.clone()))) else { return false };
     s.new_session = None;
     put_in_box(s, &session, &words);
-    close_hidden_forms(s);
-    if showing(s) {
-        crate::over::nav::send(s, agenthail_ui::nav::Event::Replace(agenthail_ui::nav::Route::session(&session)));
-    } else {
-        crate::over::nav::send(s, agenthail_ui::nav::Event::OpenBehind(agenthail_ui::nav::Route::session(&session)));
-    }
+    in_form(s, |s| {
+        close_hidden_forms(s);
+        if showing(s) {
+            crate::over::nav::send(s, agenthail_ui::nav::Event::Replace(agenthail_ui::nav::Route::session(&session)));
+        } else {
+            crate::over::nav::send(s, agenthail_ui::nav::Event::OpenBehind(agenthail_ui::nav::Route::session(&session)));
+        }
+    });
     if error.is_some() {
         s.ov.notice = error;
     }
@@ -609,10 +633,12 @@ fn close(s: &mut App) {
         return;
     }
     s.new_session = None;
-    close_hidden_forms(s);
-    if showing(s) {
-        go_back(s);
-    }
+    in_form(s, |s| {
+        close_hidden_forms(s);
+        if showing(s) {
+            go_back(s);
+        }
+    });
 }
 
 const MESSAGE_IN_DOUBT: &str = "The new chat started, but your message may not have arrived.";
@@ -769,7 +795,7 @@ fn created(s: &mut App, id: u64, outcome: Outcome, words: String) {
             if !arrived {
                 put_back_in_doubt(s, &session, &words);
             }
-            super::window::within(s, super::window::MAIN, |s| opened(s, &session, notice, arrived))
+            super::window::within(s, super::window::MAIN, |s| in_form(s, |s| opened(s, &session, notice, arrived)))
         }
         Next::Stay => {
             let said = match (&sheet.error, &sheet.existing, &sheet.submitted) {
@@ -779,7 +805,7 @@ fn created(s: &mut App, id: u64, outcome: Outcome, words: String) {
                 _ => None,
             };
             super::window::within(s, super::window::MAIN, |s| {
-                if !matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. })) {
+                if !s.chats.iter().any(|p| matches!(p.nav.route(), Some(agenthail_ui::nav::Route::NewSession { .. }))) {
                     let more = if super::tabs::on() { "The New Chat tab has the details." } else { "New Chat still has the details." };
                     s.ov.notice = said.map(|said| format!("{}. {more}", said.trim_end_matches('.')));
                 }

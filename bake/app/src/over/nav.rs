@@ -1,4 +1,4 @@
-use agenthail_ui::nav::{Effect, Event, Facts, GoneWhy, Panel, ProjectFacts, Route, SlotId, State, Want, step};
+use agenthail_ui::nav::{Effect, Event, Facts, GoneWhy, Link, Panel, ProjectFacts, Route, SlotId, State, Want, step};
 use rune::{El, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, KitCx};
 
@@ -68,6 +68,10 @@ fn goes_to_pane(s: &mut App, route: &Route) -> bool {
     true
 }
 
+fn has_tab(s: &App, route: &Route) -> bool {
+    crate::ui::tabs::strip_on(s) && s.chats.iter().any(|p| p.nav.tabs().iter().any(|t| t.route() == Some(route)))
+}
+
 fn shown_elsewhere(s: &App, route: &Route) -> Option<usize> {
     if !crate::ui::tabs::strip_on(s) {
         return None;
@@ -115,8 +119,30 @@ pub fn send(s: &mut App, ev: Event) {
         }
         Event::OpenBehind(_) if !tabbed => return,
         Event::OpenBehind(route) => Event::OpenBehind(current(s, route)),
+        Event::Link { link, now } => match facts(s).landing(&link) {
+            Some(route) if has_tab(s, &route) => {
+                let panel = matches!(link, Link::Session { panel: Some(Panel::Decisions), .. });
+                send(s, Event::Go(route.clone()));
+                if let (true, Route::Session { id }) = (panel, &route) {
+                    decisions_for(s, id);
+                }
+                return;
+            }
+            _ => Event::Link { link, now },
+        },
         ev => ev,
     };
+    take(s, ev, was, back);
+}
+
+/// Opens a page in this very tab, even one another tab already has. For a tab that has to move on from what it shows.
+pub fn go_here(s: &mut App, route: Route) {
+    let was = s.route().cloned();
+    let route = current(s, route);
+    take(s, Event::Go(route), was, false);
+}
+
+fn take(s: &mut App, ev: Event, was: Option<Route>, back: bool) {
     let went = matches!(ev, Event::Go(_) | Event::ProjectRow(_));
     let facts = facts(s);
     for fx in step(&mut s.chat_mut().nav, &facts, ev) {
@@ -161,7 +187,7 @@ fn run(s: &mut App, fx: Effect) {
         Effect::SwitchComposer { .. } => crate::switch_composer(s),
         Effect::MountPage(_) => super::extensions::arrived(s),
         Effect::UnmountPage(_) => {}
-        Effect::SelectPanel { panel: Panel::Decisions, .. } => show_decisions(s),
+        Effect::SelectPanel { session, panel: Panel::Decisions } => decisions_for(s, &session),
         Effect::Resolve(want) => crate::link::resolve(s, want),
         Effect::WakeAt(at) => s.chat_mut().nav_due = Some(s.chat().nav_due.map_or(at, |due| due.min(at))),
         Effect::Persist => super::layout::save(s),
@@ -293,6 +319,16 @@ pub fn rekeyed(s: &mut App, from: &str, to: &str) {
     }
     crate::ui::tabs::seen(s);
     crate::ui::tabs::rekeyed(s, from, to);
+}
+
+/// Shows a chat's questions if it's the one in use. Otherwise they're what its panel opens on.
+pub fn decisions_for(s: &mut App, session: &str) {
+    let in_use = s.chats.get(s.chats.active()).and_then(|p| session_of(&p.nav));
+    if in_use == Some(session) {
+        show_decisions(s);
+    } else {
+        crate::ui::panel_views::remember(s, session, crate::ui::panel_decisions::DECISIONS);
+    }
 }
 
 pub fn show_decisions(s: &mut App) {

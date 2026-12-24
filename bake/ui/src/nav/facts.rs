@@ -30,6 +30,19 @@ pub(super) enum Resolution {
 }
 
 impl Facts {
+    /// The page a link opens, when it's known already.
+    pub fn landing(&self, link: &super::Link) -> Option<Route> {
+        let want = match link {
+            super::Link::Route(route) => return Some(route.clone()),
+            super::Link::Lead(project) => Want::Lead { project: project.clone() },
+            super::Link::Session { reference, panel } => Want::Session { reference: reference.clone(), panel: *panel },
+        };
+        match self.resolve(&want) {
+            Resolution::Landed(route) => Some(route),
+            Resolution::Missing(..) | Resolution::Pending => None,
+        }
+    }
+
     pub fn lead(&self, project: &str) -> Option<&SessionRef> {
         self.projects.get(project)?.lead.as_ref()
     }

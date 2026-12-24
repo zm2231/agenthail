@@ -74,9 +74,9 @@ fn settle(s: &mut App, found: Found) {
             if !s.sessions.iter().any(|x| x.id == id) {
                 crate::over::search::pin_read(s, row);
             }
-            crate::over::nav::go(s, Route::session(id));
+            crate::over::nav::go_here(s, Route::session(id.clone()));
             if matches!(found.want, Want::Session { panel: Some(Panel::Decisions), .. }) {
-                crate::over::nav::show_decisions(s);
+                crate::over::nav::decisions_for(s, &id);
             }
         }
         Err(message) => {

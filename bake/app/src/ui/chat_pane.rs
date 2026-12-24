@@ -34,6 +34,8 @@ pub struct ChatPane {
     pub recall: Option<Recall>,
     pub paste: Option<super::paste::Editing>,
     pub cover: Cover,
+    /// The app pages this pane has open.
+    pub web: crate::web::Webs,
     pub popup: super::complete::Popup,
     pub attach_menu: Option<super::attach::Open>,
     pub holder_menu: Option<String>,
@@ -53,6 +55,7 @@ impl ChatPane {
             recall: None,
             paste: None,
             cover: Cover::default(),
+            web: crate::web::Webs::new(),
             popup: Default::default(),
             attach_menu: None,
             holder_menu: None,
@@ -104,12 +107,12 @@ impl Chats {
         self.panes.iter().find(|p| p.id == id)
     }
 
-    pub fn arranged(panes: Vec<(Id, Nav)>, tree: DockNode<Id>, active: Id, zoomed: Option<Id>) -> Chats {
+    pub fn arranged(panes: Vec<(Id, Nav)>, tree: DockNode<Id>, active: Id, zoomed: bool) -> Chats {
         let next = panes.iter().map(|(id, _)| id + 1).max().unwrap_or(FIRST + 1);
         let mut layout = DockLayout::from_root(Some(tree));
         layout.sanitize();
-        if let Some(id) = zoomed {
-            layout.maximize(id);
+        if zoomed {
+            layout.maximize(active);
         }
         Chats { panes: panes.into_iter().map(|(id, nav)| ChatPane::new(id, nav)).collect(), layout, active, next, ..Chats::default() }
     }
@@ -222,6 +225,9 @@ pub fn activate(s: &mut App, id: Id) {
         p.composer.focused = false;
     }
     s.chats.active = id;
+    if s.chats.layout.maximized().is_some() {
+        s.chats.layout.maximize(id);
+    }
 }
 
 /// A new pane at `edge` of `beside`, not yet the active one.

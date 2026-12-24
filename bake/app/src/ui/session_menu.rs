@@ -500,9 +500,10 @@ fn leave_archived(s: &mut App, id: &str) {
     let Some(order) = s.menus.leaving.remove(id) else { return };
     let now = feed::composer::current(&s.rekeyed, id).to_string();
     let order: Vec<String> = order.iter().map(|x| feed::composer::current(&s.rekeyed, x).to_string()).collect();
-    let next = feed::gone::next_after(&order, &now, |x| session(s, x).is_some_and(|x| !x.archived));
+    let shown = super::window::shown_sessions(s);
+    let next = feed::gone::next_after(&order, &now, |x| !shown.iter().any(|id| id == x) && session(s, x).is_some_and(|x| !x.archived));
     let to = next.map_or(agenthail_ui::nav::Route::Home, agenthail_ui::nav::Route::session);
-    super::chat_pane::each_showing(s, &now, |s| crate::over::nav::go(s, to.clone()));
+    super::chat_pane::each_showing(s, &now, |s| crate::over::nav::go_here(s, to.clone()));
 }
 
 pub(super) fn land(s: &mut App, id: &str, patch: Patch) {
@@ -698,4 +699,10 @@ pub fn drain(s: &mut App) -> bool {
     }
     refresh_shown(s);
     changed
+}
+
+#[cfg(test)]
+pub fn archived_for_test(s: &mut App, id: &str, order: &[&str]) {
+    s.menus.leaving.insert(id.to_string(), order.iter().map(|x| x.to_string()).collect());
+    leave_archived(s, id);
 }
