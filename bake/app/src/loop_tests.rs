@@ -1115,12 +1115,12 @@ fn a_closed_tab_note_arms_its_own_expiry_and_no_other_timer() {
     let dir = Dir::new("expiry");
     let mut rt = unframed(app(sessions(&["a"]), &dir));
     rt.frame(DT);
-    rt.update(|s, _| s.tabs.closed = Some((agenthail_ui::nav::Route::session("a"), "a".into(), s.clock + 5.0)));
+    rt.update(|s, _| s.chat_mut().strip.closed = Some((agenthail_ui::nav::Route::session("a"), "a".into(), s.clock + 5.0)));
     rt.frame(DT);
     let wake = wake_in(&rt);
     assert!((wake - 5.0).abs() < 0.1, "wakes when the note expires, in {wake}");
     rt.frame(wake + DT);
-    assert!(rt.state.tabs.closed.is_none());
+    assert!(rt.state.chat().strip.closed.is_none());
     assert_eq!(rt.wake_deadline(), None);
 }
 

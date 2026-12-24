@@ -122,7 +122,7 @@ fn before(s: &App) -> Option<&Before> {
 pub fn nav(s: &App) -> &Nav {
     match before(s).filter(|_| peeking(s)) {
         Some(b) => &b.nav,
-        None => &s.nav,
+        None => &s.chat().nav,
     }
 }
 
@@ -165,7 +165,7 @@ pub fn under(s: &App) -> Vec<El> {
 }
 
 fn page_before(s: &mut App) -> Option<Before> {
-    let mut nav = s.nav.clone();
+    let mut nav = s.chat().nav.clone();
     step(&mut nav, &crate::over::nav::facts(s), Event::Back);
     let route = nav.route()?.clone();
     let target = route.composer_target(&crate::over::nav::facts(s)).map(|id| feed::composer::current(&s.rekeyed, &id).to_string());

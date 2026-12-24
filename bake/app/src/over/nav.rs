@@ -51,11 +51,28 @@ fn current(s: &App, route: Route) -> Route {
     }
 }
 
+/// Moves to the tab in another pane that already has `route` open.
+fn goes_to_pane(s: &mut App, route: &Route) -> bool {
+    if !crate::ui::tabs::strip_on(s) || s.route() == Some(route) {
+        return false;
+    }
+    let here = s.chat().id;
+    let there = s.chats.iter().filter(|p| p.id != here).find_map(|p| Some((p.id, p.nav.tabs().iter().position(|t| t.route() == Some(route))?)));
+    let Some((pane, tab)) = there else { return false };
+    if !s.windows.is_unasked() {
+        chat_pane::activate(s, pane);
+    }
+    chat_pane::within(s, pane, |s| {
+        if s.chat().nav.active() == tab { arrive(s, route) } else { send(s, Event::ActivateTab(tab)) }
+    });
+    true
+}
+
 fn shown_elsewhere(s: &App, route: &Route) -> Option<usize> {
     if !crate::ui::tabs::strip_on(s) {
         return None;
     }
-    s.nav.tabs().iter().position(|t| t.route() == Some(route)).filter(|i| *i != s.nav.active())
+    s.chat().nav.tabs().iter().position(|t| t.route() == Some(route)).filter(|i| *i != s.chat().nav.active())
 }
 
 pub fn keep_listed(s: &mut App, id: &str) {
@@ -78,6 +95,7 @@ pub fn send(s: &mut App, ev: Event) {
             left_overlays(s);
             match shown_elsewhere(s, &route) {
                 Some(i) => Event::ActivateTab(i),
+                None if goes_to_pane(s, &route) => return,
                 None => Event::Go(route),
             }
         }
@@ -85,6 +103,7 @@ pub fn send(s: &mut App, ev: Event) {
             left_overlays(s);
             match shown_elsewhere(s, &Route::project(key.clone())) {
                 Some(i) => Event::ActivateTab(i),
+                None if goes_to_pane(s, &Route::project(key.clone())) => return,
                 None => Event::ProjectRow(key),
             }
         }
@@ -100,7 +119,7 @@ pub fn send(s: &mut App, ev: Event) {
     };
     let went = matches!(ev, Event::Go(_) | Event::ProjectRow(_));
     let facts = facts(s);
-    for fx in step(&mut s.nav, &facts, ev) {
+    for fx in step(&mut s.chat_mut().nav, &facts, ev) {
         run(s, fx);
     }
     if went {
@@ -117,7 +136,7 @@ pub fn restored(s: &mut App) {
     if let Some(route) = s.route().cloned() {
         arrive(s, &route);
     }
-    chat_pane::on_page(s, crate::switch_composer);
+    crate::switch_composer(s);
     crate::ui::tabs::seen(s);
 }
 
@@ -139,12 +158,12 @@ fn run(s: &mut App, fx: Effect) {
     match fx {
         Effect::Leave(route) => leave(s, &route),
         Effect::Arrive(route) => arrive(s, &route),
-        Effect::SwitchComposer { .. } => chat_pane::on_page(s, crate::switch_composer),
+        Effect::SwitchComposer { .. } => crate::switch_composer(s),
         Effect::MountPage(_) => super::extensions::arrived(s),
         Effect::UnmountPage(_) => {}
         Effect::SelectPanel { panel: Panel::Decisions, .. } => show_decisions(s),
         Effect::Resolve(want) => crate::link::resolve(s, want),
-        Effect::WakeAt(at) => s.nav_due = Some(s.nav_due.map_or(at, |due| due.min(at))),
+        Effect::WakeAt(at) => s.chat_mut().nav_due = Some(s.chat().nav_due.map_or(at, |due| due.min(at))),
         Effect::Persist => super::layout::save(s),
     }
 }
@@ -186,12 +205,12 @@ fn arrive(s: &mut App, route: &Route) {
                 crate::fetch_requests(s, &lead);
             }
         }
-        Route::Session { id } => chat_pane::on_page(s, |s| {
+        Route::Session { id } => {
             if !s.windows.is_unasked() {
                 chat_pane::activate(s, s.chat().id);
             }
             crate::select(s, id);
-        }),
+        }
         Route::Work { key } => super::worksearch::reread(s, key),
         Route::NewSession { .. } => crate::ui::new_session::arrived(s),
         Route::Apps | Route::Page { .. } | Route::Home | Route::Sessions { .. } => {}
@@ -204,7 +223,7 @@ fn arrive(s: &mut App, route: &Route) {
 pub fn catalog(s: &mut App) {
     let notice = s.ov.notice.clone();
     for w in window::ids(s) {
-        window::within(s, w, |s| send(s, Event::Catalog));
+        window::within(s, w, |s| chat_pane::each(s, |s| send(s, Event::Catalog)));
     }
     if s.ov.notice.is_none() {
         s.ov.notice = notice;
@@ -220,9 +239,9 @@ pub fn refresh(s: &mut App) {
 }
 
 pub fn due(s: &mut App) -> bool {
-    let Some(at) = s.nav_due.filter(|at| agenthail_ui::wake::due_clock(*at, s.clock)) else { return false };
-    s.nav_due = None;
-    let waiting: Vec<_> = s.nav.tabs().iter().filter_map(|t| match t {
+    let Some(at) = s.chat().nav_due.filter(|at| agenthail_ui::wake::due_clock(*at, s.clock)) else { return false };
+    s.chat_mut().nav_due = None;
+    let waiting: Vec<_> = s.chat().nav.tabs().iter().filter_map(|t| match t {
         State::Resolving { attempt, due, .. } => Some((*attempt, *due)),
         _ => None,
     }).collect();
@@ -232,7 +251,7 @@ pub fn due(s: &mut App) -> bool {
             send(s, Event::Due { attempt, now: s.clock });
             changed = true;
         } else {
-            s.nav_due = Some(s.nav_due.map_or(due, |d| d.min(due)));
+            s.chat_mut().nav_due = Some(s.chat().nav_due.map_or(due, |d| d.min(due)));
         }
     }
     changed
@@ -269,7 +288,7 @@ pub fn can_forward(s: &App) -> bool {
 pub fn rekeyed(s: &mut App, from: &str, to: &str) {
     let ev = Event::Rekeyed { from: from.to_string(), to: to.to_string() };
     let facts = facts(s);
-    for fx in step(&mut s.nav, &facts, ev) {
+    for fx in step(&mut s.chat_mut().nav, &facts, ev) {
         run(s, fx);
     }
     crate::ui::tabs::seen(s);
@@ -283,7 +302,7 @@ pub fn show_decisions(s: &mut App) {
 
 pub fn ledgers_moved(s: &mut App, moved: &std::collections::HashMap<String, String>) {
     for w in window::ids(s) {
-        window::within(s, w, |s| {
+        window::within(s, w, |s| chat_pane::each(s, |s| {
             let before = s.route().cloned();
             for (from, to) in moved {
                 send(s, Event::LedgerMoved { from: from.clone(), to: to.clone() });
@@ -291,7 +310,7 @@ pub fn ledgers_moved(s: &mut App, moved: &std::collections::HashMap<String, Stri
             if let Some(route) = s.route().cloned().filter(|r| Some(r) != before.as_ref()) {
                 arrive(s, &route);
             }
-        });
+        }));
     }
 }
 

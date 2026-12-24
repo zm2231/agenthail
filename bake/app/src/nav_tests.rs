@@ -59,7 +59,7 @@ fn back_and_forward_walk_every_page_and_a_fresh_move_clears_forward() {
     go(&mut rt, Route::session("a"));
     go(&mut rt, Route::project("p1"));
     go(&mut rt, Route::project("p1"));
-    assert_eq!(rt.state.nav.state().back(), [Route::Home, Route::session("a")], "going to the page already shown adds nothing");
+    assert_eq!(rt.state.chat().nav.state().back(), [Route::Home, Route::session("a")], "going to the page already shown adds nothing");
     go(&mut rt, crate::over::sessions::route());
     assert_eq!(arrows(&rt), (true, false));
 
@@ -82,7 +82,7 @@ fn back_and_forward_walk_every_page_and_a_fresh_move_clears_forward() {
     assert_eq!(arrows(&rt), (true, false), "a fresh move clears forward");
     press(&mut rt, "nav-forward");
     assert_eq!(here(&rt), Some(Route::session("b")), "a disabled Forward does nothing");
-    assert_eq!(rt.state.nav.state().back(), [Route::Home, Route::session("a"), Route::project("p1")]);
+    assert_eq!(rt.state.chat().nav.state().back(), [Route::Home, Route::session("a"), Route::project("p1")]);
 }
 
 #[test]
@@ -128,7 +128,7 @@ fn back_steps_over_a_project_that_is_gone_and_keeps_forward() {
     let mut rt = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
     go(&mut rt, Route::session("a"));
     go(&mut rt, Route::project("gone"));
-    assert!(matches!(rt.state.nav.state(), State::Gone { .. }), "a project that isn't listed shows as gone");
+    assert!(matches!(rt.state.chat().nav.state(), State::Gone { .. }), "a project that isn't listed shows as gone");
     assert!(rt.find("nav-gone").is_some());
     go(&mut rt, crate::over::sessions::route());
     go(&mut rt, Route::Home);
@@ -151,7 +151,7 @@ fn each_tab_keeps_its_own_history() {
     go(&mut rt, Route::session("a"));
     rt.key(cmd('t'));
     settle(&mut rt);
-    assert_eq!((rt.state.nav.tabs().len(), here(&rt)), (2, Some(Route::Home)), "⌘T opens a tab on Now");
+    assert_eq!((rt.state.chat().nav.tabs().len(), here(&rt)), (2, Some(Route::Home)), "⌘T opens a tab on Now");
     assert_eq!(arrows(&rt), (false, false), "a new tab starts with no history");
     go(&mut rt, Route::project("p1"));
     go(&mut rt, Route::session("b"));
@@ -181,7 +181,7 @@ fn a_rekeyed_session_stays_open_in_its_tab() {
         crate::follow_rekeys(s, [("a".to_string(), "a2".to_string())]);
     });
     settle(&mut rt);
-    assert_eq!((rt.state.nav.active(), here(&rt)), (1, Some(Route::session("a2"))), "the open chat follows its new id in place");
+    assert_eq!((rt.state.chat().nav.active(), here(&rt)), (1, Some(Route::session("a2"))), "the open chat follows its new id in place");
     assert_eq!(rt.state.selected(), Some("a2"));
     rt.update(|s, _| nav::send(s, Event::ActivateTab(0)));
     settle(&mut rt);
@@ -213,13 +213,13 @@ fn a_link_to_a_session_nobody_lists_gives_up_and_says_so() {
     let mut rt = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
     rt.update(|s, tx| crate::link::on_open_url(s, &format!("{}://session/@nobody", crate::link::SCHEME), tx));
     settle(&mut rt);
-    assert!(matches!(rt.state.nav.state(), State::Resolving { .. }), "the link waits for the catalog");
+    assert!(matches!(rt.state.chat().nav.state(), State::Resolving { .. }), "the link waits for the catalog");
     rt.update(|s, _| {
         s.clock += agenthail_ui::nav::LINK_WAIT + 1.0;
         nav::due(s);
     });
     settle(&mut rt);
-    assert!(matches!(rt.state.nav.state(), State::Gone { .. }), "after the wait it says the chat wasn't found");
+    assert!(matches!(rt.state.chat().nav.state(), State::Gone { .. }), "after the wait it says the chat wasn't found");
     assert!(rt.find("nav-gone").is_some());
 }
 

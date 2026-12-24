@@ -124,7 +124,7 @@ fn one_chat_in_two_panes_shows_the_same_words_in_both() {
     let mut rt = two_chats(&dir);
     rt.update(|s, _| {
         for pane in s.chats.iter_mut().filter(|p| p.id != chat_pane::FIRST) {
-            pane.chat = Some(LEFT.into());
+            pane.nav = agenthail_ui::nav::Nav::new(agenthail_ui::nav::Route::session(LEFT));
         }
     });
     settle(&mut rt);
@@ -202,7 +202,7 @@ fn boxes(rt: &Runtime<App>) -> Vec<String> {
 fn both_on_the_left_chat(rt: &mut Runtime<App>) {
     rt.update(|s, _| {
         for pane in s.chats.iter_mut().filter(|p| p.id != chat_pane::FIRST) {
-            pane.chat = Some(LEFT.into());
+            pane.nav = agenthail_ui::nav::Nav::new(agenthail_ui::nav::Route::session(LEFT));
         }
     });
     settle(rt);
@@ -240,7 +240,9 @@ fn leaving_one_copy_while_an_old_prompt_is_recalled_keeps_the_unsent_words() {
     key(&mut rt, Key::Up);
     settle(&mut rt);
     assert_eq!(boxes(&rt), ["unsent", "an old prompt"]);
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session(RIGHT)));
+    rt.update(|s, _| {
+        chat_pane::within(s, chat_pane::FIRST, |s| crate::over::nav::go(s, agenthail_ui::nav::Route::session(RIGHT)));
+    });
     settle(&mut rt);
     assert_eq!(boxes(&rt), ["", "an old prompt"], "the other copy goes on browsing");
     click(&mut rt, 900.0);
@@ -349,7 +351,7 @@ fn a_message_handed_back_during_recall_keeps_the_unsent_words_too() {
         if elsewhere {
             rt.update(|s, _| {
                 crate::ui::window::open(s, LEFT);
-                crate::over::nav::go(s, agenthail_ui::nav::Route::session(RIGHT));
+                chat_pane::within(s, chat_pane::FIRST, |s| crate::over::nav::go(s, agenthail_ui::nav::Route::session(RIGHT)));
             });
             settle(&mut rt);
         }
@@ -803,18 +805,41 @@ fn each_conversation_scrolls_and_jumps_to_latest_on_its_own() {
 }
 
 #[test]
-fn opening_a_chat_puts_the_cursor_in_it_not_in_the_pane_last_used() {
-    if !isolated("two_chats::opening_a_chat_puts_the_cursor_in_it_not_in_the_pane_last_used") {
+fn a_chat_opens_in_the_pane_in_use_and_goes_back_there() {
+    if !isolated("two_chats::a_chat_opens_in_the_pane_in_use_and_goes_back_there") {
         return;
     }
     let dir = Dir::new("two-chats-open");
     let mut rt = drawn(&dir, vec![ready(LEFT), ready(RIGHT), ready("c")], side_by_side);
+    let chats = |rt: &Runtime<App>| rt.state.chats.iter().map(|p| p.composer_for.clone().unwrap_or_default()).collect::<Vec<_>>();
     click(&mut rt, 900.0);
     letters(&mut rt, "right");
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("c")));
     settle(&mut rt);
+    assert_eq!(chats(&rt), [LEFT, "c"]);
     letters(&mut rt, "new");
-    assert_eq!((crate::unsent_text(&rt.state, "c"), said(&rt).1), ("new".into(), "right".into()));
+    assert_eq!((crate::unsent_text(&rt.state, "c"), said(&rt)), ("new".into(), (String::new(), "right".into())));
+    rt.update(|s, _| assert!(crate::over::nav::back(s)));
+    settle(&mut rt);
+    assert_eq!(chats(&rt), [LEFT, RIGHT], "Back is the pane's own");
+    click(&mut rt, 300.0);
+    rt.update(|s, _| assert!(!crate::over::nav::can_forward(s), "the left pane has nowhere to go"));
+}
+
+#[test]
+fn opening_a_chat_that_is_already_on_screen_goes_to_it() {
+    if !isolated("two_chats::opening_a_chat_that_is_already_on_screen_goes_to_it") {
+        return;
+    }
+    let dir = Dir::new("two-chats-there");
+    let mut rt = two_chats(&dir);
+    click(&mut rt, 300.0);
+    letters(&mut rt, "left");
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session(RIGHT)));
+    settle(&mut rt);
+    letters(&mut rt, "right");
+    assert_eq!(boxes(&rt), ["left", "right"]);
+    assert_eq!(rt.state.chats.iter().map(|p| p.nav.tabs().len()).collect::<Vec<_>>(), [1, 1]);
 }
 
 fn waiting(id: &str) -> Session {

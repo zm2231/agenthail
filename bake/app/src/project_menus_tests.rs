@@ -68,7 +68,7 @@ fn leaving_a_project_that_was_just_archived_keeps_the_note_that_says_so() {
     });
     rt.frame(DT);
     rt.settle_all();
-    assert!(matches!(rt.state.nav.state(), agenthail_ui::nav::State::Gone { route: agenthail_ui::nav::Route::Project { key, .. }, .. } if key == "p1"), "the tab shows the project is gone once it isn't listed: {:?}", rt.state.nav.state());
+    assert!(matches!(rt.state.chat().nav.state(), agenthail_ui::nav::State::Gone { route: agenthail_ui::nav::Route::Project { key, .. }, .. } if key == "p1"), "the tab shows the project is gone once it isn't listed: {:?}", rt.state.chat().nav.state());
     assert_eq!(rt.state.ov.notice.as_deref(), Some(said.as_str()), "and still says it was archived");
 }
 

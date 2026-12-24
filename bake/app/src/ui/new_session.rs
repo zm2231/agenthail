@@ -549,7 +549,7 @@ fn showing(s: &App) -> bool {
 }
 
 fn form_tabs(s: &App) -> Vec<agenthail_ui::nav::TabId> {
-    s.nav.tabs().iter().zip(s.nav.ids()).filter(|(t, _)| matches!(t.route(), Some(agenthail_ui::nav::Route::NewSession { .. }))).map(|(_, id)| *id).collect()
+    s.chat().nav.tabs().iter().zip(s.chat().nav.ids()).filter(|(t, _)| matches!(t.route(), Some(agenthail_ui::nav::Route::NewSession { .. }))).map(|(_, id)| *id).collect()
 }
 
 pub fn arrived(s: &mut App) {
@@ -572,9 +572,9 @@ pub fn left(s: &mut App) {
 }
 
 fn close_hidden_forms(s: &mut App) {
-    let active = s.nav.ids()[s.nav.active()];
+    let active = s.chat().nav.ids()[s.chat().nav.active()];
     for id in form_tabs(s).into_iter().filter(|id| *id != active) {
-        if let Some(i) = s.nav.index_of(id) {
+        if let Some(i) = s.chat().nav.index_of(id) {
             crate::over::nav::send(s, agenthail_ui::nav::Event::CloseTab(i));
         }
     }
@@ -1278,7 +1278,7 @@ mod tests {
     }
 
     fn activate(s: &mut App, i: usize) {
-        let tab = s.nav.ids()[i];
+        let tab = s.chat().nav.ids()[i];
         crate::ui::tabs::activate(s, tab);
     }
 
@@ -1287,7 +1287,7 @@ mod tests {
     }
 
     fn routes(s: &App) -> Vec<Route> {
-        s.nav.tabs().iter().map(|t| t.route().cloned().unwrap()).collect()
+        s.chat().nav.tabs().iter().map(|t| t.route().cloned().unwrap()).collect()
     }
 
     fn started(session: &str) -> Outcome {
@@ -1305,7 +1305,7 @@ mod tests {
         assert_eq!(routes(&s), [form(), Route::session("b")]);
         let id = s.new_session.as_ref().unwrap().id;
         take(&mut s, Loaded::Created(id, started("c"), String::new()));
-        assert_eq!((routes(&s), s.nav.active(), s.selected()), (vec![Route::session("c"), Route::session("b")], 0, Some("c")));
+        assert_eq!((routes(&s), s.chat().nav.active(), s.selected()), (vec![Route::session("c"), Route::session("b")], 0, Some("c")));
         assert!(s.new_session.is_none());
         assert!(crate::over::nav::back(&mut s) && s.selected() == Some("a"), "back skips the form");
     }
@@ -1350,7 +1350,7 @@ mod tests {
         let second = s.new_session.as_ref().unwrap().id;
         take(&mut s, Loaded::Created(first, started("c"), String::new()));
         assert!(s.route() == Some(&form()) && s.new_session.as_ref().is_some_and(|x| x.id == second));
-        assert_eq!((routes(&s), s.nav.active()), (vec![form(), Route::session("c"), Route::session("b")], 0));
+        assert_eq!((routes(&s), s.chat().nav.active()), (vec![form(), Route::session("c"), Route::session("b")], 0));
         assert_eq!(s.ov.notice.as_deref(), Some("The new chat started."));
         activate(&mut s, 2);
         take(&mut s, Loaded::Created(first, started("d"), String::new()));
@@ -1418,7 +1418,7 @@ mod tests {
         take(&mut s, Loaded::Created(id, halted(), String::new()));
         assert_eq!(s.selected(), Some("b"));
         assert_eq!(s.ov.notice.as_deref(), Some("The chat started, but its first message failed: model refused. The New Chat tab has the details."));
-        let tab = s.nav.ids()[0];
+        let tab = s.chat().nav.ids()[0];
         crate::ui::tabs::close(&mut s, tab);
         assert_eq!(routes(&s), [Route::session("b"), Route::session("c")], "closing the form keeps the started session's tab");
         assert_eq!((s.selected(), s.ov.notice.as_deref()), (Some("b"), Some("The chat started, but its first message failed: model refused")));
@@ -1441,10 +1441,10 @@ mod tests {
     #[test]
     fn cancelling_leaves_the_strip_as_it_was() {
         let mut s = app();
-        let before = (routes(&s), s.nav.active());
+        let before = (routes(&s), s.chat().nav.active());
         show_with(&mut s, Prefill::default());
         close(&mut s);
-        assert_eq!((routes(&s), s.nav.active()), before);
+        assert_eq!((routes(&s), s.chat().nav.active()), before);
         assert!(s.selected() == Some("a") && s.new_session.is_none());
     }
 

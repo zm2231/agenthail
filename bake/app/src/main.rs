@@ -122,8 +122,6 @@ pub struct Fixtures {
 pub struct App {
     pub sessions: std::sync::Arc<Vec<Session>>,
     pub now: OffsetDateTime,
-    pub nav: agenthail_ui::nav::Nav,
-    pub nav_due: Option<f64>,
     pub panes: HashMap<String, Pane>,
     lru: Vec<String>,
     pub open: HashSet<String>,
@@ -349,8 +347,6 @@ fn empty(live: Overview, persist: bool) -> App {
     App {
         sessions: Default::default(),
         now: feed::wake::minute_of(OffsetDateTime::now_utc()),
-        nav: agenthail_ui::nav::Nav::new(agenthail_ui::nav::Route::Home),
-        nav_due: None,
         panes: HashMap::new(),
         lru: Vec::new(),
         open: HashSet::new(),
@@ -538,7 +534,7 @@ impl App {
     }
 
     pub fn selected(&self) -> Option<&str> {
-        self.chat().chat.as_deref().or_else(|| over::nav::session_of(shell::swipe::nav(self)))
+        over::nav::session_of(shell::swipe::nav(self))
     }
 }
 
@@ -1522,7 +1518,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
     }
     let retired: Vec<(String, String)> = s.rekeyed.keys().map(|old| (old.clone(), feed::composer::current(&s.rekeyed, old).to_string())).filter(|(old, new)| old != new).collect();
     for (old, new) in retired {
-        over::nav::rekeyed(s, &old, &new);
+        ui::chat_pane::each(s, |s| over::nav::rekeyed(s, &old, &new));
         s.chats.rekeyed(&old, &new);
         streams::catch_up(s, &old);
         if let Some(prev) = s.panes.remove(&old) {
@@ -1612,7 +1608,7 @@ fn poll_all(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         }
     }
     if arrived {
-        over::nav::refresh(s);
+        ui::chat_pane::each(s, over::nav::refresh);
     }
     let due: Vec<ui::window::Id> = ui::window::ids(s).into_iter().filter(|w| ui::window::diff_due(s, *w, changed)).collect();
     for w in due {
@@ -1630,7 +1626,7 @@ fn poll_all(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         }
         Some(_) => {}
     }
-    ui::tabs::reveal(s, tx);
+    ui::chat_pane::each(s, |s| ui::tabs::reveal(s, tx));
     voice::share(s.built_at, &s.ov.d, &s.ov.needs);
     if s.ov.live.follow_tail(voice::watched()) {
         fetch_tails(s);
@@ -1675,8 +1671,8 @@ fn poll_all(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= look::poll(look::Window::Main, tx);
     ui::chat_pane::each(s, ui::paste::settle);
     changed |= ui::notice::poll(s);
-    changed |= ui::tabs::expire(s);
-    changed |= over::nav::due(s);
+    ui::chat_pane::each(s, |s| changed |= ui::tabs::expire(s));
+    ui::chat_pane::each(s, |s| changed |= over::nav::due(s));
     pairing::tick(s);
     changed |= ui::connect::tick(s);
     if s.ov.live.stale() {

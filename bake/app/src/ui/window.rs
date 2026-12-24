@@ -17,7 +17,6 @@ pub type Id = u64;
 pub const MAIN: Id = 0;
 
 pub struct Local {
-    nav: Nav,
     tab: Tab,
     diff: DiffState,
     diff_shown: crate::ui::session::Shown,
@@ -41,7 +40,6 @@ pub struct Local {
 impl Local {
     fn blank(id: Id, nav: Nav) -> Local {
         Local {
-            nav,
             tab: crate::ui::panel::OVERVIEW.to_string(),
             diff: DiffState::new(Vec::new()),
             diff_shown: Default::default(),
@@ -55,7 +53,7 @@ impl Local {
             rename_error: None,
             rename_saving: false,
             rename_seq: id << 32,
-            chats: Default::default(),
+            chats: super::chat_pane::Chats::new(nav),
             inspector: {
                 let mut p = rune_kit::shell::PaneState::new(284.0).range(260.0, 520.0);
                 p.set_open(false);
@@ -177,7 +175,6 @@ pub fn main_inspector(s: &App) -> (&rune_kit::shell::PaneState, &crate::shell::p
 }
 
 fn swap_in(s: &mut App, l: &mut Local) {
-    swap(&mut s.nav, &mut l.nav);
     swap(&mut s.tab, &mut l.tab);
     swap(&mut s.diff, &mut l.diff);
     swap(&mut s.diff_shown, &mut l.diff_shown);
@@ -243,10 +240,11 @@ pub fn enter(s: &mut App, w: Id) {
     keep_drafts(s);
 }
 
-pub fn main_nav(s: &App) -> &Nav {
+/// The main window's panes, whichever window is current.
+pub fn main_panes(s: &App) -> &super::chat_pane::Chats {
     match s.windows.stash.get(&MAIN).filter(|_| s.windows.current != MAIN) {
-        Some(l) => &l.nav,
-        None => &s.nav,
+        Some(l) => &l.chats,
+        None => &s.chats,
     }
 }
 
@@ -258,8 +256,7 @@ pub fn ids(s: &App) -> Vec<Id> {
 
 pub fn held_anywhere(s: &App) -> Vec<String> {
     let mut out = shown_sessions(s);
-    let stashed = s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current).map(|(_, l)| &l.nav);
-    for id in std::iter::once(&s.nav).chain(stashed).flat_map(crate::over::nav::open_sessions) {
+    for id in on_screen(s).flat_map(|(_, panes)| panes.iter()).flat_map(|p| crate::over::nav::open_sessions(&p.nav)) {
         if !out.iter().any(|x| x == id) {
             out.push(id.to_string());
         }
@@ -277,7 +274,7 @@ pub fn shown(s: &App) -> Vec<(Id, String)> {
 
 pub fn diff_due(s: &App, w: Id, changed: bool) -> bool {
     let due = |tab: &Tab, shown: &crate::ui::session::Shown, selected: Option<&str>| crate::ui::panel::changes_shown(tab) && (changed || shown.chat != selected.unwrap_or_default());
-    if w == s.windows.current { due(&s.tab, &s.diff_shown, s.selected()) } else { s.windows.stash.get(&w).is_some_and(|l| due(&l.tab, &l.diff_shown, session_of(&l.nav))) }
+    if w == s.windows.current { due(&s.tab, &s.diff_shown, s.selected()) } else { s.windows.stash.get(&w).is_some_and(|l| due(&l.tab, &l.diff_shown, session_of(&l.chats.current().nav))) }
 }
 
 pub fn open(s: &mut App, session: &str) -> Id {
@@ -474,7 +471,9 @@ pub fn rekeyed(s: &mut App, old: &str, new: &str) {
     }
     let facts = crate::over::nav::facts(s);
     for l in s.windows.stash.values_mut() {
-        let _ = agenthail_ui::nav::step(&mut l.nav, &facts, Event::Rekeyed { from: old.to_string(), to: new.to_string() });
+        for p in l.chats.iter_mut() {
+            let _ = agenthail_ui::nav::step(&mut p.nav, &facts, Event::Rekeyed { from: old.to_string(), to: new.to_string() });
+        }
         l.chats.rekeyed(old, new);
     }
 }
@@ -616,10 +615,10 @@ fn drop_dialog(s: &mut App, kind: Kind) {
 
 fn showing_other(s: &App, session: &str) -> Option<Id> {
     let session = feed::composer::current(&s.rekeyed, session);
-    if chats_in(&s.nav, &s.chats).any(|id| id == session) {
+    if chats_in(&s.chats).any(|id| id == session) {
         return Some(s.windows.current);
     }
-    std::iter::once(MAIN).chain(s.windows.open.iter().map(|o| o.id)).filter(|w| *w != s.windows.current).find(|w| s.windows.stash.get(w).is_some_and(|l| chats_in(&l.nav, &l.chats).any(|id| id == session)))
+    std::iter::once(MAIN).chain(s.windows.open.iter().map(|o| o.id)).filter(|w| *w != s.windows.current).find(|w| s.windows.stash.get(w).is_some_and(|l| chats_in(&l.chats).any(|id| id == session)))
 }
 
 pub fn owner(s: &App, kind: Kind) -> Option<Id> {
@@ -680,19 +679,19 @@ pub fn asker_or_showing(s: &App, asker: Id, session: &str) -> Option<Id> {
 }
 
 
-/// The chats a window's panes show: its page's chat, then the ones panes hold themselves.
-fn chats_in<'a>(nav: &'a Nav, chats: &'a super::chat_pane::Chats) -> impl Iterator<Item = &'a str> {
-    chats.iter().filter_map(|p| p.chat.as_deref().or_else(|| session_of(nav)))
+/// The chats a window's panes show.
+fn chats_in(panes: &super::chat_pane::Chats) -> impl Iterator<Item = &str> {
+    panes.iter().filter_map(|p| session_of(&p.nav))
 }
 
-/// Every window with the chats on its panes, the current window first.
-fn on_screen(s: &App) -> impl Iterator<Item = (Id, &Nav, &super::chat_pane::Chats)> {
-    std::iter::once((s.windows.current, &s.nav, &s.chats)).chain(s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current).map(|(id, l)| (*id, &l.nav, &l.chats)))
+/// Every window's panes, the current window first.
+fn on_screen(s: &App) -> impl Iterator<Item = (Id, &super::chat_pane::Chats)> {
+    std::iter::once((s.windows.current, &s.chats)).chain(s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current).map(|(id, l)| (*id, &l.chats)))
 }
 
 pub fn shown_sessions(s: &App) -> Vec<String> {
     let mut out: Vec<String> = s.selected().map(str::to_string).into_iter().collect();
-    for id in on_screen(s).flat_map(|(_, nav, chats)| chats_in(nav, chats)) {
+    for id in on_screen(s).flat_map(|(_, panes)| chats_in(panes)) {
         if !out.iter().any(|x| x == id) {
             out.push(id.to_string());
         }
@@ -702,7 +701,7 @@ pub fn shown_sessions(s: &App) -> Vec<String> {
 
 /// Whether this one pane still shows `session`.
 pub fn spot_shows(s: &App, (window, pane): crate::transcript::Spot, session: &str) -> bool {
-    alive(s, window) && on_screen(s).any(|(w, nav, chats)| w == window && chats.get(pane).is_some_and(|p| p.chat.as_deref().or_else(|| session_of(nav)) == Some(session)))
+    alive(s, window) && on_screen(s).any(|(w, panes)| w == window && panes.get(pane).is_some_and(|p| session_of(&p.nav) == Some(session)))
 }
 
 pub fn alive(s: &App, w: Id) -> bool {
@@ -712,7 +711,7 @@ pub fn alive(s: &App, w: Id) -> bool {
 pub fn extension_panels(s: &App) -> Vec<Id> {
     let shows = |session: Option<&str>, tab: &Tab, inspector: &rune_kit::shell::PaneState| session.is_some() && inspector.is_open() && crate::ui::panel::is_extension(tab);
     let mut out: Vec<Id> = shows(s.selected(), &s.tab, &s.ov.inspector).then_some(s.windows.current).into_iter().collect();
-    out.extend(s.windows.stash.iter().filter(|(id, l)| **id != s.windows.current && shows(session_of(&l.nav), &l.tab, &l.inspector)).map(|(id, _)| *id));
+    out.extend(s.windows.stash.iter().filter(|(id, l)| **id != s.windows.current && shows(session_of(&l.chats.current().nav), &l.tab, &l.inspector)).map(|(id, _)| *id));
     out
 }
 
@@ -720,19 +719,19 @@ pub fn panels(s: &App) -> Vec<(String, String)> {
     let open = |session: Option<&str>, tab: &Tab, inspector: &rune_kit::shell::PaneState| session.filter(|_| inspector.is_open()).map(|id| (id.to_string(), tab.clone()));
     let mut out: Vec<(String, String)> = open(s.selected(), &s.tab, &s.ov.inspector).into_iter().collect();
     for (_, l) in s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current) {
-        out.extend(open(session_of(&l.nav), &l.tab, &l.inspector));
+        out.extend(open(session_of(&l.chats.current().nav), &l.tab, &l.inspector));
     }
     out
 }
 
 pub fn showing(s: &App, session: &str) -> Option<Id> {
-    on_screen(s).find(|(_, nav, chats)| chats_in(nav, chats).any(|id| id == session)).map(|(w, _, _)| w)
+    on_screen(s).find(|(_, panes)| chats_in(panes).any(|id| id == session)).map(|(w, _)| w)
 }
 
 pub fn poll(s: &mut App, _: f64, tx: &mut rune::Tx) -> bool {
     let mut changed = false;
     if let Some(session) = s.windows.session(s.windows.current).map(str::to_string)
-        && session_of(&s.nav) != Some(session.as_str())
+        && session_of(&s.chat().nav) != Some(session.as_str())
     {
         unasked(s, |s| crate::over::nav::go(s, Route::session(session)));
         changed = true;

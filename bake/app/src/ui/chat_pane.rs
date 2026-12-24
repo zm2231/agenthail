@@ -1,5 +1,6 @@
 use std::cell::Cell;
 
+use agenthail_ui::nav::{Nav, Route};
 use feed::composer::Cover;
 use rune::{KeyEvent, TextEdit, Tx};
 
@@ -16,11 +17,14 @@ pub struct Recall {
     pub edited: bool,
 }
 
-/// What one chat on screen owns. Two panes never share any of it.
+/// One pane of a window: its own tabs, each with its own way back, and what the page on show owns. Two panes never
+/// share any of it.
 pub struct ChatPane {
     pub id: Id,
-    /// None follows the window's page.
-    pub chat: Option<String>,
+    pub nav: Nav,
+    /// When a link this pane waits on gives up.
+    pub nav_due: Option<f64>,
+    pub strip: super::tabs::Strip,
     pub composer: TextEdit,
     pub composer_for: Option<String>,
     /// The draft this pane and the saved one last agreed on. Anything else in the box was typed since.
@@ -36,10 +40,12 @@ pub struct ChatPane {
 }
 
 impl ChatPane {
-    fn new(id: Id, chat: Option<String>) -> ChatPane {
+    fn new(id: Id, nav: Nav) -> ChatPane {
         ChatPane {
             id,
-            chat,
+            nav,
+            nav_due: None,
+            strip: Default::default(),
             composer: TextEdit::new(""),
             composer_for: None,
             agreed: String::new(),
@@ -70,7 +76,13 @@ pub struct Chats {
 
 impl Default for Chats {
     fn default() -> Chats {
-        Chats { panes: vec![ChatPane::new(FIRST, None)], active: FIRST, at: Cell::new(None), next: FIRST + 1, spare: TextEdit::new("") }
+        Chats::new(Nav::new(Route::Home))
+    }
+}
+
+impl Chats {
+    pub fn new(nav: Nav) -> Chats {
+        Chats { panes: vec![ChatPane::new(FIRST, nav)], active: FIRST, at: Cell::new(None), next: FIRST + 1, spare: TextEdit::new("") }
     }
 }
 
@@ -98,10 +110,8 @@ impl Chats {
     }
 
     pub fn rekeyed(&mut self, old: &str, new: &str) {
-        for p in &mut self.panes {
-            for id in [&mut p.chat, &mut p.composer_for].into_iter().flatten().filter(|id| *id == old) {
-                *id = new.to_string();
-            }
+        for id in self.panes.iter_mut().filter_map(|p| p.composer_for.as_mut()).filter(|id| *id == old) {
+            *id = new.to_string();
         }
     }
 
@@ -167,6 +177,15 @@ pub fn each(s: &mut App, mut f: impl FnMut(&mut App)) {
     }
 }
 
+/// Runs `f` for every pane with `chat` on show.
+pub fn each_showing(s: &mut App, chat: &str, mut f: impl FnMut(&mut App)) {
+    each(s, |s| {
+        if s.selected() == Some(chat) {
+            f(s);
+        }
+    });
+}
+
 pub fn activate(s: &mut App, id: Id) {
     if s.chats.get(id).is_none() || s.chats.active == id {
         return;
@@ -178,19 +197,12 @@ pub fn activate(s: &mut App, id: Id) {
     s.chats.active = id;
 }
 
-/// Runs `f` for the pane that follows the window's page.
-pub fn on_page(s: &mut App, f: impl FnOnce(&mut App)) {
-    let page = s.chats.iter().find(|p| p.chat.is_none()).map(|p| p.id);
-    if let Some(id) = page {
-        within(s, id, f);
-    }
-}
-
+#[cfg(test)]
 pub fn open(s: &mut App, chat: &str) -> Id {
     let chat = feed::composer::current(&s.rekeyed, chat).to_string();
     let id = s.chats.next;
     s.chats.next += 1;
-    s.chats.panes.push(ChatPane::new(id, Some(chat.clone())));
+    s.chats.panes.push(ChatPane::new(id, Nav::new(Route::session(chat.clone()))));
     within(s, id, |s| crate::select(s, &chat));
     id
 }

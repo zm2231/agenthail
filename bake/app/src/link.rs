@@ -52,11 +52,17 @@ pub fn resolve(s: &mut App, want: Want) {
 }
 
 pub fn found(s: &mut App, found: Found) {
-    crate::ui::window::within(s, crate::ui::window::MAIN, |s| settle(s, found));
+    crate::ui::window::within(s, crate::ui::window::MAIN, |s| {
+        let waits = |p: &crate::ui::chat_pane::ChatPane| matches!(p.nav.state(), State::Resolving { want, .. } if *want == found.want);
+        let pane = s.chats.iter().find(|p| waits(p)).map(|p| p.id);
+        if let Some(pane) = pane {
+            crate::ui::chat_pane::within(s, pane, |s| settle(s, found));
+        }
+    });
 }
 
 fn settle(s: &mut App, found: Found) {
-    let State::Resolving { want, attempt, .. } = s.nav.state() else { return };
+    let State::Resolving { want, attempt, .. } = s.chat().nav.state() else { return };
     if *want != found.want {
         return;
     }

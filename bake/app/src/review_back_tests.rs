@@ -496,7 +496,7 @@ fn an_open_work_page_follows_its_project_to_a_new_ledger_key() {
     let (moved1, moved3) = (zk("shared:p1", "W1"), zk("shared:p1", "W3"));
     assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: moved1.clone() })), "the open page moves to the item's new key");
     assert!(shown_texts(&rt).iter().any(|t| t == "Ship W1"), "and still shows it");
-    let back = rt.state.nav.state().back().to_vec();
+    let back = rt.state.chat().nav.state().back().to_vec();
     assert!(back.contains(&agenthail_ui::nav::Route::Work { key: moved3.clone() }) && !back.contains(&agenthail_ui::nav::Route::Work { key: w3.clone() }), "a page opened from search earlier moves too");
 
     rt.update(|s, _| {

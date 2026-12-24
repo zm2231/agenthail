@@ -620,7 +620,7 @@ fn home_keeps_its_session_tabs_clear_of_the_toolbar_buttons_at_every_width() {
                         }
                         crate::over::nav::send(s, agenthail_ui::nav::Event::ActivateTab(0));
                         if notice {
-                            s.tabs.closed = Some((agenthail_ui::nav::Route::session("z"), "An older chat".into(), s.clock + 600.0));
+                            s.chat_mut().strip.closed = Some((agenthail_ui::nav::Route::session("z"), "An older chat".into(), s.clock + 600.0));
                         }
                     });
                     for _ in 0..4 {

@@ -109,13 +109,13 @@ mod tests {
     fn a_failed_read_is_shown_for_its_project_and_dropped_on_leaving_it() {
         let mut s = crate::empty(Overview::default(), false);
         s.hosts.connected(feed::catalog::Client::new("http://127.0.0.1:9", "t"));
-        s.nav = agenthail_ui::nav::Nav::new(agenthail_ui::nav::Route::project("p"));
+        s.chat_mut().nav = agenthail_ui::nav::Nav::new(agenthail_ui::nav::Route::project("p"));
         poll(&mut s);
         assert_eq!(s.worktrees.seq, 1, "opening the project sends one read");
         settle(&mut s);
         assert!(error(&s, "p").is_some_and(|e| !e.is_empty()));
         assert!(error(&s, "q").is_none());
-        s.nav = agenthail_ui::nav::Nav::new(agenthail_ui::nav::Route::Home);
+        s.chat_mut().nav = agenthail_ui::nav::Nav::new(agenthail_ui::nav::Route::Home);
         poll(&mut s);
         assert!(error(&s, "p").is_none() && s.worktrees.asked.is_none());
     }

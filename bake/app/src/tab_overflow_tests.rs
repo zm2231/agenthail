@@ -48,7 +48,7 @@ fn rect(rt: &Runtime<App>, key: &str) -> Option<[f32; 4]> {
 }
 
 fn active_inside(rt: &Runtime<App>, at: &str) {
-    let id = rt.state.nav.ids()[rt.state.nav.active()];
+    let id = rt.state.chat().nav.ids()[rt.state.chat().nav.active()];
     let strip = rect(rt, "session-tabs-scroll").unwrap_or_else(|| panic!("{at}: the strip is shown"));
     let tab = rect(rt, &format!("t-tab-{id}")).unwrap_or_else(|| panic!("{at}: the active tab is built"));
     assert!(tab[0] >= strip[0] - 0.5 && tab[0] + tab[2] <= strip[0] + strip[2] + 0.5, "{at}: the active tab {tab:?} is inside the strip {strip:?}");
@@ -56,10 +56,10 @@ fn active_inside(rt: &Runtime<App>, at: &str) {
 }
 
 fn kept(rt: &Runtime<App>, n: usize, at: &str) {
-    let open: Vec<Route> = rt.state.nav.tabs().iter().filter_map(|t| t.route().cloned()).collect();
+    let open: Vec<Route> = rt.state.chat().nav.tabs().iter().filter_map(|t| t.route().cloned()).collect();
     let want: Vec<Route> = ids().into_iter().take(n).map(Route::session).collect();
     assert_eq!(open, want, "{at}: every tab is kept, in order");
-    assert!(rt.state.tabs.closed.is_none(), "{at}: nothing was closed for room");
+    assert!(rt.state.chat().strip.closed.is_none(), "{at}: nothing was closed for room");
 }
 
 #[test]
@@ -75,7 +75,7 @@ fn twenty_two_saved_tabs_are_all_kept_and_the_active_one_stays_in_view() {
                 write_layout(older);
                 let mut rt = launched(&dir, size, panel);
                 kept(&rt, SAVED, &format!("{at}, after launch"));
-                assert_eq!(rt.state.nav.active(), ACTIVE, "{at}: the saved tab is active");
+                assert_eq!(rt.state.chat().nav.active(), ACTIVE, "{at}: the saved tab is active");
                 active_inside(&rt, &format!("{at}, after launch"));
                 rt.update(move |s, _| s.ov.inspector.set_open(!panel));
                 settle(&mut rt);
@@ -92,7 +92,7 @@ fn twenty_two_saved_tabs_are_all_kept_and_the_active_one_stays_in_view() {
                 rt.update(|s, _| crate::over::layout::save_now(s).unwrap());
                 let mut again = launched(&dir, size, panel);
                 kept(&again, SAVED + 1, &format!("{at}, after a save and reload"));
-                assert_eq!(again.state.nav.active(), 3, "{at}: the active tab comes back");
+                assert_eq!(again.state.chat().nav.active(), 3, "{at}: the active tab comes back");
                 active_inside(&again, &format!("{at}, after a save and reload"));
                 again.update(|s, _| crate::over::nav::send(s, Event::ActivateTab(SAVED)));
                 settle(&mut again);
@@ -138,22 +138,22 @@ fn the_tab_count_opens_a_menu_of_every_tab_that_switches_and_closes() {
 
     let first = items[0].rect;
     press_at(&mut rt, first);
-    assert_eq!(rt.state.nav.active(), 0, "picking a tab switches to it");
-    assert!(!rt.state.tabs.listing, "and closes the menu");
+    assert_eq!(rt.state.chat().nav.active(), 0, "picking a tab switches to it");
+    assert!(!rt.state.chat().strip.listing, "and closes the menu");
     active_inside(&rt, "after picking the first tab from the menu");
 
-    rt.update(|s, _| s.tabs.listing = true);
+    rt.update(|s, _| s.chat_mut().strip.listing = true);
     settle(&mut rt);
     let close = rect(&rt, "tab-list-close").expect("the menu has a way to close a tab");
     rt.pointer_move(close[0] + close[2] / 2.0, close[1] + close[3] / 2.0);
     settle(&mut rt);
-    rt.update(|s, _| s.tabs.list_sub = true);
+    rt.update(|s, _| s.chat_mut().strip.list_sub = true);
     settle(&mut rt);
-    let last = format!("tab-list-close-{}", rt.state.nav.ids()[SAVED - 1]);
+    let last = format!("tab-list-close-{}", rt.state.chat().nav.ids()[SAVED - 1]);
     let target = rect(&rt, &last).expect("each tab can be closed from the menu");
     press_at(&mut rt, target);
-    assert_eq!(rt.state.nav.tabs().len(), SAVED - 1, "closing from the menu closes that tab");
-    assert!(rt.state.tabs.closed.is_some(), "and offers it back");
+    assert_eq!(rt.state.chat().nav.tabs().len(), SAVED - 1, "closing from the menu closes that tab");
+    assert!(rt.state.chat().strip.closed.is_some(), "and offers it back");
 }
 
 fn plates(rt: &Runtime<App>) -> Vec<(String, rune::Color)> {
@@ -183,7 +183,7 @@ fn the_tab_strip_paints_no_plates_over_a_wallpaper() {
     });
     settle(&mut rt);
     assert!(plates(&rt).is_empty(), "at rest no part of a tab is painted solid: {:?}", plates(&rt));
-    let id = rt.state.nav.ids()[ACTIVE + 1];
+    let id = rt.state.chat().nav.ids()[ACTIVE + 1];
     let tab = rect(&rt, &format!("t-tab-{id}")).expect("a tab beside the active one");
     rt.pointer_move(tab[0] + tab[2] - 8.0, tab[1] + tab[3] / 2.0);
     settle(&mut rt);

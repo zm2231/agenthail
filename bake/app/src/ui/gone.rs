@@ -356,7 +356,7 @@ pub mod tests {
         looked(&mut s, "s1", 5, Err(Lost::Moved("hb::s1".into())));
         assert_eq!(s.selected(), Some("hb::s1"), "the open screen follows the chat to its new id");
         assert!(!s.missing.contains_key("s1"), "no note says the old id is gone");
-        assert_eq!(s.nav.tabs().iter().map(|t| t.route().cloned()).collect::<Vec<_>>(), [Some(agenthail_ui::nav::Route::session("hb::s1"))]);
+        assert_eq!(s.chat().nav.tabs().iter().map(|t| t.route().cloned()).collect::<Vec<_>>(), [Some(agenthail_ui::nav::Route::session("hb::s1"))]);
         let mut back = missing(Look::Pending, 0.0);
         back.id = "hb::s1".into();
         back.asking = Some(6);
@@ -364,7 +364,7 @@ pub mod tests {
         looked(&mut s, "hb::s1", 6, Err(Lost::Moved("s1".into())));
         assert_eq!(s.selected(), Some("s1"), "moved back, the screen follows it home");
         assert_eq!((feed::composer::current(&s.rekeyed, "s1"), feed::composer::current(&s.rekeyed, "hb::s1")), ("s1", "s1"), "no cycle: {:?}", s.rekeyed);
-        assert_eq!(s.nav.tabs().iter().map(|t| t.route().cloned()).collect::<Vec<_>>(), [Some(agenthail_ui::nav::Route::session("s1"))]);
+        assert_eq!(s.chat().nav.tabs().iter().map(|t| t.route().cloned()).collect::<Vec<_>>(), [Some(agenthail_ui::nav::Route::session("s1"))]);
     }
 
     #[test]

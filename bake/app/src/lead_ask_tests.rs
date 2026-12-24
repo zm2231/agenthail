@@ -321,7 +321,7 @@ fn a_workers_ask_is_answered_from_the_lead_chat_without_opening_the_worker() {
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("other"));
     });
     settle(&mut rt);
-    let tabs = |s: &App| s.nav.tabs().len();
+    let tabs = |s: &App| s.chat().nav.tabs().len();
     let before = tabs(&rt.state);
     let card = format!("ask-card-{}", rt.state.ov.inbox.inbox.as_ref().unwrap().decisions[0].id());
     next_need(&mut rt);

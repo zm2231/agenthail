@@ -32,14 +32,14 @@ fn opened(dir: &Dir) -> Runtime<App> {
             crate::over::nav::send(s, Event::NewTab(Route::session(id)));
         }
         crate::over::nav::send(s, Event::NewTab(Route::NewSession { project: None }));
-        let first = s.nav.ids()[0];
+        let first = s.chat().nav.ids()[0];
         crate::ui::tabs::close(s, first);
     });
     rt
 }
 
 fn strip(rt: &Runtime<App>) -> (Vec<Route>, Option<Route>) {
-    (rt.state.nav.tabs().iter().filter_map(|t| t.route().cloned()).collect(), rt.state.tabs.closed.as_ref().map(|(r, _, _)| r.clone()))
+    (rt.state.chat().nav.tabs().iter().filter_map(|t| t.route().cloned()).collect(), rt.state.chat().strip.closed.as_ref().map(|(r, _, _)| r.clone()))
 }
 
 fn deliver(rt: &mut Runtime<App>, steps: Vec<Bg>) {

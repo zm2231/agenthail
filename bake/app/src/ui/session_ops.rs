@@ -170,8 +170,8 @@ pub fn drain(s: &mut App) -> bool {
                     crate::over::say_on(s, &id, format!("Opening it in Agenthail didn't work: {}", error.message));
                 }
                 super::gone::recheck(s, &id);
-                if let Some(new) = reopen.filter(|_| crate::over::nav::session_of(&s.nav) == Some(id.as_str())) {
-                    crate::over::nav::go(s, agenthail_ui::nav::Route::session(&new));
+                if let Some(new) = reopen {
+                    super::chat_pane::each_showing(s, &id, |s| crate::over::nav::go(s, agenthail_ui::nav::Route::session(&new)));
                 }
             }
             Done::Hosts(seq, result) => {

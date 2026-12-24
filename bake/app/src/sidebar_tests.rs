@@ -173,9 +173,9 @@ fn each_sidebar_row_opens_its_page_and_a_middle_click_opens_it_in_a_new_tab() {
     assert!(shown(&rt, "asks"), "and opens the group you are now in");
     press(&mut rt, &crate::shell::rows::chat_key("asks"));
     assert_eq!(rt.state.route(), Some(&Route::session("asks")), "a chat row opens the chat");
-    let tabs = rt.state.nav.ids().len();
+    let tabs = rt.state.chat().nav.ids().len();
     middle_press(&mut rt, &crate::shell::rows::chat_key("lead"));
-    assert_eq!(rt.state.nav.ids().len(), tabs + 1, "a middle click opens a new tab");
+    assert_eq!(rt.state.chat().nav.ids().len(), tabs + 1, "a middle click opens a new tab");
     assert_eq!(rt.state.route(), Some(&Route::session("lead")), "and shows the chat in it");
     rt.update(|s, _| {
         crate::over::nav::back(s);

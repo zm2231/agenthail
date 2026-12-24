@@ -266,9 +266,6 @@ pub fn dismiss_window_notice(s: &mut App, session: &str) {
 }
 
 pub fn composer_target(s: &App) -> Option<String> {
-    if let Some(chat) = &s.chat().chat {
-        return Some(feed::composer::current(&s.rekeyed, chat).to_string());
-    }
     let target = s.route()?.composer_target(&nav::facts(s))?;
     Some(feed::composer::current(&s.rekeyed, &target).to_string())
 }

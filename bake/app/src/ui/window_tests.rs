@@ -1199,7 +1199,7 @@ fn a_moved_ledger_rewrites_the_work_routes_of_a_session_window_and_its_history()
     crate::over::nav::ledgers_moved(&mut s, &HashMap::from([("shared:old".to_string(), "shared:new".to_string())]));
     enter(&mut s, w);
     assert_eq!(s.route(), Some(&agenthail_ui::nav::Route::Work { key: new.clone() }), "the window's work page follows its ledger");
-    assert_eq!(s.nav.state().back(), &[agenthail_ui::nav::Route::session("b"), agenthail_ui::nav::Route::Work { key: new }, agenthail_ui::nav::Route::session("b")], "and so does its history");
+    assert_eq!(s.chat().nav.state().back(), &[agenthail_ui::nav::Route::session("b"), agenthail_ui::nav::Route::Work { key: new }, agenthail_ui::nav::Route::session("b")], "and so does its history");
     assert_eq!(crate::ui::tabs::saved(&s), main_tabs, "the saved tabs stay the main window's while the chat window is current");
     enter(&mut s, MAIN);
     let saved: serde_json::Value = serde_json::from_str(&crate::over::layout::encode(&s)).unwrap();

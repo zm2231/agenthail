@@ -499,14 +499,10 @@ fn stamp() -> String {
 fn leave_archived(s: &mut App, id: &str) {
     let Some(order) = s.menus.leaving.remove(id) else { return };
     let now = feed::composer::current(&s.rekeyed, id).to_string();
-    if crate::over::nav::session_of(&s.nav) != Some(now.as_str()) {
-        return;
-    }
     let order: Vec<String> = order.iter().map(|x| feed::composer::current(&s.rekeyed, x).to_string()).collect();
-    match feed::gone::next_after(&order, &now, |x| session(s, x).is_some_and(|x| !x.archived)) {
-        Some(next) => crate::over::nav::go(s, agenthail_ui::nav::Route::session(&next)),
-        None => crate::over::nav::go(s, agenthail_ui::nav::Route::Home),
-    }
+    let next = feed::gone::next_after(&order, &now, |x| session(s, x).is_some_and(|x| !x.archived));
+    let to = next.map_or(agenthail_ui::nav::Route::Home, agenthail_ui::nav::Route::session);
+    super::chat_pane::each_showing(s, &now, |s| crate::over::nav::go(s, to.clone()));
 }
 
 pub(super) fn land(s: &mut App, id: &str, patch: Patch) {

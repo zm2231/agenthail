@@ -75,7 +75,7 @@ fn opened(s: &App) -> bool {
 }
 
 fn page_tab(s: &App) -> usize {
-    s.nav.tabs().iter().position(|t| matches!(t, agenthail_ui::nav::State::Showing { route, .. } if route.page().is_some())).expect("the page has a tab")
+    s.chat().nav.tabs().iter().position(|t| matches!(t, agenthail_ui::nav::State::Showing { route, .. } if route.page().is_some())).expect("the page has a tab")
 }
 
 fn opens_from_a_project_link(test: &str, host: &str) {

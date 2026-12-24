@@ -5,22 +5,22 @@ use crate::App;
 #[derive(PartialEq)]
 pub struct Outside {
     sessions: *const Vec<feed::catalog::Session>,
-    nav: agenthail_ui::nav::Nav,
+    navs: Vec<agenthail_ui::nav::Nav>,
     problem: Option<String>,
     status: String,
     activity_missing: bool,
-    closed: bool,
+    closed: Vec<bool>,
     ready: Vec<String>,
 }
 
 pub fn outside(s: &App) -> Outside {
     Outside {
         sessions: std::sync::Arc::as_ptr(&s.sessions),
-        nav: s.nav.clone(),
+        navs: s.chats.iter().map(|p| p.nav.clone()).collect(),
         problem: s.link.problem.as_ref().map(|p| p.detail()),
         status: s.status.clone(),
         activity_missing: s.earlier.activity_missing,
-        closed: s.tabs.closed.is_some(),
+        closed: s.chats.iter().map(|p| p.strip.closed.is_some()).collect(),
         ready: crate::ui::ready::counted(s),
     }
 }
