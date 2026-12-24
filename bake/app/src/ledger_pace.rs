@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use agenthail_ui::nav::Route;
 
 use crate::App;
 
@@ -29,15 +28,10 @@ impl OnScreen {
 
 pub fn on_screen(s: &App) -> OnScreen {
     let mut screen = OnScreen::default();
-    match s.route() {
-        Some(Route::Home) => screen.all = true,
-        Some(Route::Project { key, .. }) => {
-            screen.projects.insert(key.clone());
-        }
-        Some(Route::Work { key }) => {
-            screen.projects.insert(key.ledger.clone());
-        }
-        _ => {}
+    for at in s.chats.iter().filter_map(|p| p.nav.route()) {
+        let kind = crate::kinds::of(at);
+        screen.all |= kind.shows_every_project();
+        screen.projects.extend(kind.ledger(s, at));
     }
     for id in crate::ui::window::shown_sessions(s) {
         if let Some(project) = crate::session(s, &id).map(|x| x.project_key()).filter(|p| !p.is_empty()) {

@@ -5,7 +5,6 @@ use feed::derive::Target;
 
 use crate::marks::Mark;
 use crate::ui::session_menu::Marks;
-use agenthail_ui::nav::Route;
 
 use crate::App;
 
@@ -194,11 +193,7 @@ fn needs_in(s: &App, key: &str) -> usize {
 }
 
 fn on_project(s: &App, key: &str) -> bool {
-    match s.route() {
-        Some(Route::Project { key: k, .. }) => k == key,
-        Some(Route::Work { key: w }) => s.ov.d.work.get(w).is_some_and(|w| w.project == key),
-        _ => false,
-    }
+    s.selected().is_none() && crate::kinds::project_of(s).as_deref() == Some(key)
 }
 
 pub fn project_group(s: &App, p: &crate::over::Project, current: Option<&str>, selected: Option<&str>) -> Group {

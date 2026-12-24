@@ -237,9 +237,9 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     layer.push(el().key("tab-landing").absolute(x + 4.0, y + 4.0).size(w - 8.0, h - 8.0).radius(8.0).fill(theme::accent().alpha(0.16)).border(1.5, theme::accent()).inert().a11y_hidden().items_center().justify_center().child(text(title.clone()).font(k.text(theme::BODY_STRONG)).color(theme::ink()).px(space::S12).py(space::S8).radius(theme::radius::CONTROL).fill(theme::raised()).truncate()));
 }
 
-/// Opens a pane at `edge` of this one, on the same page. There's only ever one new-chat form, so that one stays put.
+/// Opens a pane at `edge` of this one, on the same page if two panes can have it.
 pub fn split(s: &mut App, edge: DockEdge) {
-    let route = s.route().filter(|r| !matches!(r, Route::NewSession { .. })).cloned().unwrap_or(Route::Home);
+    let route = s.route().filter(|r| crate::kinds::of(r).copies()).cloned().unwrap_or(Route::Home);
     open_beside(s, Nav::new(route), edge);
 }
 

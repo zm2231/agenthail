@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use agenthail_ui::form;
-use agenthail_ui::nav::{ProjectView, Route};
+use agenthail_ui::nav::State;
 use agenthail_ui::wake::{self, Window};
 use rune::{Drag, El, Phase, ScrollPos, Tx, col, el, row};
 
@@ -351,23 +351,9 @@ pub fn page(s: &App) -> Option<Under> {
     if let Some(whole) = crate::ui::connect::whole_shown(s) {
         return Under::list(whole);
     }
-    match s.route() {
-        None | Some(Route::Home) => Under::list("home-page"),
-        Some(Route::Project { view: ProjectView::Overview, .. }) => Under::list("board"),
-        Some(Route::Project { view: ProjectView::Decisions, .. }) => Under::list("decisions-page"),
-        Some(Route::Project { view: ProjectView::Work, .. }) => Under::list("lanes"),
-        Some(Route::Project { view: ProjectView::Page(_), .. } | Route::Page { .. }) => Some(Under::Web(Web::Page)),
-        Some(Route::Work { key }) => Under::list(format!("work-{}-{}", key.ledger, key.id)),
-        Some(Route::Sessions { .. }) => Under::list("sessions"),
-        Some(Route::Apps) => Under::list("extensions"),
-        Some(Route::NewSession { .. }) => Under::list("new-session"),
-        Some(Route::Session { .. }) => {
-            let id = s.selected()?;
-            match crate::session(s, id).filter(|x| !x.archived) {
-                Some(_) => Under::list(crate::transcript::list(s, id)),
-                None => crate::ui::gone::list(s, id).and_then(Under::list),
-            }
-        }
+    match s.chat().nav.state() {
+        State::Showing { route, .. } | State::Gone { route, .. } => crate::kinds::of(route).scrolls(s, route),
+        State::Resolving { .. } => None,
     }
 }
 

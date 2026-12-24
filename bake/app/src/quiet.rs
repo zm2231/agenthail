@@ -37,3 +37,8 @@ pub fn deadlines(s: &App) -> Vec<OffsetDateTime> {
 pub fn shown_minute(s: &App) -> Option<OffsetDateTime> {
     s.fixtures.is_none().then(|| feed::wake::minute_of(s.now))
 }
+
+/// Now, as the looked-at times are saved.
+pub fn stamp(s: &App) -> Option<String> {
+    wall(s).format(&time::format_description::well_known::Rfc3339).ok()
+}

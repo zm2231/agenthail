@@ -33,7 +33,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use feed::decisions::Own;
-use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx};
+use rune::{El, Key, KeyEvent, TextEdit, Tx};
 use rune_kit::shell::{self, PaneState};
 
 pub use feed::derive::text::{plain, preview, short_id};
@@ -209,17 +209,8 @@ impl Over {
     }
 }
 
-pub fn decisions_project(s: &App) -> Option<String> {
-    match s.route()? {
-        Route::Project { key, .. } => Some(key.clone()),
-        Route::Work { key } => s.ov.d.work.get(key).map(|w| w.project.clone()),
-        Route::Session { .. } => s.selected().and_then(|id| crate::session(s, id)).filter(|x| x.project.is_some()).map(feed::catalog::Session::project_key),
-        _ => None,
-    }
-}
-
 pub fn open_decisions(s: &mut App) -> bool {
-    let Some(key) = decisions_project(s).filter(|key| s.ov.d.project(key).is_some()) else { return false };
+    let Some(key) = crate::kinds::project_of(s).filter(|key| s.ov.d.project(key).is_some()) else { return false };
     nav::go(s, Route::Project { key, view: ProjectView::Decisions });
     true
 }
@@ -484,29 +475,11 @@ pub fn listed_review<'a>(s: &'a App, key: &WorkKey) -> Option<&'a feed::decision
     feed::review::find_of_key(&s.ov.inbox.inbox.as_ref()?.decisions, key)
 }
 
-fn review_key(s: &mut App, key: &WorkKey, verdict: feed::review::Verdict) {
+pub fn review_key(s: &mut App, key: &WorkKey, verdict: feed::review::Verdict) {
     let Some(d) = work_review(s, key) else { return };
     match verdict {
         feed::review::Verdict::Approve => inbox::review(s, &d, verdict, ""),
         feed::review::Verdict::Reject => inbox::ask_changes(s, &d),
-    }
-}
-
-pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> El {
-    match s.route() {
-        None => nav::elsewhere(s, cx, main_kit),
-        Some(Route::Home) => home::page(s, cx, main_kit),
-        Some(Route::Project { view: ProjectView::Work, .. }) => match lanes::shown(s) {
-            Some(l) => lanes::view(s, cx, &l, main_kit),
-            None => rune::col(),
-        },
-        Some(Route::Project { key, view: ProjectView::Overview }) => overview::page(s, cx, key, main_kit),
-        Some(Route::Project { key, view: ProjectView::Decisions }) => decisions_page::view(s, cx, key, main_kit),
-        Some(Route::Project { view: ProjectView::Page(slot), .. } | Route::Page { slot }) => extension_page::page(s, cx, &nav::entry_of(slot), main_kit),
-        Some(Route::Work { key }) => work::view(s, cx, key, layer, main_kit),
-        Some(Route::Sessions { .. }) => sessions::view(s, cx, layer, main_kit),
-        Some(Route::Apps) => extensions::hub(s, cx, main_kit),
-        Some(Route::Session { .. } | Route::NewSession { .. }) => rune::col(),
     }
 }
 
@@ -664,18 +637,10 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             nav::back(s);
             true
         }
-        Key::Text(t) if !ev.mods.cmd && !ev.mods.ctrl => match t.to_lowercase().as_str() {
-            "a" | "c" if matches!(s.route(), Some(Route::Work { .. })) => {
-                if let Some(Route::Work { key }) = s.route().cloned()
-                    && s.ov.d.work.get(&key).is_some_and(|w| feed::derive::phase(w) == feed::derive::phase::CHECK)
-                {
-                    let verdict = if t.eq_ignore_ascii_case("a") { feed::review::Verdict::Approve } else { feed::review::Verdict::Reject };
-                    review_key(s, &key, verdict);
-                }
-                true
-            }
-            _ => false,
-        },
+        Key::Text(_) if !ev.mods.cmd && !ev.mods.ctrl => {
+            let Some(at) = s.route().cloned() else { return false };
+            crate::kinds::of(&at).key(s, &at, ev, tx)
+        }
         _ => false,
     }
 }

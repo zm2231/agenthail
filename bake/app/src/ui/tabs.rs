@@ -1,19 +1,18 @@
 use std::collections::HashMap;
 
-use agenthail_ui::nav::{Event, Link, Nav, ProjectView, Route, State as Tab, TabId, Want};
+use agenthail_ui::nav::{Event, Link, Nav, Route, State as Tab, TabId, Want};
 use agenthail_ui::rows::Part;
 use agenthail_ui::theme::{META, ink, ink2};
-use feed::derive::needs::Target;
 use agenthail_ui::menu::{Menu, MenuItem};
 use rune::{Color, El, Tx, el, row, text};
 use rune_kit::shell::{DockEdge, TabDragState, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabStrip, TearOutSpec};
 use rune_kit::{Kit, MenuEntry};
-use rune_theme_opencode::icons;
 use serde_json::{Value, json};
 
 use super::chat_pane;
 use super::window::{self, MAIN};
 use crate::App;
+use crate::kinds::{self, Mark, Status};
 
 pub const REOPEN_SECS: f64 = 6.0;
 const SCHEME: &str = "agenthail";
@@ -82,10 +81,6 @@ pub fn rekeyed(s: &mut App, from: &str, to: &str) {
     }
 }
 
-fn needs_you(s: &App, id: &str) -> bool {
-    s.ov.needs.iter().any(|n| n.target == Target::Session(id.to_string()))
-}
-
 fn shown_route(tab: &Tab) -> Option<&Route> {
     match tab {
         Tab::Showing { route, .. } | Tab::Gone { route, .. } => Some(route),
@@ -142,40 +137,19 @@ pub fn reveal(s: &mut App, tx: &mut Tx) {
     }
 }
 
-fn session_title(s: &App, id: &str, label: &str) -> String {
+pub fn session_title(s: &App, id: &str) -> String {
+    let label = crate::look::tabs().label;
     match crate::session(s, id) {
-        Some(x) => feed::tabs::title(x.alias.as_deref(), Some(&x.name), id, label),
+        Some(x) => feed::tabs::title(x.alias.as_deref(), Some(&x.name), id, &label),
         None => {
             let (alias, name) = s.tabs.names.get(id).cloned().unwrap_or_default();
-            feed::tabs::title(alias.as_deref(), name.as_deref(), id, label)
+            feed::tabs::title(alias.as_deref(), name.as_deref(), id, &label)
         }
     }
-}
-
-fn project_name(s: &App, key: &str) -> String {
-    s.ov.d.project(key).map(|p| p.name.clone()).unwrap_or_else(|| key.rsplit('/').next().unwrap_or(key).to_string())
 }
 
 pub fn route_title(s: &App, route: &Route) -> String {
-    let label = crate::look::tabs().label;
-    match route {
-        Route::Home => "Home".into(),
-        Route::Project { key, view } => {
-            let name = project_name(s, key);
-            match view {
-                ProjectView::Overview => name,
-                ProjectView::Decisions => format!("{name} · Decisions"),
-                ProjectView::Work => format!("{name} · Work"),
-                ProjectView::Page(slot) => format!("{name} · {}", crate::over::extensions::label(s, &crate::over::nav::entry_of(slot))),
-            }
-        }
-        Route::Session { id } => session_title(s, id, &label),
-        Route::Work { key } => s.ov.d.work.get(key).map(|w| crate::over::ui::short_title(&crate::over::plain(&w.text), 40)).unwrap_or_else(|| key.id.clone()),
-        Route::Sessions { .. } => "Chats".into(),
-        Route::Apps => "Apps".into(),
-        Route::Page { slot } => crate::over::extensions::label(s, &crate::over::nav::entry_of(slot)),
-        Route::NewSession { .. } => "New Chat".into(),
-    }
+    kinds::of(route).title(s, route)
 }
 
 pub fn tab_title(s: &App, tab: &Tab) -> String {
@@ -190,38 +164,19 @@ pub fn tab_title(s: &App, tab: &Tab) -> String {
 struct Shown {
     id: TabId,
     title: String,
-    look: Look,
-    status: u8,
+    look: Mark,
+    status: Status,
     marked: bool,
     active: bool,
 }
 
-#[derive(Hash)]
-enum Look {
-    Kind(String),
-    Avatar(String),
-    Icon(u8),
+fn look(s: &App, tab: &Tab) -> Mark {
+    let route = shown_route(tab).unwrap_or(&Route::Home);
+    kinds::of(route).mark(s, route)
 }
 
-fn look(s: &App, tab: &Tab) -> Look {
-    match shown_route(tab) {
-        Some(route) if route.page().is_some() => Look::Icon(3),
-        Some(Route::Session { id }) => Look::Kind(crate::session(s, id).map(|x| x.surface.clone()).unwrap_or_default()),
-        Some(Route::Project { key, .. }) => Look::Avatar(project_name(s, key)),
-        Some(Route::NewSession { .. }) => Look::Icon(1),
-        Some(Route::Sessions { .. }) => Look::Icon(2),
-        Some(Route::Apps | Route::Page { .. }) => Look::Icon(3),
-        Some(Route::Work { .. }) => Look::Icon(4),
-        Some(Route::Home) | None => Look::Icon(0),
-    }
-}
-
-fn status(s: &App, tab: &Tab) -> u8 {
-    match shown_route(tab) {
-        Some(Route::Session { id }) if needs_you(s, id) => 2,
-        Some(Route::Session { id }) if s.ov.d.session(id).is_some_and(feed::derive::sessions::busy) => 1,
-        _ => 0,
-    }
+fn status(s: &App, tab: &Tab) -> Status {
+    shown_route(tab).map_or(Status::Quiet, |route| kinds::of(route).status(s, route))
 }
 
 fn key(id: TabId) -> String {
@@ -272,16 +227,16 @@ fn tabs_part<'a>(s: &'a App, k: &'a Kit) -> Part<'a> {
         let count = tabs.len();
         let items = tabs.into_iter().map(|t| {
             let status = match t.status {
-                2 => Some(TabItemStatus::Attention),
-                1 => Some(TabItemStatus::Busy),
-                _ => None,
+                Status::NeedsYou => Some(TabItemStatus::Attention),
+                Status::Working => Some(TabItemStatus::Busy),
+                Status::Quiet => None,
             };
             let id = t.id;
             let item = TabItem::new(key(t.id), t.title);
             let item = match &t.look {
-                Look::Kind(surface) => item.avatar(crate::marks::kind(surface, k)),
-                Look::Avatar(name) => item.avatar(crate::over::ui::avatar(name, k)),
-                Look::Icon(n) => item.icon(look_icon(*n)),
+                Mark::Agent(surface) => item.avatar(crate::marks::kind(surface, k)),
+                Mark::Avatar(name) => item.avatar(crate::over::ui::avatar(name, k)),
+                Mark::Glyph(glyph) => item.icon(glyph.0),
             };
             let wash = if t.active { pressed } else if t.marked { hover } else { Color::TRANSPARENT };
             item.status(status).marked(t.marked).decorate(move |el, _| el.radius(TAB_RADIUS).fill(wash).hover(if wash == Color::TRANSPARENT { hover } else { wash }).on_secondary_press(move |s: &mut App, at, _: &mut Tx| {
@@ -339,16 +294,6 @@ fn tabs_part<'a>(s: &'a App, k: &'a Kit) -> Part<'a> {
         }
         bar
     })
-}
-
-fn look_icon(n: u8) -> &'static rune::Icon {
-    match n {
-        1 => &agenthail_ui::icons::PENCIL,
-        2 => &agenthail_ui::icons::MESSAGE,
-        3 => &icons::EXTENSIONS,
-        4 => &icons::CHECKLIST,
-        _ => &agenthail_ui::icons::HOME,
-    }
 }
 
 fn list_button(s: &App, count: usize, k: &Kit) -> El {
@@ -561,14 +506,14 @@ pub fn pane_title(s: &App, pane: chat_pane::Id) -> String {
 fn tab_lead(s: &App, tab: &Tab, k: &Kit) -> El {
     let side = k.text_size(16.0);
     let mark = match look(s, tab) {
-        Look::Kind(surface) => crate::marks::kind(&surface, k),
-        Look::Avatar(name) => crate::over::ui::avatar(&name, k),
-        Look::Icon(n) => rune::icon(look_icon(n), k.text_size(14.0)).color(ink2()),
+        Mark::Agent(surface) => crate::marks::kind(&surface, k),
+        Mark::Avatar(name) => crate::over::ui::avatar(&name, k),
+        Mark::Glyph(glyph) => rune::icon(glyph.0, k.text_size(14.0)).color(ink2()),
     };
     let dot = match status(s, tab) {
-        2 => Some(agenthail_ui::theme::you()),
-        1 => Some(agenthail_ui::theme::working()),
-        _ => None,
+        Status::NeedsYou => Some(agenthail_ui::theme::you()),
+        Status::Working => Some(agenthail_ui::theme::working()),
+        Status::Quiet => None,
     };
     let d = k.text_size(6.0);
     row().size(side, side).center().child(mark).children(dot.map(|c| el().absolute(side - d / 2.0, -d / 2.0).size(d, d).radius(d / 2.0).fill(c)))
@@ -576,9 +521,9 @@ fn tab_lead(s: &App, tab: &Tab, k: &Kit) -> El {
 
 fn tab_words(s: &App, tab: &Tab, active: bool) -> String {
     let state = match status(s, tab) {
-        2 => ", needs you",
-        1 => ", working",
-        _ => "",
+        Status::NeedsYou => ", needs you",
+        Status::Working => ", working",
+        Status::Quiet => "",
     };
     format!("{}{state}{}", tab_title(s, tab), if active { ", current tab" } else { "" })
 }

@@ -137,18 +137,20 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
 }
 
 fn page_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Vec<El>) -> El {
+    use agenthail_ui::nav::State;
     crate::shell::beside::lies_over(s, connect::room(s));
-    let k = cx.kit();
-    if s.selected().is_some() {
-        session_body(s, cx, chrome, true)
-    } else if matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. })) {
-        new_session_body(s, cx, chrome, layer)
-    } else {
-        cx.with_kit(chrome, |cx| crate::over::view(s, cx, layer, &k))
+    let mut d = crate::kinds::Drawing { chrome, layer };
+    match crate::shell::swipe::nav(s).state() {
+        State::Showing { route, .. } => crate::kinds::of(route).draw(s, cx, route, &mut d),
+        State::Gone { route, .. } if s.selected().is_some() => crate::kinds::of(route).draw(s, cx, route, &mut d),
+        State::Gone { .. } | State::Resolving { .. } => {
+            let k = cx.kit();
+            cx.with_kit(chrome, |cx| crate::over::nav::elsewhere(s, cx, &k))
+        }
     }
 }
 
-fn session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, with_sidebar: bool) -> El {
+pub fn session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, with_sidebar: bool) -> El {
     let k = cx.kit();
     let selected = s.selected();
     let x = selected.and_then(|id| gone::shown(s, id));
@@ -162,7 +164,7 @@ fn session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, with_sidebar: bool
     })
 }
 
-fn new_session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Vec<El>) -> El {
+pub fn new_session_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Vec<El>) -> El {
     let k = cx.kit();
     let page = new_session::page(s, layer, &k);
     cx.with_kit(chrome, |cx| {

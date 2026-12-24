@@ -1,4 +1,5 @@
 mod alerts;
+mod kinds;
 mod arrivals;
 mod differs;
 mod history;
@@ -1614,9 +1615,9 @@ fn poll_all(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     for w in due {
         ui::window::within(s, w, refresh_diff);
     }
-    let row = match s.route() {
-        Some(agenthail_ui::nav::Route::Project { key, .. }) => Some(crate::shell::rows::project_key(key)),
-        _ => s.selected().filter(|id| s.ov.d.session(id).is_some() || ui::gone::shown(s, id).is_some()).map(crate::shell::rows::chat_key),
+    let row = match s.chat().nav.state() {
+        agenthail_ui::nav::State::Showing { route, .. } | agenthail_ui::nav::State::Gone { route, .. } => kinds::of(route).row(s, route),
+        agenthail_ui::nav::State::Resolving { .. } => None,
     };
     match row {
         None => s.revealed = None,

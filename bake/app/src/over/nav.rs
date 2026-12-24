@@ -4,6 +4,7 @@ use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant
 
 use crate::ui::chat_pane;
 use crate::App;
+use crate::kinds;
 use crate::ui::{bindings, window};
 use agenthail_ui::theme::{BODY_STRONG, ink2};
 
@@ -206,45 +207,11 @@ fn left_overlays(s: &mut App) {
 
 fn leave(s: &mut App, route: &Route) {
     left_overlays(s);
-    if matches!(route, Route::NewSession { .. }) {
-        crate::ui::new_session::left(s);
-    }
-    let Ok(at) = crate::quiet::wall(s).format(&time::format_description::well_known::Rfc3339) else { return };
-    match route {
-        Route::Home => {
-            s.ov.looked_now = Some(at);
-            s.ov.arrange();
-        }
-        Route::Project { key, .. } => {
-            s.ov.looked.insert(key.clone(), at);
-        }
-        _ => {}
-    }
+    kinds::of(route).leave(s, route);
 }
 
 fn arrive(s: &mut App, route: &Route) {
-    match route {
-        Route::Project { key, .. } => {
-            crate::fetch_ledger(s, key);
-            if let Some(lead) = super::lead_of(s, key) {
-                let lead = feed::composer::current(&s.rekeyed, &lead).to_string();
-                crate::load_pane(s, &lead);
-                crate::fetch_requests(s, &lead);
-            }
-        }
-        Route::Session { id } => {
-            if !s.windows.is_unasked() {
-                chat_pane::activate(s, s.chat().id);
-            }
-            crate::select(s, id);
-        }
-        Route::Work { key } => super::worksearch::reread(s, key),
-        Route::NewSession { .. } => crate::ui::new_session::arrived(s),
-        Route::Apps | Route::Page { .. } | Route::Home | Route::Sessions { .. } => {}
-    }
-    if matches!(route, Route::Apps) || route.page().is_some() {
-        super::extensions::arrived(s);
-    }
+    kinds::of(route).arrive(s, route);
 }
 
 pub fn catalog(s: &mut App) {
@@ -258,10 +225,8 @@ pub fn catalog(s: &mut App) {
 }
 
 pub fn refresh(s: &mut App) {
-    match s.route().cloned() {
-        Some(route @ (Route::Project { .. } | Route::Apps | Route::Page { .. })) => arrive(s, &route),
-        Some(Route::Session { id }) => crate::load_pane(s, &id),
-        _ => {}
+    if let Some(route) = s.route().cloned() {
+        kinds::of(&route).refresh(s, &route);
     }
 }
 
