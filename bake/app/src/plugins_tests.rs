@@ -47,6 +47,7 @@ fn with(dir: &Dir, name: &str, manifest: serde_json::Value, ui: &str) -> (Runtim
     let mut rt = runtime(app(sessions(&["a", "b", "c"]), dir), (1440.0, 900.0));
     let at = plugins.clone();
     rt.update(move |s, _| crate::plugins::start(s, at));
+    until(&mut rt, "it loads", |rt| rt.state.plugins.plugins.len() == 1);
     settle(&mut rt);
     (rt, plugins)
 }
@@ -137,6 +138,7 @@ fn saving_a_file_changes_the_page_and_a_mistake_changes_nothing() {
     std::thread::sleep(std::time::Duration::from_millis(1200));
     settle(&mut rt);
     assert!(says(&rt, "3 chats, 0 need you"), "a file that doesn't build leaves the page");
+    assert!(rt.state.ov.notice.as_deref().is_some_and(|n| n.contains("working-now wasn't loaded")), "and says so");
     std::fs::write(folder.join("working-now/ui.tsx"), UI).unwrap();
     until(&mut rt, "and it takes the next one that does", |rt| says(rt, "3 chats, 0 waiting"));
 }
@@ -205,4 +207,187 @@ fn a_plugin_reaches_nothing_but_the_api() {
     rt.update(|s, _| crate::over::nav::go(s, page("nosy")));
     settle(&mut rt);
     assert!(says(&rt, "reached: nothing"));
+}
+
+fn relisted(rt: &mut Runtime<App>, ids: &[&str]) {
+    let raw = feed::derive::Recorded { sessions: sessions(ids), ..serde_json::from_value(json!({"updatedAt": at(1), "hostEpoch": super::EPOCH, "catalogSeq": 1, "projects": []})).unwrap() };
+    rt.update(|s, _| {
+        s.ov.live = feed::derive::live::Overview::recorded(raw);
+        s.panes_moved = true;
+        s.built_at = f64::NEG_INFINITY;
+    });
+    settle(rt);
+}
+
+fn wait(rt: &mut Runtime<App>, ms: u64) {
+    std::thread::sleep(std::time::Duration::from_millis(ms));
+    settle(rt);
+}
+
+#[test]
+fn a_new_version_that_fails_as_it_starts_changes_nothing() {
+    if !isolated("plugins::a_new_version_that_fails_as_it_starts_changes_nothing") {
+        return;
+    }
+    let dir = Dir::new("plugin-bad-start");
+    let (mut rt, folder) = with(&dir, "working-now", own_page(), UI);
+    rt.update(|s, _| crate::over::nav::go(s, page("working-now")));
+    settle(&mut rt);
+    let bad = format!("import {{ open, run }} from '@agenthail/api';\nopen('session/c'); run('closeTab');\nthrow new Error('not yet');\nexport function render() {{}}");
+    write(&folder, "working-now", json!({ "title": "Renamed", "page": true }), &bad);
+    until(&mut rt, "it says it wasn't loaded", |rt| rt.state.ov.notice.as_deref().is_some_and(|n| n.contains("not yet")));
+    wait(&mut rt, 100);
+    assert_eq!(rt.state.route(), Some(&page("working-now")), "what it asked for isn't done");
+    assert!(says(&rt, "Working now") && !says(&rt, "Renamed"));
+    assert!(crate::commands::command("plugin.working-now.first").is_some(), "its commands stay");
+    relisted(&mut rt, &["a", "b"]);
+    assert!(says(&rt, "2 chats, 0 waiting"), "and new data still reaches it");
+}
+
+#[test]
+fn a_plugin_reads_only_its_own_folder() {
+    if !isolated("plugins::a_plugin_reads_only_its_own_folder") {
+        return;
+    }
+    let dir = Dir::new("plugin-links");
+    let outside = std::path::PathBuf::from(dir.path()).join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::fs::write(outside.join("secret.json"), "{\"word\": \"outside\"}").unwrap();
+    let folder = std::path::PathBuf::from(dir.path()).join("plugins/nosy");
+    std::fs::create_dir_all(folder.join("lib")).unwrap();
+    std::fs::create_dir_all(folder.join("node_modules/big")).unwrap();
+    std::fs::write(folder.join("node_modules/big/index.js"), "x".repeat(3 << 20)).unwrap();
+    std::fs::write(folder.join("lib/own.ts"), "export const word = 'inside';").unwrap();
+    std::os::unix::fs::symlink(outside.join("secret.json"), folder.join("file.json")).unwrap();
+    std::os::unix::fs::symlink(&outside, folder.join("linked")).unwrap();
+    let ui = r#"import { word } from "./lib/own";
+    export function render() {
+        const found = [word];
+        for (const m of ["./file.json", "./linked/secret.json"]) { try { found.push(require(m).word); } catch {} }
+        return <text>{`read: ${found.join(",")}`}</text>;
+    }"#;
+    let (mut rt, _) = with(&dir, "nosy", json!({ "title": "Nosy", "page": true }), ui);
+    rt.update(|s, _| crate::over::nav::go(s, page("nosy")));
+    settle(&mut rt);
+    assert!(says(&rt, "read: inside") && !says(&rt, "outside"));
+}
+
+#[test]
+fn a_plugin_runs_only_when_drawn_or_pressed_and_never_for_long() {
+    if !isolated("plugins::a_plugin_runs_only_when_drawn_or_pressed_and_never_for_long") {
+        return;
+    }
+    let dir = Dir::new("plugin-time");
+    let ui = r#"import { open } from "@agenthail/api";
+    const timers = [typeof task, typeof setTimeout, typeof setInterval].filter((t) => t !== "undefined").length;
+    export function render() {
+        open("session/c");
+        return <row key="slow" onPress={() => { for (;;) {} }}>{`timers: ${timers}`}</row>;
+    }"#;
+    let (mut rt, _) = with(&dir, "slow", json!({ "title": "Slow", "page": true }), ui);
+    rt.update(|s, _| crate::over::nav::go(s, page("slow")));
+    settle(&mut rt);
+    assert!(says(&rt, "timers: 0"));
+    assert_eq!(rt.state.route(), Some(&page("slow")), "drawing opens nothing");
+    rt.update(|s, _| s.plugins.plugins[0].spend_for_test(std::time::Duration::from_millis(1500)));
+    settle(&mut rt);
+    assert!(says(&rt, "Slow has a problem"), "one that takes too long is stopped");
+}
+
+#[test]
+fn a_plugin_acts_in_its_own_pane() {
+    if !isolated("plugins::a_plugin_acts_in_its_own_pane") {
+        return;
+    }
+    let dir = Dir::new("plugin-pane");
+    let ui = r#"import { open, run } from "@agenthail/api";
+    export function render() {
+        return <col w="full" h="full" onHover={() => { run("closeTab"); open("session/b"); }}><text>Hover me</text></col>;
+    }"#;
+    let (mut rt, _) = with(&dir, "hovers", json!({ "title": "Hovers", "page": true }), ui);
+    rt.update(|s, _| crate::over::nav::go(s, page("hovers")));
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Command('d'), mods: CMD });
+    settle(&mut rt);
+    rt.update(|s, _| crate::over::nav::go(s, Route::session("a")));
+    settle(&mut rt);
+    rt.update(|s, _| s.chat_mut().composer.focused = true);
+    let area = rt.state.chats.area.expect("two panes");
+    rt.pointer_move(area[0] + 100.0, area[1] + 300.0);
+    settle(&mut rt);
+    let at = |rt: &Runtime<App>| rt.state.chats.iter().map(|p| p.nav.route().cloned()).collect::<Vec<_>>();
+    assert_eq!(at(&rt), [Some(Route::session("b")), Some(Route::session("a"))], "only the pane it's in turns, and nothing closes");
+    assert!(rt.state.chats.active() == 1 && rt.state.chat().composer.focused, "typing stays where it was");
+}
+
+#[test]
+fn one_plugin_in_two_panes_shares_its_state_and_rests() {
+    if !isolated("plugins::one_plugin_in_two_panes_shares_its_state_and_rests") {
+        return;
+    }
+    let dir = Dir::new("plugin-twice");
+    let (mut rt, _) = with(&dir, "working-now", own_page(), UI);
+    rt.update(|s, _| crate::over::nav::go(s, page("working-now")));
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Command('d'), mods: CMD });
+    settle(&mut rt);
+    let twice = |rt: &Runtime<App>, words: &str| rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some(words)).count();
+    assert_eq!(twice(&rt, "Pressed 0"), 2);
+    press(&mut rt, "count");
+    assert_eq!(twice(&rt, "Pressed 1"), 2);
+    let renders = |rt: &Runtime<App>| rt.state.plugins.plugins[0].renders_for_test();
+    let was = renders(&rt);
+    for _ in 0..5 {
+        rt.update(|s, _| s.clock += 0.01);
+        rt.frame(DT);
+    }
+    assert_eq!(renders(&rt), was, "neither is drawn again for nothing");
+}
+
+#[test]
+fn a_replacement_that_draws_nothing_leaves_the_page_to_the_app() {
+    if !isolated("plugins::a_replacement_that_draws_nothing_leaves_the_page_to_the_app") {
+        return;
+    }
+    let dir = Dir::new("plugin-nothing");
+    let home = json!({ "title": "My home", "replaces": "home" });
+    let (mut rt, folder) = with(&dir, "my-home", home.clone(), "export function render() { return null; }");
+    rt.update(|s, _| crate::over::nav::go(s, Route::home()));
+    settle(&mut rt);
+    assert!(rt.presented("home-page").is_some());
+    write(&folder, "my-home", home, "export function render() { return <></>; }");
+    until(&mut rt, "an empty page is still its page", |rt| rt.presented("home-page").is_none());
+}
+
+#[test]
+fn a_plugins_keys_are_only_what_nothing_else_has() {
+    if !isolated("plugins::a_plugins_keys_are_only_what_nothing_else_has") {
+        return;
+    }
+    use crate::commands::{self, Shortcuts, shown_keys};
+    let dir = Dir::new("plugin-keys");
+    let declared = |list: &[(&str, &str)]| {
+        let commands: Vec<_> = list.iter().map(|(name, keys)| json!({ "name": name, "title": name, "keys": keys })).collect();
+        json!({ "title": "Keys", "commands": commands })
+    };
+    let ui = "export function render() {}";
+    let (mut rt, folder) = with(&dir, "keys", declared(&[("taken", "mod+r"), ("closes", "mod+w"), ("types", "k"), ("free", "alt+mod+n"), ("again", "alt+mod+n")]), ui);
+    let close_cleared = br#"{"closeTab":null}"#;
+    crate::ui::bindings::change(|sc| *sc = Shortcuts::load(Some(close_cleared), None)).unwrap();
+    let keys = |name: &str| shown_keys(&format!("plugin.keys.{name}"));
+    assert_eq!([keys("taken"), keys("closes"), keys("types"), keys("again")], [None, None, None, None]);
+    assert_eq!(keys("free").as_deref(), Some("⌥⌘N"));
+    // Refresh is cleared and its keys given to the plugin, which then goes and comes back.
+    let given = br#"{"refresh":null,"plugin.keys.free":{"carbonKeyCode":15,"carbonModifiers":256}}"#;
+    crate::ui::bindings::change(|sc| *sc = Shortcuts::load(Some(given), None)).unwrap();
+    assert_eq!(keys("free").as_deref(), Some("⌘R"));
+    let first = commands::all();
+    std::fs::remove_dir_all(folder.join("keys")).unwrap();
+    until(&mut rt, "it goes", |rt| rt.state.plugins.plugins.is_empty());
+    assert_eq!(crate::ui::bindings::change(|sc| sc.reset("refresh")), Ok(Ok(())), "nothing gone holds keys");
+    assert_eq!(shown_keys("refresh").as_deref(), Some("⌘R"));
+    write(&folder, "keys", declared(&[("taken", "mod+r"), ("closes", "mod+w"), ("types", "k"), ("free", "alt+mod+n"), ("again", "alt+mod+n")]), ui);
+    until(&mut rt, "it's back", |rt| rt.state.plugins.plugins.len() == 1);
+    assert_eq!((keys("free"), shown_keys("refresh").as_deref()), (None, Some("⌘R")), "its choice is kept only if it's still free");
+    assert!(std::ptr::eq(first, commands::all()), "the same plugin makes nothing new");
 }

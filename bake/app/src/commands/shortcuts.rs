@@ -3,13 +3,18 @@ use std::collections::BTreeMap;
 
 use feed::shortcuts::{CMD, CONTROL, ANY_APP, ANY_APP_ID, FIXED, MAC_APP_ONLY, Stored};
 
-use super::{all, command};
+use super::{Command, PLUGIN, all, command};
 use crate::ui::keys::{CLOSE_TAB, CLOSE_WINDOW};
 
 const MAC: bool = cfg!(target_os = "macos");
 
 fn default_of(id: &str) -> Option<Stored> {
     command(id)?.keys.spec().and_then(Stored::parse)
+}
+
+/// The keys a shortcut is pressed with: off the Mac ⌘ is Ctrl.
+fn pressed(s: Stored, mac: bool) -> Stored {
+    if mac || s.carbon_modifiers & CONTROL == 0 { s } else { Stored { carbon_modifiers: s.carbon_modifiers & !CONTROL | CMD, ..s } }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -33,10 +38,29 @@ impl Shortcuts {
     }
 
     fn get_on(&self, id: &str, mac: bool) -> Option<Stored> {
+        if id.starts_with(PLUGIN) {
+            return self.plugins_on(mac).find(|(c, _)| *c == id)?.1;
+        }
+        self.wanted(id, mac)
+    }
+
+    fn wanted(&self, id: &str, mac: bool) -> Option<Stored> {
         match self.overrides.get(id) {
             Some(chosen) => *chosen,
             None => default_of(id).filter(|d| !self.chosen_elsewhere(*d, id, mac)),
         }
+    }
+
+    /// The keys each plugin's command has. Nobody checked them when the plugin came, so it gets only what's free: not
+    /// the app's, not an earlier plugin's, and nothing that types.
+    fn plugins_on(&self, mac: bool) -> impl Iterator<Item = (&'static str, Option<Stored>)> {
+        let (plugins, own): (Vec<&'static Command>, Vec<_>) = all().iter().copied().partition(|c| c.id.starts_with(PLUGIN));
+        let mut taken: Vec<Stored> = own.iter().filter_map(|c| self.wanted(c.id, mac)).map(|s| pressed(s, mac)).collect();
+        plugins.into_iter().map(move |c| {
+            let free = self.wanted(c.id, mac).filter(|s| !s.types() && !taken.contains(&pressed(*s, mac)) && self.reserved_on(*s, c.id, mac).is_none());
+            taken.extend(free.map(|s| pressed(s, mac)));
+            (c.id, free)
+        })
     }
 
     pub fn command_on(&self, spec: &str) -> Option<&'static str> {
@@ -45,7 +69,10 @@ impl Shortcuts {
     }
 
     fn chosen_elsewhere(&self, shortcut: Stored, id: &str, mac: bool) -> bool {
-        self.overrides.iter().any(|(other, chosen)| other != id && *chosen == Some(shortcut)) || self.any_app.is_some_and(|a| a.in_app_twins(mac).contains(&shortcut))
+        // A plugin's choice doesn't take the app's own defaults, and one that's gone takes nothing.
+        let counts = |other: &str| !other.starts_with(PLUGIN) || id.starts_with(PLUGIN) && command(other).is_some();
+        let chosen = self.overrides.iter().any(|(other, chosen)| other != id && counts(other) && *chosen == Some(shortcut));
+        chosen || self.any_app.is_some_and(|a| a.in_app_twins(mac).contains(&shortcut))
     }
 
     pub fn spec(&self, id: &str) -> Option<String> {
@@ -96,6 +123,11 @@ impl Shortcuts {
         if let Some(c) = all().iter().find(|c| c.id != except && self.get_on(c.id, mac) == Some(shortcut)) {
             return Some(c.title);
         }
+        self.reserved_on(shortcut, except, mac)
+    }
+
+    /// What has a shortcut that isn't a command's.
+    fn reserved_on(&self, shortcut: Stored, except: &str, mac: bool) -> Option<&'static str> {
         if except != ANY_APP_ID && self.any_app.is_some_and(|a| a.in_app_twins(mac).contains(&shortcut)) {
             return Some(ANY_APP);
         }
@@ -107,9 +139,8 @@ impl Shortcuts {
             return Some(title);
         }
         // Off the Mac ⌘ is Ctrl, and what works on the message being typed may share these keys, as it comes first there.
-        let pressed = |s: Stored| if mac || s.carbon_modifiers & CONTROL == 0 { s } else { Stored { carbon_modifiers: s.carbon_modifiers & !CONTROL | CMD, ..s } };
         let shares = except == CLOSE_TAB || command(except).is_some_and(|c| !c.works_anywhere());
-        if !shares && Stored::parse(CLOSE_WINDOW) == Some(pressed(shortcut)) {
+        if !shares && Stored::parse(CLOSE_WINDOW) == Some(pressed(shortcut, mac)) {
             return Some("Close window");
         }
         MAC_APP_ONLY.iter().find(mac_app).map(|(_, title, _)| *title)
@@ -145,6 +176,7 @@ impl Shortcuts {
         for c in all() {
             self.overrides.remove(c.id);
         }
+        self.overrides.retain(|id, _| !id.starts_with(PLUGIN));
         loop {
             let blocked: Vec<&str> = all().iter().filter(|c| !self.customized(c.id) && before.contains_key(c.id) && self.default_blocker(c.id).is_some()).map(|c| c.id).collect();
             if blocked.is_empty() {

@@ -1,9 +1,16 @@
 //! Features written in TypeScript that load while the app runs. Each is a folder in `~/.agenthail/plugins` with a
 //! `plugin.json` that says what it adds and a `ui.tsx` that draws it. It can use `@agenthail/api` and nothing else: no
-//! files, no network. One that breaks or never ends is stopped and only its own page says so.
+//! files, no network, no timers. Its code only runs to draw its page or because a person did something, for a short time
+//! each go, and one that takes too long is stopped until its files change.
+mod files;
+
 use std::cell::{Cell, RefCell};
-use std::path::{Path, PathBuf};
+use std::collections::VecDeque;
+use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use agenthail_ui::nav::Route;
@@ -11,18 +18,28 @@ use agenthail_ui::page::Page;
 use agenthail_ui::theme;
 use rune::{Cx, El, Tx};
 use rune_kit::KitCx;
-use rune_psychoscript::{Data, ErrorKind, Host, JsFn, JsObj, JsResult, LogLevel, Script, ScriptError, ScriptOptions, Sources, Val};
+use rune_psychoscript::{Data, ErrorKind, Host, JsFn, JsObj, JsResult, LogLevel, Script, ScriptError, ScriptOptions, Val};
 use serde::Deserialize;
 
 use crate::App;
 use crate::commands::{Command, Keys};
+use crate::ui::chat_pane::{self, Id};
+use files::{Built, News};
 
 const ENTRY: &str = "ui.tsx";
-const LOOK_EVERY: Duration = Duration::from_secs(1);
-const SLICE: Duration = Duration::from_millis(100);
-const MEMORY: usize = 64 << 20;
-const LOGGED: usize = 50;
 const CHANGED: &str = "changed";
+/// The longest one go of a plugin's code may take.
+const GO: Duration = Duration::from_millis(if cfg!(debug_assertions) { 250 } else { 50 });
+/// The longest all its goes between two frames may take together.
+const FRAME: Duration = Duration::from_millis(if cfg!(debug_assertions) { 1000 } else { 200 });
+const MEMORY: usize = 64 << 20;
+/// How long after a press what it runs still counts as the person's doing.
+const PRESS_SECS: f64 = 2.0;
+const MOST_ASKED: usize = 8;
+const LONGEST_ASKED: usize = 2048;
+const LONGEST_LINE: usize = 500;
+/// What a plugin has none of: with these it could run whenever it liked.
+const NO_TIMERS: [&str; 5] = ["task", "setTimeout", "clearTimeout", "setInterval", "clearInterval"];
 
 /// `plugin.json`.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -46,85 +63,66 @@ pub struct Declared {
     /// The function in `ui.tsx` it runs.
     pub name: String,
     pub title: String,
-    /// Such as `alt+mod+n`, until the person chooses others.
+    /// Such as `alt+mod+n`, until the person chooses others. Left out while something else has them.
     #[serde(default)]
     pub keys: Option<String>,
 }
 
-enum Ask {
-    Open(String),
-    Run(String),
+#[derive(Clone, Copy)]
+enum What {
+    Open,
+    Run,
 }
 
-/// What the app and a plugin's script share.
+struct Ask {
+    /// The pane the plugin was in when it asked.
+    from: Id,
+    what: What,
+    text: String,
+}
+
+/// What the app and one load of a plugin share. Each load has its own, so nothing of one that was turned down is left.
 #[derive(Default)]
 struct Shared {
-    now: RefCell<Data>,
+    now: RefCell<Rc<Data>>,
     object: RefCell<Option<JsObj>>,
     asked: RefCell<Vec<Ask>>,
+    /// The pane whose event its code is running for.
+    from: Cell<Option<Id>>,
+    /// Whether that event is something a person did.
+    by_hand: Cell<bool>,
 }
 
 pub struct Plugin {
     pub name: &'static str,
     pub manifest: Manifest,
     script: Script,
+    /// What this load's drawings are kept under, so none of the last one's are taken for them.
+    drawn_as: String,
     shared: Rc<Shared>,
-    files: Sources,
     render: RefCell<Option<JsFn>>,
     broke: RefCell<Option<Broke>>,
+    spent: Cell<Duration>,
 }
 
-/// Why its page couldn't be drawn. It isn't tried again until something it runs on changes, and one that never ended
-/// not until its files do.
+/// Why its page couldn't be drawn. It isn't tried again until what it draws from changes, and one that took too long not
+/// until its files do.
 struct Broke {
     why: ScriptError,
     version: u64,
 }
 
-impl Plugin {
-    /// Its page, or why there isn't one.
-    fn page(&self, cx: &Cx<App>) -> Result<El, ScriptError> {
-        if let Some(why) = self.script.error() {
-            return Err(why);
-        }
-        if let Some(broke) = &*self.broke.borrow()
-            && (broke.version == self.script.version() || broke.why.kind == ErrorKind::Timeout)
-        {
-            return Err(broke.why.clone());
-        }
-        let dark = cx.system_dark();
-        let made = self.function("render").and_then(|f| self.script.render_fn::<App>("page", self.script.version(), dark, &f, &[]));
-        *self.broke.borrow_mut() = made.as_ref().err().map(|why| {
-            eprintln!("agenthail: plugin {}: {}", self.name, why.message);
-            Broke { why: why.clone(), version: self.script.version() }
-        });
-        made.map(|page| page.unwrap_or_else(rune::el))
-    }
-
-    /// `render`, looked up once for each load of the script.
-    fn function(&self, name: &str) -> Result<JsFn, ScriptError> {
-        if let Some(f) = &*self.render.borrow()
-            && Some(f.vm_id()) == self.script.vm_id()
-        {
-            return Ok(f.clone());
-        }
-        let module = self.script.module();
-        let found = module.and_then(|module| self.script.with_ctx(|ctx| module.get_fn(ctx, name))?);
-        let found = found.ok_or_else(|| ScriptError::new(ErrorKind::Missing, format!("{ENTRY} doesn't export {name}")))?;
-        *self.render.borrow_mut() = Some(found.clone());
-        Ok(found)
-    }
-}
-
 #[derive(Default)]
 pub struct State {
-    dir: Option<PathBuf>,
     pub plugins: Vec<Plugin>,
-    /// Folders that couldn't be read, with why.
-    pub refused: Vec<(String, String)>,
-    looked: Cell<Option<Instant>>,
-    built_at: Option<f64>,
-    log: Rc<RefCell<Vec<String>>>,
+    watching: Option<(Receiver<News>, Arc<()>)>,
+    news: VecDeque<News>,
+    /// What plugins read, as of the rebuild at this clock.
+    now: RefCell<Option<(f64, Rc<Data>)>>,
+    /// Where a person last pressed on a plugin's page, and when.
+    pressed: Cell<Option<(Id, f64)>>,
+    /// The pane whose plugin page has the keyboard.
+    focused: Cell<Option<Id>>,
 }
 
 pub fn dir() -> Option<PathBuf> {
@@ -132,8 +130,7 @@ pub fn dir() -> Option<PathBuf> {
 }
 
 pub fn start(s: &mut App, dir: PathBuf) {
-    s.plugins.dir = Some(dir);
-    look(s);
+    s.plugins.watching = Some(files::watch(dir));
 }
 
 /// Names are leaked, once each, as pages and commands are known by them for as long as the app runs.
@@ -168,8 +165,11 @@ fn colour(name: &str, _: bool) -> Option<rune::Color> {
     })
 }
 
-/// `@agenthail/api`, made afresh for each load of a plugin.
+/// `@agenthail/api`.
 fn api(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
+    for name in NO_TIMERS {
+        host.global(name, Val::UNDEFINED);
+    }
     // Fired once new data is in, so what read the old is drawn again.
     host.signal(CHANGED)?;
     let ctx = host.ctx();
@@ -179,13 +179,14 @@ fn api(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
     fill(ctx, &object, &shared.now.borrow());
     *shared.object.borrow_mut() = Some(object);
     ctx.obj_set_str(module, "app", app);
-    type Made = fn(String) -> Ask;
-    let calls: [(&str, Made); 2] = [("open", Ask::Open), ("run", Ask::Run)];
-    for (name, ask) in calls {
-        let shared = shared.clone();
+    for (name, what) in [("open", What::Open), ("run", What::Run)] {
+        // A plugin's script holds this, and this mustn't hold the script.
+        let shared = Rc::downgrade(shared);
         let call = ctx.new_local_fn(name, move |ctx, args| {
-            if let Data::String(text) = Data::from_val(ctx, args.get(0)) {
-                shared.asked.borrow_mut().push(ask(text));
+            if let Some(shared) = shared.upgrade()
+                && let Data::String(text) = Data::from_val(ctx, args.get(0))
+            {
+                shared.ask(what, text);
             }
             Ok(Val::UNDEFINED)
         });
@@ -193,6 +194,26 @@ fn api(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
     }
     host.register_module("@agenthail/api", module);
     Ok(())
+}
+
+impl Shared {
+    fn ask(&self, what: What, text: String) {
+        let mut asked = self.asked.borrow_mut();
+        // Only what an event leads to at once is anyone's doing.
+        let Some(from) = self.from.get() else { return };
+        let may = matches!(what, What::Open) || self.by_hand.get();
+        if may && asked.len() < MOST_ASKED && text.len() <= LONGEST_ASKED {
+            asked.push(Ask { from, what, text });
+        }
+    }
+
+    /// Runs `f`, the plugin's code, for something that happened in pane `from`.
+    fn during<T>(&self, from: Id, f: impl FnOnce() -> T) -> T {
+        let was = self.from.replace(Some(from));
+        let out = f();
+        self.from.set(was);
+        out
+    }
 }
 
 fn fill(ctx: &mut rune_psychoscript::HostCtx, object: &JsObj, now: &Data) {
@@ -203,113 +224,194 @@ fn fill(ctx: &mut rune_psychoscript::HostCtx, object: &JsObj, now: &Data) {
     }
 }
 
-fn load(name: &str, manifest: Manifest, files: Sources, now: &Data, log: &Rc<RefCell<Vec<String>>>) -> Plugin {
-    let shared = Rc::new(Shared { now: RefCell::new(now.clone()), ..Shared::default() });
-    let (made, log, said) = (shared.clone(), log.clone(), name.to_string());
+fn by_hand(s: &App) -> bool {
+    let pressed = s.plugins.pressed.get().is_some_and(|(pane, at)| pane == s.chats.active() && s.clock - at <= PRESS_SECS);
+    pressed || s.plugins.focused.get() == Some(s.chats.active())
+}
+
+fn load(name: &str, built: Built, now: Rc<Data>) -> Plugin {
+    static LOADS: AtomicU64 = AtomicU64::new(0);
+    let shared = Rc::new(Shared { now: RefCell::new(now), ..Shared::default() });
+    let (made, around, routed, said) = (shared.clone(), shared.clone(), shared.clone(), name.to_string());
     let options = ScriptOptions::new()
         .palette(Rc::new(colour))
-        .time_limit(SLICE)
+        .time_limit(GO)
         .memory_limit(MEMORY)
         .setup(move |host| api(host, &made))
+        .around(move |state, tx, run| {
+            around.by_hand.set(state.downcast_ref::<App>().is_some_and(by_hand));
+            run(tx);
+            around.by_hand.set(false);
+        })
+        .event_router(move |tag, event, tx| routed.during(tag as Id, || event.run(tx)))
         .on_log(move |level, line| {
             if level == LogLevel::Error {
-                eprintln!("agenthail: plugin {said}: {line}");
+                eprintln!("agenthail: plugin {said}: {}", line.chars().take(LONGEST_LINE).collect::<String>());
             }
-            let mut log = log.borrow_mut();
-            log.push(format!("{said}: {line}"));
-            let extra = log.len().saturating_sub(LOGGED);
-            log.drain(..extra);
         });
-    let script = Script::with_options(name, files.clone().entry(ENTRY), options);
-    Plugin { name: known(name), manifest, script, shared, files, render: RefCell::default(), broke: RefCell::default() }
+    let script = Script::with_compiled(name, built.files, built.compiled, options);
+    Plugin { name: known(name), manifest: built.manifest, script, drawn_as: format!("page-{}", LOADS.fetch_add(1, Ordering::Relaxed)), shared, render: RefCell::default(), broke: RefCell::default(), spent: Cell::default() }
 }
 
-fn named_well(name: &str) -> bool {
-    name.len() <= 40 && name.starts_with(|c: char| c.is_ascii_lowercase()) && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-}
-
-fn read(folder: &Path) -> Result<(Manifest, Sources), String> {
-    let text = std::fs::read_to_string(folder.join("plugin.json")).map_err(|e| format!("plugin.json: {e}"))?;
-    let manifest: Manifest = serde_json::from_str(&text).map_err(|e| format!("plugin.json: {e}"))?;
-    if let Some(page) = &manifest.replaces
-        && !crate::kinds::all().iter().any(|k| k.name() == page)
-    {
-        return Err(format!("plugin.json: there's no page called {page:?} to replace"));
+impl Plugin {
+    /// Its page in pane `pane`, nothing if it has none now, or why it can't be drawn.
+    fn page(&self, s: &App, cx: &Cx<App>, pane: Id) -> Result<Option<El>, ScriptError> {
+        if let Some(why) = self.script.error() {
+            return Err(why);
+        }
+        if self.stopped() {
+            return Err(self.broke.borrow().as_ref().expect("it's stopped").why.clone());
+        }
+        self.refresh(s);
+        if let Some(broke) = &*self.broke.borrow()
+            && broke.version == self.script.version()
+        {
+            return Err(broke.why.clone());
+        }
+        let dark = cx.system_dark();
+        let made = self.script.with_event_tag(pane as u64, || self.render_fn().and_then(|f| self.script.render_fn::<App>(&self.drawn_as, self.script.version(), dark, &f, &[])));
+        *self.broke.borrow_mut() = made.as_ref().err().map(|why| {
+            eprintln!("agenthail: plugin {}: {}", self.name, why.message);
+            Broke { why: why.clone(), version: self.script.version() }
+        });
+        made
     }
-    let files = Sources::from_dir(folder).map_err(|e| e.to_string())?;
-    if files.get(ENTRY).is_none() {
-        return Err(format!("there's no {ENTRY}"));
+
+    /// Its `render`, looked up once.
+    fn render_fn(&self) -> Result<JsFn, ScriptError> {
+        if let Some(f) = &*self.render.borrow() {
+            return Ok(f.clone());
+        }
+        let module = self.script.module();
+        let found = module.and_then(|module| self.script.with_ctx(|ctx| module.get_fn(ctx, "render"))?);
+        let found = found.ok_or_else(|| ScriptError::new(ErrorKind::Missing, format!("{ENTRY} doesn't export render")))?;
+        *self.render.borrow_mut() = Some(found.clone());
+        Ok(found)
     }
-    Ok((manifest, files))
+
+    /// Gives it what's true now, if that has changed.
+    fn refresh(&self, s: &App) {
+        let now = now(s);
+        if Rc::ptr_eq(&self.shared.now.borrow(), &now) {
+            return;
+        }
+        let same = **self.shared.now.borrow() == *now;
+        self.shared.now.replace(now.clone());
+        if same {
+            return;
+        }
+        if let Some(object) = self.shared.object.borrow().as_ref() {
+            self.script.with_ctx(|ctx| fill(ctx, object, &now));
+        }
+        self.script.fire(CHANGED, []);
+    }
+
+    fn stopped(&self) -> bool {
+        self.broke.borrow().as_ref().is_some_and(|b| b.why.kind == ErrorKind::Timeout)
+    }
+
+    /// Stops it if what it ran since the last frame took too long. Whether it did.
+    fn weigh(&self) -> bool {
+        let spent = self.script.metrics().vm_time;
+        let over = spent - self.spent.replace(spent) > FRAME;
+        if over {
+            let why = ScriptError::new(ErrorKind::Timeout, "It took too long, so it was stopped.");
+            eprintln!("agenthail: plugin {} took too long and was stopped", self.name);
+            *self.broke.borrow_mut() = Some(Broke { why, version: self.script.version() });
+        }
+        over
+    }
+
+    #[cfg(test)]
+    pub fn spend_for_test(&self, time: Duration) {
+        let slow = self.script.module().and_then(|m| self.script.with_ctx(|ctx| m.get_fn(ctx, "render"))?);
+        let start = Instant::now();
+        while start.elapsed() < time {
+            self.script.eval_fn(slow.as_ref().expect("a render"), &[]).ok();
+        }
+    }
+
+    #[cfg(test)]
+    pub fn renders_for_test(&self) -> u64 {
+        self.script.metrics().vm_calls
+    }
+
+    /// What it keeps across a change to its files, if it says so with `saveHotState`.
+    fn hand_over(&self, to: &Plugin) {
+        let has = |p: &Plugin, name: &str| p.script.module().is_some_and(|m| p.script.with_ctx(|ctx| m.get_fn(ctx, name)).flatten().is_some());
+        if has(self, "saveHotState")
+            && has(to, "loadHotState")
+            && let Ok(state) = self.script.query("saveHotState", [])
+        {
+            let _ = to.script.query("loadHotState", [state]);
+        }
+    }
 }
 
-/// Takes in what changed in the folder. Whether anything did.
-fn look(s: &mut App) -> bool {
-    let Some(dir) = s.plugins.dir.clone() else { return false };
-    s.plugins.looked.set(Some(Instant::now()));
-    let mut names: Vec<String> = std::fs::read_dir(&dir).into_iter().flatten().flatten().filter(|e| e.path().join("plugin.json").is_file()).filter_map(|e| e.file_name().into_string().ok()).collect();
-    names.sort();
-    let mut refused = Vec::new();
-    let mut was = std::mem::take(&mut s.plugins.plugins);
-    let before: Vec<_> = was.iter().map(|p| (p.name, p.manifest.clone())).collect();
-    let mut changed = false;
-    let mut plugins = Vec::new();
-    for name in names {
-        let had = was.iter().position(|p| p.name == name).map(|i| was.remove(i));
-        let found = if named_well(&name) { read(&dir.join(&name)) } else { Err("its folder needs a name of lowercase letters, digits and dashes".into()) };
-        match (found, had) {
-            (Ok((manifest, files)), Some(mut plugin)) => {
-                if files != plugin.files {
-                    changed = true;
-                    plugin.files = files.clone();
-                    plugin.broke.take();
-                    if plugin.script.error().is_some() {
-                        let now = plugin.shared.now.borrow().clone();
-                        plugin = load(&name, manifest.clone(), files, &now, &s.plugins.log);
-                    } else {
-                        // One that doesn't build is logged, and what was running stays.
-                        let _ = plugin.script.reload(files.entry(ENTRY));
-                    }
+/// Takes in one plugin that came, changed or went. Whether any did.
+fn take(s: &mut App) -> bool {
+    let State { watching, news, .. } = &mut s.plugins;
+    let Some((rx, _)) = watching else { return false };
+    news.extend(rx.try_iter());
+    let Some(next) = news.pop_front() else { return false };
+    if !news.is_empty() {
+        // One a frame, as each may take a go to start.
+        agenthail_ui::wake::due(Instant::now() + Duration::from_millis(1));
+    }
+    match next {
+        News::Gone(name) => s.plugins.plugins.retain(|p| p.name != name),
+        News::Refused(name, why) => refuse(s, &name, &why),
+        News::Built(name, built) => {
+            let plugin = load(&name, *built, now(s));
+            let at = s.plugins.plugins.iter().position(|p| p.name == name);
+            match (plugin.script.error(), at) {
+                // Nothing of it is taken in: not its manifest, nor what it asked for as it started.
+                (Some(why), Some(_)) => refuse(s, &name, &why.message),
+                (_, Some(at)) => {
+                    s.plugins.plugins[at].hand_over(&plugin);
+                    s.plugins.plugins[at] = plugin;
                 }
-                plugin.manifest = manifest;
-                plugins.push(plugin);
-            }
-            (Ok((manifest, files)), None) => {
-                changed = true;
-                let now = now(s);
-                plugins.push(load(&name, manifest, files, &now, &s.plugins.log));
-            }
-            // A file half saved is no reason to lose what was running.
-            (Err(why), had) => {
-                plugins.extend(had);
-                refused.push((name, why));
+                (why, None) => {
+                    if let Some(why) = why {
+                        refuse(s, &name, &why.message);
+                    }
+                    s.plugins.plugins.push(plugin);
+                    s.plugins.plugins.sort_by_key(|p| p.name);
+                }
             }
         }
     }
-    changed |= !was.is_empty() || refused != s.plugins.refused;
-    for (name, why) in refused.iter().filter(|x| !s.plugins.refused.contains(x)) {
-        eprintln!("agenthail: plugin {name} not loaded: {why}");
-    }
-    s.plugins.refused = refused;
-    s.plugins.plugins = plugins;
-    if before != s.plugins.plugins.iter().map(|p| (p.name, p.manifest.clone())).collect::<Vec<_>>() {
-        changed = true;
-        crate::commands::set_added(s.plugins.plugins.iter().flat_map(commands).collect());
-        crate::ui::bindings::commands_changed();
-    }
-    changed
+    crate::commands::set_added(s.plugins.plugins.iter().flat_map(commands).collect());
+    true
+}
+
+fn refuse(s: &mut App, name: &str, why: &str) {
+    eprintln!("agenthail: plugin {name} not loaded: {why}");
+    let why: String = why.lines().next().unwrap_or_default().chars().take(LONGEST_LINE).collect();
+    s.ov.notice = Some(format!("The plugin {name} wasn't loaded. {why}"));
 }
 
 fn commands(plugin: &Plugin) -> Vec<Command> {
     let made = |c: &Declared| {
         let keys = c.keys.as_deref().map_or(Keys::None, |keys| Keys::Usual(known(keys)));
-        Command::plugin(known(&format!("plugin.{}.{}", plugin.name, c.name)), known(&c.title), keys, plugin.name, known(&c.name))
+        Command::plugin(known(&format!("{}{}.{}", crate::commands::PLUGIN, plugin.name, c.name)), known(&c.title), keys, plugin.name, known(&c.name))
     };
     plugin.manifest.commands.iter().map(made).collect()
 }
 
-/// What plugins can read, as `app` in `@agenthail/api`.
-fn now(s: &App) -> Data {
+/// What plugins can read, as `app` in `@agenthail/api`. Made once for each rebuild, when one first draws from it.
+fn now(s: &App) -> Rc<Data> {
+    if let Some((at, now)) = &*s.plugins.now.borrow()
+        && at.total_cmp(&s.built_at).is_eq()
+    {
+        return now.clone();
+    }
+    let made = Rc::new(read(s));
+    s.plugins.now.replace(Some((s.built_at, made.clone())));
+    made
+}
+
+fn read(s: &App) -> Data {
     let needy: std::collections::HashMap<&str, &str> = s.ov.needs.iter().filter_map(|n| if let feed::derive::needs::Target::Session(id) = &n.target { Some((id.as_str(), n.title.as_str())) } else { None }).collect();
     let chats: Vec<_> = s
         .ov
@@ -327,59 +429,57 @@ fn now(s: &App) -> Data {
     Data::from_json(&serde_json::json!({ "chats": chats, "projects": projects }))
 }
 
-fn share(s: &mut App) -> bool {
-    if s.plugins.plugins.is_empty() || s.plugins.built_at == Some(s.built_at) {
-        return false;
-    }
-    s.plugins.built_at = Some(s.built_at);
-    let now = now(s);
-    let mut changed = false;
-    for plugin in &s.plugins.plugins {
-        if *plugin.shared.now.borrow() == now {
-            continue;
-        }
-        plugin.shared.now.replace(now.clone());
-        let object = plugin.shared.object.borrow();
-        if let Some(object) = object.as_ref() {
-            plugin.script.with_ctx(|ctx| fill(ctx, object, &now));
-            changed |= plugin.script.fire(CHANGED, []);
-        }
-    }
-    changed
-}
-
 pub fn poll(s: &mut App, at: f64, tx: &mut Tx) -> bool {
-    let mut changed = false;
-    if s.plugins.dir.is_some() && s.plugins.looked.get().is_none_or(|was| agenthail_ui::wake::due(was + LOOK_EVERY)) {
-        changed |= look(s);
-    }
-    changed |= share(s);
+    let mut changed = take(s);
     let mut asked = Vec::new();
-    for plugin in &s.plugins.plugins {
+    for plugin in s.plugins.plugins.iter().filter(|p| !p.stopped()) {
         changed |= plugin.script.poll(at, tx);
+        changed |= plugin.weigh();
         asked.append(&mut plugin.shared.asked.borrow_mut());
     }
     for ask in asked {
         changed = true;
-        match ask {
-            Ask::Open(address) => match crate::link::parse(&format!("{}://{address}", crate::link::SCHEME)) {
-                Some(link) => crate::ui::window::asked(s, |s| crate::link::follow(s, link, tx)),
-                None => eprintln!("agenthail: a plugin asked for a page there isn't: {address}"),
-            },
-            Ask::Run(id) => {
-                crate::ui::window::asked(s, |s| crate::commands::run(s, &id, tx));
-            }
-        }
+        crate::ui::window::within(s, crate::ui::window::MAIN, |s| answer(s, ask, tx));
     }
     changed
 }
 
+fn answer(s: &mut App, ask: Ask, tx: &mut Tx) {
+    let in_use = s.chats.active() == ask.from;
+    match ask.what {
+        What::Open => {
+            let Some(link) = crate::link::parse(&format!("{}://{}", crate::link::SCHEME, ask.text)) else {
+                eprintln!("agenthail: a plugin asked for a page there isn't: {}", ask.text);
+                return;
+            };
+            chat_pane::within(s, ask.from, |s| {
+                if in_use {
+                    crate::ui::window::asked(s, |s| crate::link::follow(s, link, tx));
+                } else if let Some(at) = crate::over::nav::facts(s).landing(&link) {
+                    // Another pane is in use, so this one turns to it alone.
+                    crate::over::nav::go_here(s, at);
+                }
+            });
+        }
+        What::Run if in_use => {
+            crate::ui::window::asked(s, |s| crate::commands::run(s, &ask.text, tx));
+        }
+        What::Run => {}
+    }
+}
+
 /// Runs a command a plugin declared.
 pub fn call(s: &mut App, plugin: &str, function: &str) -> bool {
-    let Some(plugin) = get(s, plugin) else { return false };
-    if let Err(error) = plugin.script.call(function, []) {
-        eprintln!("agenthail: plugin {}: {error}", plugin.name);
-        s.ov.notice = Some(format!("{} couldn't do that.", plugin.manifest.title));
+    let pane = s.chats.active();
+    let Some(plugin) = get(s, plugin).filter(|p| !p.stopped()) else { return false };
+    plugin.refresh(s);
+    plugin.shared.by_hand.set(true);
+    let ran = plugin.shared.during(pane, || plugin.script.call(function, []));
+    plugin.shared.by_hand.set(false);
+    if let Err(error) = ran {
+        let said = format!("{} couldn't do that.", plugin.manifest.title);
+        eprintln!("agenthail: plugin {}: {}", plugin.name, error.message);
+        s.ov.notice = Some(said);
     }
     true
 }
@@ -388,25 +488,54 @@ pub fn get<'a>(s: &'a App, name: &str) -> Option<&'a Plugin> {
     s.plugins.plugins.iter().find(|p| p.name == name)
 }
 
-/// A page drawn by a plugin in place of the app, unless it can't, when the app draws it again.
+/// A page drawn by a plugin in place of the app, unless it can't or draws nothing, when the app draws it again.
 pub fn instead(s: &App, cx: &mut Cx<App>, at: &Route, chrome: &rune_kit::KitTheme) -> Option<El> {
     let plugin = s.plugins.plugins.iter().find(|p| p.manifest.replaces.as_deref() == Some(at.kind()) && at.parts().is_empty())?;
-    let page = plugin.page(cx).ok()?;
+    let page = plugin.page(s, cx, s.chat().id).ok()??;
     Some(framed(s, cx, plugin, page, chrome))
 }
 
 /// A plugin's own page, or what's wrong with it.
 pub fn draw(s: &App, cx: &mut Cx<App>, plugin: &Plugin, chrome: &rune_kit::KitTheme) -> El {
-    let page = plugin.page(cx).unwrap_or_else(|why| plugin.script.error_card::<App>(&why, cx.system_dark()));
+    let page = match plugin.page(s, cx, s.chat().id) {
+        Ok(Some(page)) => page,
+        Ok(None) => rune::el(),
+        Err(why) => broken(plugin, &why, &cx.kit()),
+    };
     framed(s, cx, plugin, page, chrome)
 }
 
+fn broken(plugin: &Plugin, why: &ScriptError, k: &rune_kit::Kit) -> El {
+    let why: String = why.message.chars().take(LONGEST_LINE).collect();
+    rune::col()
+        .key("plugin-broken")
+        .w_full()
+        .padding(agenthail_ui::form::gutter(theme::space::S32))
+        .gap(theme::space::S8)
+        .child(rune::text(format!("{} has a problem", plugin.manifest.title)).font(k.text(theme::BODY_STRONG)).color(theme::ink()))
+        .child(rune::text(why).font(k.text(theme::BODY)).color(theme::fail()).wrap_anywhere())
+        .child(rune::text("It's tried again when its files change.").font(k.text(theme::BODY)).color(theme::ink2()))
+}
+
 fn framed(s: &App, cx: &mut Cx<App>, plugin: &Plugin, page: El, chrome: &rune_kit::KitTheme) -> El {
-    let main_kit = cx.kit();
+    let (main_kit, pane) = (cx.kit(), s.chat().id);
     cx.with_kit(chrome, |cx| {
         let k = cx.kit();
         let title = crate::over::nav::title(s, &k, crate::over::ui::crumb(&[(&plugin.manifest.title, true)], &k));
-        let page = Page::new(rune::col().w_full().h_full().child(page)).title(title).actions(crate::over::ui::needs_button(s, &k));
+        let page = rune::col()
+            .key(s.chat().key("plugin-page"))
+            .w_full()
+            .h_full()
+            .on_any_press(move |s: &mut App, _, _, _| s.plugins.pressed.set(Some((pane, s.clock))))
+            .chain_on_focus_within_change(move |s: &mut App, on, _| {
+                if on {
+                    s.plugins.focused.set(Some(pane));
+                } else if s.plugins.focused.get() == Some(pane) {
+                    s.plugins.focused.set(None);
+                }
+            })
+            .child(page);
+        let page = Page::new(page).title(title).actions(crate::over::ui::needs_button(s, &k));
         crate::over::ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, &main_kit)
     })
 }

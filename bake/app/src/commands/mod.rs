@@ -2,7 +2,7 @@
 //! it's offered and what it does. Settings, the menu bar, Jump to and the keyboard all read them from here.
 mod shortcuts;
 
-use std::sync::{LazyLock, RwLock};
+use std::sync::{LazyLock, Mutex, RwLock};
 
 use feed::catalog::Session;
 use rune::{Icon, Tx};
@@ -120,6 +120,12 @@ impl Command {
         Command { id, title, keys, group: Some(Group::Plugins), menu: Some(Menu::new("View", title)), row: Some(Row::Always(&rune_theme_opencode::icons::EXTENSIONS)), while_typing: false, first: false, run: Run::Plugin(plugin, function) }
     }
 
+    /// Whether it's the same command of a plugin's in every way.
+    fn same_as(&self, other: &Command) -> bool {
+        let function = |c: &Command| if let Run::Plugin(plugin, function) = c.run { Some((plugin, function)) } else { None };
+        (self.id, self.title, self.keys, function(self)) == (other.id, other.title, other.keys, function(other))
+    }
+
     pub fn menu_item(&self) -> Option<Menu> {
         self.menu
     }
@@ -202,11 +208,32 @@ pub fn all() -> List {
     *ALL.read().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Puts plugins' commands after the app's own. The lists are leaked: they only change as plugins come and go.
+/// What a plugin's command's id starts with.
+pub const PLUGIN: &str = "plugin.";
+
+/// Puts plugins' commands after the app's own. Commands and lists are leaked, each once however often it comes back.
 pub fn set_added(added: Vec<Command>) {
+    static MADE: Mutex<(Vec<&'static Command>, Vec<List>)> = Mutex::new((Vec::new(), Vec::new()));
+    let mut made = MADE.lock().unwrap_or_else(|e| e.into_inner());
     let mut all = own();
-    all.extend(added.into_iter().map(|c| &*Box::leak(Box::new(c))));
-    *ALL.write().unwrap_or_else(|e| e.into_inner()) = Box::leak(all.into_boxed_slice());
+    for new in added {
+        let known = made.0.iter().copied().find(|c| c.same_as(&new)).unwrap_or_else(|| Box::leak(Box::new(new)));
+        if !made.0.iter().any(|c| std::ptr::eq(*c, known)) {
+            made.0.push(known);
+        }
+        all.push(known);
+    }
+    let same = |list: &List| list.len() == all.len() && list.iter().zip(&all).all(|(a, b)| std::ptr::eq(*a, *b));
+    if same(&self::all()) {
+        return;
+    }
+    let list = made.1.iter().copied().find(same).unwrap_or_else(|| Box::leak(all.into_boxed_slice()));
+    if !made.1.iter().any(|l| std::ptr::eq(*l, list)) {
+        made.1.push(list);
+    }
+    *ALL.write().unwrap_or_else(|e| e.into_inner()) = list;
+    drop(made);
+    crate::ui::bindings::commands_changed();
 }
 
 pub fn command(id: &str) -> Option<&'static Command> {

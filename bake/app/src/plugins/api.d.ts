@@ -26,9 +26,9 @@ declare module "@agenthail/api" {
         readonly projects: readonly Project[];
     };
 
-    /** Opens a page by its address, as in its link: `session/<id>`, `project/<key>/work`, `chats`, `plugin/<name>`. */
+    /** Opens a page by its address, as in its link: `session/<id>`, `project/<key>/work`, `chats`, `plugin/<name>`. Only works while handling an event or a command, not later. */
     export function open(address: string): void;
 
-    /** Runs one of the app's commands by its id, such as `newSession`. */
+    /** Runs one of the app's commands by its id, such as `newSession`. Only works straight from something a person did, such as a press. */
     export function run(command: string): void;
 }
