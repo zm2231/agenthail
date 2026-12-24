@@ -479,3 +479,34 @@ fn a_page_that_draws_too_much_is_stopped_and_a_long_list_isnt() {
     wait(&mut rt, 50);
     assert!(!says(&rt, "has a problem"));
 }
+
+#[test]
+fn a_long_list_draws_only_whats_in_view_however_its_written() {
+    if !isolated("plugins::a_long_list_draws_only_whats_in_view_however_its_written") {
+        return;
+    }
+    let dir = Dir::new("plugin-views");
+    let shapes = [
+        ("bare", "ui.virtualList(LIST)"),
+        ("filled", "ui.col({ w: 'full', h: 'full' }, [ui.virtualList(LIST)])"),
+        ("below", "ui.col({ w: 'full', h: 'full' }, [ui.text('Title'), ui.virtualList(LIST)])"),
+        ("scrolls", "ui.col({ w: 'full', h: 'full' }, [ui.virtualList({ ...LIST, scrollY: true })])"),
+        ("tall", "ui.col({ w: 'full', h: 'full' }, [ui.virtualList({ ...LIST, h: 400 })])"),
+        ("page", "ui.col({ w: 'full', h: 'full', scrollY: true }, [ui.virtualList(LIST)])"),
+        ("inline", "ui.col({ w: 'full', h: 'full', scrollY: true }, [ui.virtualList({ ...LIST, scrollY: false })])"),
+        ("full", "ui.col({ w: 'full', h: 'full' }, [ui.virtualList({ ...LIST, h: 'full' })])"),
+        ("loose", "ui.col({}, [ui.virtualList({ ...LIST, h: 'full' })])"),
+    ];
+    let mut built = Vec::new();
+    for (name, made) in shapes {
+        let ui = format!("import * as ui from '@rune/ui'; const LIST = {{ count: 5000, estimatedRowHeight: 24, version: 1, renderRow: (i) => ui.text(`Row ${{i}}`) }}; export function render() {{ return {made}; }}");
+        let (mut rt, _) = with(&dir, name, json!({ "title": name, "page": true }), &ui);
+        rt.update(move |s, _| crate::over::nav::go(s, page(name)));
+        settle(&mut rt);
+        let rows = rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Row "))).count();
+        let errors = rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("draws too much"))).count();
+        built.push((name, rows, errors, rt.state.plugins.plugins[0].renders_for_test()));
+        std::fs::remove_dir_all(std::path::PathBuf::from(dir.path()).join("plugins").join(name)).unwrap();
+    }
+    assert!(built.iter().all(|(_, rows, errors, _)| (1..300).contains(rows) && *errors == 0), "{built:?}");
+}

@@ -48,6 +48,8 @@ const DRAWS: [&str; 7] = ["row", "col", "box", "spacer", "text", "rich", "virtua
 const LIST: usize = 100;
 /// How deep children may be nested, as in Rune, and how many are looked at to count what they draw.
 const DEEPEST: usize = 32;
+/// The most room a list takes when it doesn't say.
+const TALLEST: usize = 2000;
 const SEEN: usize = 4 * MOST_DRAWN;
 /// With one, moving the pointer over a page could do what a person never chose to.
 const NO_HOVER: &str = "Plugins have no onHover. To show what the pointer is over, use hover or revealOnHover.";
@@ -228,6 +230,9 @@ fn limit_drawing(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
                 for x in &mut given {
                     if ctx.is_object(*x) && !ctx.is_array(*x) {
                         *x = props(ctx, *x, &shared)?;
+                        if name == "virtualList" {
+                            fit(ctx, *x);
+                        }
                     }
                 }
             }
@@ -298,6 +303,20 @@ fn props(ctx: &mut Ctx, given: Val, shared: &Rc<Shared>) -> Result<Val, Val> {
         ctx.obj_set_str(copy, &name, value);
     }
     Ok(copy)
+}
+
+/// A list that says nothing of its height would be as tall as all its rows, and so draw every one. This one takes the room
+/// there is, and never more than a window's.
+fn fit(ctx: &mut Ctx, list: Val) {
+    let says = |ctx: &Ctx, name: &str| ctx.obj_get_str(list, name).is_some_and(|x| !x.is_nullish());
+    if says(ctx, "h") && ctx.obj_get_str(list, "h").is_some_and(|h| h.as_f64().is_some()) || says(ctx, "maxH") {
+        return;
+    }
+    ctx.obj_set_str(list, "maxH", Val::from(TALLEST));
+    if !says(ctx, "h") && !says(ctx, "grow") {
+        ctx.obj_set_str(list, "grow", Val::from(1usize));
+        ctx.obj_set_str(list, "minH", Val::from(0usize));
+    }
 }
 
 /// `f`, with words and numbers it returns by themselves counted too.
