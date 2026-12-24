@@ -766,9 +766,62 @@ fn a_project_found_late_is_brought_into_the_sidebar() {
     let mut rt = opened(&dir);
     link(&mut rt, "project/not-listed");
     settle(&mut rt);
-    if matches!(rt.state.chat().nav.state(), agenthail_ui::nav::State::Gone { .. }) {
-        assert_eq!(rt.state.revealed, None, "a row that isn't there wasn't shown");
-    } else {
-        panic!("the project is missing: {:?}", rt.state.chat().nav.state());
+    assert!(matches!(rt.state.chat().nav.state(), agenthail_ui::nav::State::Gone { .. }), "{:?}", rt.state.chat().nav.state());
+    assert_eq!(rt.state.revealed, None, "a row that isn't there wasn't shown");
+    let raw: feed::derive::Recorded = serde_json::from_value(json!({"updatedAt": at(1), "hostEpoch": super::EPOCH, "catalogSeq": 1, "projects": [{"id": "not-listed", "displayName": "Late", "lastActive": at(1)}]})).unwrap();
+    rt.update(|s, _| {
+        s.ov.live = feed::derive::live::Overview::recorded(raw);
+        s.panes_moved = true;
+        s.built_at = f64::NEG_INFINITY;
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.route(), Some(&Route::project("not-listed")), "found by the update that listed it");
+    assert!(rt.state.revealed.is_some());
+}
+
+#[test]
+fn a_chat_behind_a_zoomed_pane_is_not_on_screen_either() {
+    if !isolated("split::a_chat_behind_a_zoomed_pane_is_not_on_screen_either") {
+        return;
+    }
+    let dir = Dir::new("split-zoom-chat");
+    let mut rt = runtime(app(vec![session("a", 0, json!({"project": {"id": "pa", "name": "A"}})), session("b", 0, json!({"project": {"id": "pb", "name": "B"}}))], &dir), SIZE);
+    go(&mut rt, "a");
+    press(&mut rt, Key::Command('d'), CMD);
+    go(&mut rt, "b");
+    let seen = |rt: &Runtime<App>| crate::ledger_pace::on_screen(&rt.state);
+    assert_eq!(seen(&rt), crate::ledger_pace::OnScreen::of(&["pa", "pb"]));
+    rt.update(|s, _| {
+        s.chats.layout.maximize(1);
+    });
+    assert_eq!(seen(&rt), crate::ledger_pace::OnScreen::of(&["pb"]));
+}
+
+#[test]
+fn a_new_chat_whose_first_message_failed_keeps_it_when_its_pane_closes() {
+    for several in [false, true] {
+        if !isolated("split::a_new_chat_whose_first_message_failed_keeps_it_when_its_pane_closes") {
+            return;
+        }
+        let dir = Dir::new("split-halted");
+        let mut rt = opened(&dir);
+        press(&mut rt, Key::Command('d'), CMD);
+        rt.update(|s, _| {
+            if several {
+                crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(Route::new_chat(None)));
+            } else {
+                crate::over::nav::go(s, Route::new_chat(None));
+            }
+            crate::ui::new_session::write_for_test(s, "Fix the build");
+            crate::ui::new_session::halt_for_test(s, "b");
+        });
+        settle(&mut rt);
+        press(&mut rt, Key::Command('w'), CMD);
+        settle(&mut rt);
+        let s = &rt.state;
+        assert!(s.new_session.is_none());
+        assert_eq!(s.chats.iter().count(), if several { 2 } else { 1 });
+        assert!(shown(&rt).concat().contains(&"b".to_string()), "the started chat has a tab: {:?}", shown(&rt));
+        assert_eq!(crate::unsent_text(s, "b"), "Fix the build");
     }
 }

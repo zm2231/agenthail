@@ -193,7 +193,9 @@ fn a_session_window_opens_with_its_inspector_hidden_and_its_toolbar_shows_it() {
     enter(&mut s, w);
     assert!(!s.ov.inspector.is_open());
     enter(&mut s, MAIN);
-    turn_with(&mut s, &mut win, &key(w), |s, tx| crate::ui::keys::run(s, crate::ui::keys::Act::ToggleInspector, tx));
+    turn_with(&mut s, &mut win, &key(w), |s, tx| {
+        crate::commands::run(s, "toggleInspector", tx);
+    });
     enter(&mut s, w);
     assert!(s.ov.inspector.is_open(), "the inspector command opens it in the window it ran in");
     enter(&mut s, MAIN);
@@ -381,7 +383,9 @@ fn the_palette_lives_in_main_and_command_k_in_a_session_window_opens_it_there() 
     });
     press(&mut s, &mut win, &key(w), cmd_k());
     assert_eq!(s.ov.jump.as_ref().map(|j| j.text.as_str()), Some("fix"), "pressing it again in the chat window keeps main's palette and its query");
-    turn_with(&mut s, &mut win, &key(w), |s, tx| crate::over::search::run(s, feed::search::Command::Refresh, tx));
+    turn_with(&mut s, &mut win, &key(w), |s, tx| {
+        crate::commands::run(s, "refresh", tx);
+    });
     assert!(s.ov.jump.is_some(), "a command in the chat window leaves main's palette open");
     turn(&mut s, &mut main, "main");
     assert!(main.presented("jump-input").is_some());

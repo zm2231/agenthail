@@ -38,7 +38,7 @@ pub fn on_screen(s: &App) -> OnScreen {
         screen.all |= kind.shows_every_project();
         screen.projects.extend(kind.ledger(s, at));
     }
-    for id in crate::ui::window::shown_sessions(s) {
+    for id in crate::ui::window::drawn_sessions(s) {
         if let Some(project) = crate::session(s, &id).map(|x| x.project_key()).filter(|p| !p.is_empty()) {
             screen.projects.insert(project);
         }

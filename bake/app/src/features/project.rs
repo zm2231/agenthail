@@ -1,10 +1,26 @@
 use agenthail_ui::nav::ProjectView;
 
-use super::*;
+use super::Feature;
+use crate::kinds::*;
+use crate::ui::keys;
+use crate::commands::{Command, Group};
 
 pub struct Project;
 
-pub const KIND: &dyn Kind = &Project;
+pub const FEATURE: Feature = Feature { pages: &[&Project], commands: COMMANDS, ..Feature::NONE };
+
+const COMMANDS: &[Command] = &[
+    Command::new("showDecisions", "Decisions for this project", |s, _| crate::over::open_decisions(s)).fixed_keys("shift+mod+e"),
+    Command::new("togglePin", "Pin or unpin the current project", |s, _| {
+        if let Some(key) = keys::current_project(s) {
+            crate::over::projects::toggle_pin(s, &key);
+        }
+        true
+    })
+    .keys("shift+mod+p")
+    .group(Group::View)
+    .menu("View", "Pin or Unpin Project"),
+];
 
 fn parts(at: &Route) -> Option<(&str, ProjectView)> {
     Some((at.project_key()?, at.view()?))
@@ -30,14 +46,14 @@ impl Kind for Project {
             ProjectView::Overview => name,
             ProjectView::Decisions => format!("{name} · Decisions"),
             ProjectView::Work => format!("{name} · Work"),
-            ProjectView::Page(slot) => format!("{name} · {}", app_page::name(s, &slot)),
+            ProjectView::Page(slot) => format!("{name} · {}", super::app_page::name(s, &slot)),
         }
     }
 
     fn mark(&self, s: &App, at: &Route) -> Mark {
         match parts(at) {
             Some((key, view)) if !matches!(view, ProjectView::Page(_)) => Mark::Avatar(name(s, key)),
-            _ => app_page::MARK,
+            _ => super::app_page::MARK,
         }
     }
 
@@ -88,7 +104,7 @@ impl Kind for Project {
             ProjectView::Overview => Under::list("board"),
             ProjectView::Decisions => Under::list("decisions-page"),
             ProjectView::Work => Under::list("lanes"),
-            ProjectView::Page(_) => app_page::AppPage.scrolls(s, at),
+            ProjectView::Page(_) => super::app_page::AppPage.scrolls(s, at),
         }
     }
 

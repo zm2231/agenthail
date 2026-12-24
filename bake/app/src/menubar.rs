@@ -108,17 +108,17 @@ pub fn sync_keys(s: &mut App) {
         }
     }
     let state = keys::menu_state(s);
-    if s.bar.keys == Some((w, state)) {
+    if s.bar.keys == Some((w, state.clone())) {
         return;
     }
-    let Some(items) = items(s, state) else { return };
+    let Some(items) = items(s, &state) else { return };
     match app.set_menu(items) {
         Ok(()) => s.bar.keys = Some((w, state)),
         Err(error) => eprintln!("agenthail: menu not updated: {error:?}"),
     }
 }
 
-pub fn items(s: &App, state: MenuState) -> Option<Vec<MenuItem<App>>> {
+pub fn items(s: &App, state: &MenuState) -> Option<Vec<MenuItem<App>>> {
     let (bar, ..) = s.bar.shown.as_ref()?;
     Some(dock_items(bar).into_iter().chain([crate::trace::menu_item()]).chain(keys::menu_items(state)).collect())
 }
@@ -167,7 +167,7 @@ fn tray_items(bar: &MenuBar, link: Link) -> Vec<TrayItem> {
 }
 
 pub fn with_menus(app: rune::App<App>) -> rune::App<App> {
-    keys::menu_items(MenuState::default()).into_iter().fold(app.menu_item(settings_item()).menu_item(crate::trace::menu_item()), rune::App::menu_item)
+    keys::menu_items(&MenuState::default()).into_iter().fold(app.menu_item(settings_item()).menu_item(crate::trace::menu_item()), rune::App::menu_item)
 }
 
 fn settings_item() -> MenuItem<App> {

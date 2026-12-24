@@ -134,6 +134,11 @@ impl Chats {
         Chats { panes: panes.into_iter().map(|(id, nav)| ChatPane::new(id, nav)).collect(), layout, active, next, ..Chats::default() }
     }
 
+    /// Whether a pane is behind one that fills the window.
+    pub fn covered(&self, id: Id) -> bool {
+        self.layout.maximized().is_some_and(|whole| *whole != id)
+    }
+
     pub fn active(&self) -> Id {
         self.active
     }

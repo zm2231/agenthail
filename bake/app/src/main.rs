@@ -1,4 +1,6 @@
 mod alerts;
+mod commands;
+mod features;
 mod kinds;
 mod arrivals;
 mod differs;
@@ -601,6 +603,10 @@ fn rebuild(s: &mut App) -> bool {
         moved = s.ov.rebuild(&panes, shown);
     });
     over::requested_needs(s, focused);
+    // A page waiting for something that has only now been listed.
+    if s.chats.iter().flat_map(|p| p.nav.tabs()).any(|t| t.route().is_none()) {
+        over::nav::catalog(s);
+    }
     over::worksearch::follow(s, &places);
     over::search::world_changed(s);
     over::worksearch::world_changed(s);

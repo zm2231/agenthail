@@ -2167,7 +2167,7 @@ fn a_late_session_match_keeps_the_highlighted_row() {
     rt.frame(DT);
     until(&mut rt, |_| heard.try_iter().any(|p| p.starts_with("/api/v1/snapshot")));
     let before = crate::over::jump::highlighted_pick(&rt.state).map(|p| crate::over::jump::hit_key(&p));
-    assert_eq!(before.as_deref(), Some("hit-cmd:NewSession"), "the command is highlighted before the daemon answers");
+    assert_eq!(before.as_deref(), Some("hit-cmd:newSession"), "the command is highlighted before the daemon answers");
     release.send(()).unwrap();
     until(&mut rt, |s| found_ids(s).is_some());
     rt.frame(DT);

@@ -289,9 +289,16 @@ pub fn move_tab(s: &mut App, from: Id, tab: agenthail_ui::nav::TabId, target: Id
     crate::over::layout::touched();
 }
 
+/// Closes a pane with every tab in it. Its pages hear of it as they do when their tabs close.
 pub fn close(s: &mut App, id: Id) {
-    if s.chats.iter().count() > 1 {
+    if s.chats.iter().count() > 1 && let Some(pane) = s.chats.get(id) {
+        let shown = pane.nav.route().cloned();
+        let tabs: Vec<_> = pane.nav.tabs().iter().map(crate::ui::tabs::saved_route).collect();
+        if let Some(at) = shown {
+            chat_pane::within(s, id, |s| crate::over::nav::leave(s, &at));
+        }
         chat_pane::remove(s, id);
+        chat_pane::within(s, s.chats.active(), |s| tabs.iter().for_each(|at| crate::kinds::of(at).closed(s, at)));
         crate::over::layout::touched();
     }
 }

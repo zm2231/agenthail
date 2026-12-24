@@ -5,20 +5,8 @@ use crate::App;
 use crate::over;
 use crate::over::nav;
 
-pub fn home(s: &mut App, _: &mut Tx) {
-    nav::go(s, Route::home());
-}
-
 pub fn jump(s: &mut App, tx: &mut Tx) {
     over::open_jump(s, tx);
-}
-
-pub fn chats(s: &mut App, _: &mut Tx) {
-    nav::go(s, over::sessions::route());
-}
-
-pub fn apps(s: &mut App, _: &mut Tx) {
-    nav::go(s, Route::apps());
 }
 
 pub fn project(s: &mut App, key: &str) {

@@ -164,7 +164,7 @@ pub fn key(s: &mut App, ev: &KeyEvent) -> Option<bool> {
         load(s, true);
         return Some(true);
     }
-    if crate::ui::keys::pressed(crate::ui::keys::Act::GoToSession, ev) {
+    if crate::ui::keys::pressed("goToSession", ev) {
         close(s);
         return None;
     }

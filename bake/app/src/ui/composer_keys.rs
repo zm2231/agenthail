@@ -6,6 +6,7 @@ use rune::{Chord, Key, KeyEvent, Mods, Tx};
 use serde_json::{Value, json};
 
 use crate::App;
+use crate::commands::{self, Command, Run};
 use crate::over::search;
 
 #[cfg(target_os = "macos")]
@@ -30,18 +31,6 @@ pub enum Edit {
     Stash,
     SearchHistory,
 }
-
-pub const COMPOSER: [(Edit, &str); 9] = [
-    (Edit::Newline, "composerNewline"),
-    (Edit::DeleteToLineStart, "composerDeleteToLineStart"),
-    (Edit::DeleteWordBackward, "composerDeleteWordBackward"),
-    (Edit::Paste, "composerPaste"),
-    (Edit::SendNow, "composerSendNow"),
-    (Edit::CycleMode, "composerCycleMode"),
-    (Edit::Interrupt, "composerInterrupt"),
-    (Edit::Stash, "composerStash"),
-    (Edit::SearchHistory, "composerSearchHistory"),
-];
 
 #[derive(Default)]
 pub struct State {
@@ -83,15 +72,22 @@ impl State {
     }
 }
 
-pub fn find(matches: impl Fn(&Chord) -> bool) -> Option<Edit> {
-    COMPOSER.iter().find(|(_, id)| super::bindings::chord(id).is_some_and(|c| matches(&c))).map(|(edit, _)| *edit)
+/// The command these keys run, of those that work on the message being typed.
+pub fn find(matches: impl Fn(&Chord) -> bool) -> Option<&'static Command> {
+    super::keys::first(commands::all().iter().copied().filter(|c| matches!(c.run, Run::Message(_))), matches)
 }
 
 pub fn key(s: &mut App, x: &Session, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if super::keys::in_field(s, ev, tx) {
         return true;
     }
-    let Some(edit) = find(|c| c.matches_tx(ev, tx)) else { return false };
+    match find(|c| c.matches_tx(ev, tx)).map(|c| c.run) {
+        Some(Run::Message(run)) => run(s, x, tx),
+        _ => false,
+    }
+}
+
+pub fn run(s: &mut App, x: &Session, edit: Edit, tx: &mut Tx) -> bool {
     if edit != Edit::Interrupt {
         s.complete.keys.escaped = None;
     }
@@ -182,25 +178,25 @@ mod tests {
 
     use super::*;
 
-    fn press(key: Key, mods: Mods) -> Option<Edit> {
+    fn press(key: Key, mods: Mods) -> Option<&'static str> {
         let ev = KeyEvent { key, mods };
-        find(|c| c.matches_on(&ev, KeyPlatform::Mac))
+        find(|c| c.matches_on(&ev, KeyPlatform::Mac)).map(|c| c.id)
     }
 
     const CTRL: Mods = Mods { shift: false, cmd: false, alt: false, ctrl: true, logo: false };
 
     #[test]
     fn the_composer_takes_the_mac_apps_control_keys() {
-        assert_eq!(press(Key::Text("j".into()), CTRL), Some(Edit::Newline));
-        assert_eq!(press(Key::Text("u".into()), CTRL), Some(Edit::DeleteToLineStart));
-        assert_eq!(press(Key::Text("w".into()), CTRL), Some(Edit::DeleteWordBackward));
-        assert_eq!(press(Key::Text("v".into()), CTRL), Some(Edit::Paste));
-        assert_eq!(press(Key::Enter, CTRL), Some(Edit::SendNow));
-        assert_eq!(press(Key::Tab, Mods { shift: true, ..Mods::default() }), Some(Edit::CycleMode));
-        assert_eq!(press(Key::Escape, Mods::default()), Some(Edit::Interrupt));
-        assert_eq!(press(Key::Text("s".into()), CTRL), Some(Edit::Stash));
-        assert_eq!(press(Key::Text("r".into()), CTRL), Some(Edit::SearchHistory));
-        assert_eq!(press(Key::Command('r'), CTRL), Some(Edit::SearchHistory));
+        assert_eq!(press(Key::Text("j".into()), CTRL), Some("composerNewline"));
+        assert_eq!(press(Key::Text("u".into()), CTRL), Some("composerDeleteToLineStart"));
+        assert_eq!(press(Key::Text("w".into()), CTRL), Some("composerDeleteWordBackward"));
+        assert_eq!(press(Key::Text("v".into()), CTRL), Some("composerPaste"));
+        assert_eq!(press(Key::Enter, CTRL), Some("composerSendNow"));
+        assert_eq!(press(Key::Tab, Mods { shift: true, ..Mods::default() }), Some("composerCycleMode"));
+        assert_eq!(press(Key::Escape, Mods::default()), Some("composerInterrupt"));
+        assert_eq!(press(Key::Text("s".into()), CTRL), Some("composerStash"));
+        assert_eq!(press(Key::Text("r".into()), CTRL), Some("composerSearchHistory"));
+        assert_eq!(press(Key::Command('r'), CTRL), Some("composerSearchHistory"));
     }
 
     #[test]

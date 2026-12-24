@@ -1,12 +1,13 @@
 use agenthail_ui::nav::SlotId;
 
-use super::*;
+use super::Feature;
+use crate::kinds::*;
 use crate::over::nav::entry_of;
 use crate::shell::beside::Web;
 
 pub struct AppPage;
 
-pub const KIND: &dyn Kind = &AppPage;
+pub const FEATURE: Feature = Feature { pages: &[&AppPage], ..Feature::NONE };
 
 pub(super) const MARK: Mark = Mark::Glyph(Glyph(&rune_theme_opencode::icons::EXTENSIONS));
 

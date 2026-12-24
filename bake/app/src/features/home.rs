@@ -1,12 +1,32 @@
-use super::*;
+use super::Feature;
+use crate::kinds::*;
+use crate::over::nav;
+use crate::commands::Command;
 
 pub struct Home;
 
-pub const KIND: &dyn Kind = &Home;
+pub const FEATURE: Feature = Feature { pages: &[&Home], commands: COMMANDS, ..Feature::NONE };
+
+const COMMANDS: &[Command] = &[
+    Command::new("goHome", "Home", |s, _| {
+        nav::go(s, Route::home());
+        true
+    })
+    .fixed_keys("shift+mod+n"),
+    Command::new("nextNeed", "Next chat that needs you", |s, tx| {
+        crate::over::next_need(s, tx);
+        true
+    })
+    .fixed_keys("mod+j"),
+];
 
 impl Kind for Home {
     fn name(&self) -> &'static str {
         agenthail_ui::nav::HOME
+    }
+
+    fn listed(&self, _: &App) -> Option<Listed> {
+        Some(Listed { place: 0, icon: &agenthail_ui::icons::HOME, words: "Home", hint: hint("goHome"), working: false })
     }
 
     fn title(&self, _: &App, _: &Route) -> String {

@@ -1,11 +1,12 @@
 use agenthail_ui::nav::WorkKey;
 use rune::Key;
 
-use super::*;
+use super::Feature;
+use crate::kinds::*;
 
 pub struct Work;
 
-pub const KIND: &dyn Kind = &Work;
+pub const FEATURE: Feature = Feature { pages: &[&Work], ..Feature::NONE };
 
 fn item(at: &Route) -> Option<WorkKey> {
     at.work_key()

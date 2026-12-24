@@ -130,7 +130,7 @@ pub struct Windows {
     look: u64,
     owners: [Option<Id>; KINDS.len()],
     focused: Id,
-    acts: Vec<(Id, super::keys::Act)>,
+    acts: Vec<(Id, &'static str)>,
     unasked: bool,
 }
 
@@ -396,11 +396,11 @@ pub fn note_focus(s: &mut App, id: Id, focused: bool) {
     }
 }
 
-pub fn menu_act(s: &mut App, act: super::keys::Act, tx: &mut Tx) {
+pub fn menu_act(s: &mut App, act: &'static str, tx: &mut Tx) {
     crate::over::layout::touched();
     let w = s.windows.focused;
     if w == s.windows.current || !exists(s, w) {
-        super::keys::run(s, act, tx);
+        crate::commands::run(s, act, tx);
     } else {
         s.windows.acts.push((w, act));
     }
@@ -414,7 +414,7 @@ fn run_acts(s: &mut App, tx: &mut Tx) -> bool {
     let (mine, rest) = std::mem::take(&mut s.windows.acts).into_iter().partition(|(o, _)| *o == w);
     s.windows.acts = rest;
     for (_, act) in mine {
-        super::keys::run(s, act, tx);
+        crate::commands::run(s, act, tx);
     }
     true
 }
@@ -687,6 +687,11 @@ fn chats_in(panes: &super::chat_pane::Chats) -> impl Iterator<Item = &str> {
 /// Every window's panes, the current window first.
 fn on_screen(s: &App) -> impl Iterator<Item = (Id, &super::chat_pane::Chats)> {
     std::iter::once((s.windows.current, &s.chats)).chain(s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current).map(|(id, l)| (*id, &l.chats)))
+}
+
+/// The chats in view, in any window.
+pub fn drawn_sessions(s: &App) -> Vec<String> {
+    on_screen(s).flat_map(|(_, panes)| panes.iter().filter(|p| !panes.covered(p.id))).filter_map(|p| session_of(&p.nav)).map(str::to_string).collect()
 }
 
 pub fn shown_sessions(s: &App) -> Vec<String> {

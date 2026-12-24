@@ -1,5 +1,4 @@
 use agenthail_ui::nav::{Event, Link, Panel, Route, State, Want};
-use feed::search::Command;
 use rune::Tx;
 
 use crate::{App, Bg};
@@ -34,7 +33,7 @@ pub fn on_open_url(s: &mut App, url: &str, tx: &mut Tx) {
 fn follow(s: &mut App, link: Link, tx: &mut Tx) {
     match link {
         Link::Route(at) if at.is(agenthail_ui::nav::NEW) => match at.new_chat_project() {
-            None => crate::over::search::run(s, Command::NewSession, tx),
+            None => crate::ui::new_session::open_here(s, tx),
             Some(key) => {
                 let prefill = crate::ui::new_session::project_prefill(s, key);
                 crate::ui::new_session::open(s, prefill, tx);

@@ -594,7 +594,7 @@ fn project_menu(s: &App, key: &str, at: Option<PointerPress>, layer: &mut Vec<El
     let decisions = !p.archived && s.ov.d.project(key).is_some();
     if decisions {
         let key = key.to_string();
-        m = m.item(MenuItem::new("Open Decisions").shortcut("⌘⇧D").key("project-open-decisions").on_select(move |s: &mut App| {
+        m = m.item(MenuItem::new("Open Decisions").shortcut(crate::commands::shown_keys("showDecisions").unwrap_or_default()).key("project-open-decisions").on_select(move |s: &mut App| {
             s.ov.projects.menu = None;
             crate::over::nav::go(s, agenthail_ui::nav::Route::project_view(key.clone(), agenthail_ui::nav::ProjectView::Decisions));
         }));

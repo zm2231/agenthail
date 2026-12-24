@@ -88,7 +88,7 @@ fn shown_route(tab: &Tab) -> Option<&Route> {
     }
 }
 
-fn saved_route(tab: &Tab) -> Route {
+pub fn saved_route(tab: &Tab) -> Route {
     match tab {
         Tab::Showing { route, .. } | Tab::Gone { route, .. } => route.clone(),
         Tab::Resolving { want, .. } => want.route(),
@@ -367,7 +367,7 @@ pub fn drop_tab(s: &mut App, id: TabId) {
         let pane = s.chat().id;
         crate::shell::splits::close(s, pane);
     } else {
-        crate::over::nav::send(s, Event::CloseTab(i));
+        crate::over::nav::close_tab(s, i);
     }
 }
 
@@ -378,13 +378,11 @@ fn shut(s: &mut App, id: TabId) -> Option<(Route, String)> {
     let kind = kinds::of(&route);
     let alone = s.chat().nav.tabs().len() == 1;
     if alone && crate::shell::splits::on(s) {
-        kind.closed(s, &route);
         let pane = s.chat().id;
         crate::shell::splits::close(s, pane);
         return None;
     }
-    crate::over::nav::send(s, Event::CloseTab(i));
-    kind.closed(s, &route);
+    crate::over::nav::close_tab(s, i);
     (kind.reopens() && !(alone && route == Route::home())).then_some((route, title))
 }
 

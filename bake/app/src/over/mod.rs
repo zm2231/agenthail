@@ -546,7 +546,7 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     {
         return done;
     }
-    if crate::ui::keys::is(crate::ui::keys::Act::GoToSession, ev, tx) {
+    if crate::ui::keys::is("goToSession", ev, tx) {
         if s.ov.jump.is_some() && shows(s, Kind::Jump) {
             s.ov.jump = None;
         } else {
@@ -570,21 +570,6 @@ pub fn project_slot(ev: &KeyEvent) -> Option<u8> {
 
 fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::ui::keys::on_key(s, ev, tx) {
-        return true;
-    }
-    if ev.is_command('s') && ev.mods.shift {
-        nav::go(s, sessions::route());
-        return true;
-    }
-    if ev.is_command('e') && ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl {
-        return open_decisions(s);
-    }
-    if ev.is_command('j') {
-        next_need(s, tx);
-        return true;
-    }
-    if ev.is_command('n') && ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl {
-        nav::go(s, Route::home());
         return true;
     }
     if let Some(slot) = project_slot(ev) {

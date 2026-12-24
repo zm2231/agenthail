@@ -90,7 +90,6 @@ struct Head {
     hint: Option<String>,
     working: bool,
     on: bool,
-    pick: fn(&mut App, &mut Tx),
     route: Option<Route>,
 }
 
@@ -102,30 +101,23 @@ fn head_part<'a>(h: Head, k: &'a Kit) -> Part<'a> {
             Some(words) if form::touch() => r.child(hint_if_it_fits(h.words, words, h.on, mark, k)),
             words => r.child(label(h.words, h.on, k)).children(mark).children(words.as_ref().map(|words| hint(words, k))),
         };
-        let pick = h.pick;
-        let r = r.on_press(move |s: &mut App, tx: &mut Tx| pick(s, tx));
         match h.route.clone() {
-            Some(route) => opens_tabs(r, route),
-            None => r,
+            Some(route) => {
+                let to = route.clone();
+                opens_tabs(r.on_press(move |s: &mut App| crate::over::nav::go(s, to.clone())), route)
+            }
+            None => r.on_press(go::jump),
         }
     })
 }
 
-fn home_keys() -> Option<String> {
-    if form::touch() {
-        return None;
-    }
-    crate::ui::bindings::read(|sc| sc.command_on(feed::shortcuts::NOW)).is_none().then(|| "⌘⇧N".to_string())
-}
-
 fn heads<'a>(s: &'a App, k: &'a Kit) -> Vec<Part<'a>> {
-    let working = s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None));
-    let mut out = vec![
-        head_part(Head { id: "jump", words: "Jump to", glyph: &icons::MAGNIFYING_GLASS, hint: (!form::touch()).then(|| "⌘K".into()), working: false, on: false, pick: go::jump, route: None }, k),
-        head_part(Head { id: "home", words: "Home", glyph: &agenthail_ui::icons::HOME, hint: home_keys(), working: false, on: s.route() == Some(&Route::home()), pick: go::home, route: Some(Route::home()) }, k),
-        head_part(Head { id: "chats", words: "Chats", glyph: &agenthail_ui::icons::MESSAGE, hint: if working > 0 { Some(format!("{working} working")) } else { (!form::touch()).then(|| "⇧⌘S".into()) }, working: working > 0, on: s.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS)), pick: go::chats, route: Some(crate::over::sessions::route()) }, k),
-        head_part(Head { id: "apps", words: "Apps", glyph: &icons::EXTENSIONS, hint: None, working: false, on: s.route() == Some(&Route::apps()), pick: go::apps, route: Some(Route::apps()) }, k),
-    ];
+    let jump = Head { id: "jump", words: "Jump to", glyph: &icons::MAGNIFYING_GLASS, hint: crate::kinds::hint("goToSession"), working: false, on: false, route: None };
+    let pages = crate::kinds::listed(s).into_iter().map(|(kind, at)| {
+        let route = Route::at(kind.name(), Vec::new());
+        Head { id: kind.name(), words: at.words, glyph: at.icon, hint: at.hint, working: at.working, on: s.route() == Some(&route), route: Some(route) }
+    });
+    let mut out: Vec<Part> = std::iter::once(jump).chain(pages).map(|h| head_part(h, k)).collect();
     for entry in crate::over::extensions::pinned(s) {
         let id = format!("pin-{}", entry.id());
         let on = s.route().and_then(|at| at.page()).is_some_and(|slot| crate::over::nav::entry_of(&slot) == entry.id());

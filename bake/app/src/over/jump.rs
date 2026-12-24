@@ -3,7 +3,7 @@ use rune::{Color, El, Icon, Key, KeyEvent, ScrollSpec, TextStyle, Tx, TxHandler,
 use rune_theme_opencode::icons;
 
 use feed::catalog::Session;
-use feed::search::{Command, Selected, commands, commands_lead, one_line};
+use feed::search::{named, named_first, one_line};
 use feed::worksearch::Found;
 
 use agenthail_ui::icons as ah;
@@ -12,6 +12,7 @@ use crate::over::ui::{self, BODY, CAPTION, META};
 use agenthail_ui::{form, theme};
 use crate::over::{Target, WorkKey, open_target};
 use crate::App;
+use crate::commands::{self, Command};
 
 #[derive(Clone, Debug)]
 pub enum Pick {
@@ -19,7 +20,7 @@ pub enum Pick {
     Found(WorkKey),
     Codex(Box<Session>),
     Listed(Box<Session>),
-    Command(Command),
+    Command(&'static Command),
 }
 
 enum Look {
@@ -36,32 +37,16 @@ struct Entry {
     pick: Option<Pick>,
 }
 
-fn command_icon(c: Command) -> &'static Icon {
-    match c {
-        Command::NewSession => &icons::PLUS,
-        Command::Stop => &ah::STOP,
-        Command::Rename => &ah::PENCIL,
-        Command::Window => &ah::LAYERS,
-        Command::Inspector => &ah::PANEL_RIGHT,
-        Command::Refresh => &ah::ROTATE,
-        Command::Restart => &ah::ROTATE_CW,
-        Command::Activity => &ah::ACTIVITY,
-    }
-}
-
 fn entries(s: &App) -> Vec<Entry> {
     let q = query(s);
     let hits = s.ov.d.jump(q, &s.ov.needs, &s.ov.hands_on, s.ov.own() == feed::decisions::Own::Heard).into_iter().map(|h| Entry { group: h.group, title: h.title, status: h.status, badge: h.badge, look: Look::Avatar(h.avatar), pick: Some(Pick::Target(h.target)) });
-    let selected = search::selected(s);
-    let title = selected.as_deref().map(|id| search::selected_title(s, id)).unwrap_or_default();
-    let current = selected.as_deref().map(|id| Selected { title: &title, can_stop: search::can_stop(s, id) });
-    let panel = crate::over::panel::shown(s).map(|_| crate::over::panel::is_open(s));
-    let mut rows = commands(q, current, panel);
-    if form::touch() {
-        rows.retain(|r| !matches!(r.command, Command::Window | Command::Restart));
-    }
-    let lead = commands_lead(q, &rows);
-    let cmds = rows.into_iter().map(|c| Entry { group: "Commands", title: c.title, status: String::new(), badge: if form::touch() { String::new() } else { c.shortcut.to_string() }, look: Look::Icon(command_icon(c.command)), pick: Some(Pick::Command(c.command)) });
+    let rows = commands::all().iter().filter_map(|c| {
+        let row = c.row?;
+        Some(((row.title)(s)?, (*c, row.icon)))
+    });
+    let rows = named(q, rows.collect());
+    let lead = named_first(q, &rows);
+    let cmds = rows.into_iter().map(|(title, (c, icon))| Entry { group: "Commands", title, status: String::new(), badge: crate::kinds::hint(c.id).unwrap_or_default(), look: Look::Icon(icon), pick: Some(Pick::Command(c)) });
     let mut out: Vec<Entry> = if lead { cmds.chain(hits).collect() } else { hits.chain(cmds).collect() };
     work_found(s, &mut out, lead);
     sessions_found(s, &mut out, lead);
@@ -242,7 +227,10 @@ fn run(s: &mut App, pick: Pick, tx: &mut Tx) {
         Pick::Found(key) => crate::over::worksearch::open(s, &key),
         Pick::Codex(x) => search::open_pinned(s, *x),
         Pick::Listed(x) => search::open_read(s, *x),
-        Pick::Command(c) => search::run(s, c, tx),
+        Pick::Command(c) => {
+            crate::over::close_palette(s);
+            commands::run(s, c.id, tx);
+        }
     }
 }
 

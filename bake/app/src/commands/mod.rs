@@ -1,0 +1,178 @@
+//! Everything a person can tell the app to do. A feature lists its commands, each written once: its name, its keys, where
+//! it's offered and what it does. Settings, the menu bar, Jump to and the keyboard all read them from here.
+mod shortcuts;
+
+use std::sync::LazyLock;
+
+use feed::catalog::Session;
+use rune::{Icon, Tx};
+
+pub use shortcuts::Shortcuts;
+
+use crate::App;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Group {
+    Sessions,
+    View,
+    Composer,
+}
+
+impl Group {
+    pub const ALL: [Group; 3] = [Group::Sessions, Group::View, Group::Composer];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Group::Sessions => "Chats",
+            Group::View => "View",
+            Group::Composer => "Message box",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keys {
+    None,
+    /// Until the person chooses others in Settings.
+    Usual(&'static str),
+    Fixed(&'static str),
+}
+
+impl Keys {
+    pub fn spec(self) -> Option<&'static str> {
+        match self {
+            Keys::None => None,
+            Keys::Usual(spec) | Keys::Fixed(spec) => Some(spec),
+        }
+    }
+}
+
+/// Whether the command did something, so the key that ran it goes no further.
+#[derive(Clone, Copy)]
+pub enum Run {
+    App(fn(&mut App, &mut Tx) -> bool),
+    /// Only while typing a message, with the chat it's for.
+    Message(fn(&mut App, &Session, &mut Tx) -> bool),
+}
+
+/// Its item in the menu bar.
+#[derive(Clone, Copy)]
+pub struct Menu {
+    pub of: &'static str,
+    pub title: &'static str,
+    /// Another title, while this holds.
+    pub or: Option<(fn(&App) -> bool, &'static str)>,
+    pub enabled: Option<fn(&App) -> bool>,
+    pub checked: Option<fn(&App) -> bool>,
+}
+
+/// Its row in Jump to.
+#[derive(Clone, Copy)]
+pub struct Row {
+    pub icon: &'static Icon,
+    /// What it's called now, or nothing while it doesn't apply.
+    pub title: fn(&App) -> Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Command {
+    /// Saved shortcuts are kept by this, so it can't change.
+    pub id: &'static str,
+    pub title: &'static str,
+    pub keys: Keys,
+    /// Where Settings lists it. Without one it isn't listed.
+    pub group: Option<Group>,
+    pub menu: Option<Menu>,
+    pub row: Option<Row>,
+    /// Its keys also work while typing a message.
+    pub while_typing: bool,
+    /// Ahead of other features' commands wherever they're listed.
+    pub first: bool,
+    pub run: Run,
+}
+
+impl std::fmt::Debug for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str(self.id)
+    }
+}
+
+impl PartialEq for Command {
+    fn eq(&self, other: &Command) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Menu {
+    pub const fn new(of: &'static str, title: &'static str) -> Menu {
+        Menu { of, title, or: None, enabled: None, checked: None }
+    }
+}
+
+impl Command {
+    pub const fn new(id: &'static str, title: &'static str, run: fn(&mut App, &mut Tx) -> bool) -> Command {
+        Command { id, title, keys: Keys::None, group: None, menu: None, row: None, while_typing: false, first: false, run: Run::App(run) }
+    }
+
+    /// One that works on the message being typed.
+    pub const fn message(id: &'static str, title: &'static str, spec: &'static str, run: fn(&mut App, &Session, &mut Tx) -> bool) -> Command {
+        Command { id, title, keys: Keys::Usual(spec), group: Some(Group::Composer), menu: None, row: None, while_typing: true, first: false, run: Run::Message(run) }
+    }
+
+    pub const fn keys(self, spec: &'static str) -> Command {
+        Command { keys: Keys::Usual(spec), ..self }
+    }
+
+    pub const fn fixed_keys(self, spec: &'static str) -> Command {
+        Command { keys: Keys::Fixed(spec), ..self }
+    }
+
+    pub const fn group(self, group: Group) -> Command {
+        Command { group: Some(group), ..self }
+    }
+
+    pub const fn first(self) -> Command {
+        Command { first: true, ..self }
+    }
+
+    pub const fn while_typing(self) -> Command {
+        Command { while_typing: true, ..self }
+    }
+
+    pub const fn menu(self, of: &'static str, title: &'static str) -> Command {
+        Command { menu: Some(Menu::new(of, title)), ..self }
+    }
+
+    pub const fn full_menu(self, menu: Menu) -> Command {
+        Command { menu: Some(menu), ..self }
+    }
+
+    pub const fn row(self, icon: &'static Icon, title: fn(&App) -> Option<String>) -> Command {
+        Command { row: Some(Row { icon, title }), ..self }
+    }
+}
+
+pub fn all() -> &'static [&'static Command] {
+    static ALL: LazyLock<Vec<&'static Command>> = LazyLock::new(|| {
+        let mut all: Vec<_> = crate::features::all().iter().flat_map(|f| f.commands).collect();
+        all.sort_by_key(|c| !c.first);
+        all
+    });
+    &ALL
+}
+
+pub fn command(id: &str) -> Option<&'static Command> {
+    all().iter().find(|c| c.id == id).copied()
+}
+
+pub fn run(s: &mut App, id: &str, tx: &mut Tx) -> bool {
+    match command(id).map(|c| c.run) {
+        Some(Run::App(run)) => run(s, tx),
+        Some(Run::Message(_)) | None => false,
+    }
+}
+
+/// The keys that run a command now, as they're shown.
+pub fn shown_keys(id: &str) -> Option<String> {
+    crate::ui::bindings::shortcut(id).map(|keys| crate::ui::bindings::keycaps(&keys))
+}

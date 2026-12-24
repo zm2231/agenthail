@@ -174,7 +174,7 @@ fn the_lead_pill_on_a_two_line_row_lines_up_with_the_rows_icons() {
     let dir = Dir::new("polish-two-line-pill");
     let mut rt = super::lead_chat::lead_chat(&dir, json!({"name": "Coordinator", "display": {"kind": "waiting", "label": "Waiting on w2"}}), false, (1440.0, 900.0));
     rt.update(|s, tx| {
-        crate::shell::go::chats(s, tx);
+        crate::commands::run(s, "showChats", tx);
         let ids = ["lead", "w1", "w2", "w3"];
         let view = serde_json::from_value(json!({
             "projects": [{"id": "p1", "name": "Alpha", "counts": {"families": 4, "sessions": 4}, "collapsedFamilyIds": ids}],

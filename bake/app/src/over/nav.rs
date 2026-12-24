@@ -88,6 +88,12 @@ pub fn keep_listed(s: &mut App, id: &str) {
     }
 }
 
+pub fn close_tab(s: &mut App, i: usize) {
+    let Some(at) = s.chat().nav.tabs().get(i).map(crate::ui::tabs::saved_route) else { return };
+    send(s, Event::CloseTab(i));
+    kinds::of(&at).closed(s, &at);
+}
+
 pub fn send(s: &mut App, ev: Event) {
     let (was, back) = (s.route().cloned(), matches!(ev, Event::Back));
     if let Event::Go(at) | Event::Replace(at) | Event::NewTab(at) | Event::OpenBehind(at) = &ev
@@ -207,7 +213,7 @@ fn left_overlays(s: &mut App) {
     }
 }
 
-fn leave(s: &mut App, route: &Route) {
+pub fn leave(s: &mut App, route: &Route) {
     left_overlays(s);
     kinds::of(route).leave(s, route);
 }

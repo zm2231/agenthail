@@ -1,11 +1,12 @@
 use std::collections::{HashMap, HashSet};
 
-use feed::shortcuts::{ANY_APP, ANY_APP_ID, COMMANDS, Group, Shortcuts};
+use feed::shortcuts::{ANY_APP, ANY_APP_ID};
 use rune::{El, Shortcut, ShortcutError, Tx, col, el, row, text};
 use rune_kit::{ControlSize, Kit, ShortcutRecorder, ShortcutRecorderState, shortcut_error_message};
 
 use super::Prefs;
 use super::parts::{self, line, section};
+use crate::commands::{self, Group, Run, Shortcuts};
 use crate::ui::bindings;
 
 #[derive(Default)]
@@ -126,7 +127,7 @@ fn follow(state: &mut ShortcutRecorderState, stored: Option<Shortcut>) -> bool {
 fn sync_rows(s: &mut Prefs) {
     crate::hotkey::sync();
     let mut all = follow(&mut s.keyboard.any_app, bindings::any_app());
-    for c in COMMANDS {
+    for c in commands::all().iter().filter(|c| c.group.is_some()) {
         all &= follow(s.keyboard.rows.entry(c.id).or_default(), bindings::shortcut(c.id));
     }
     if all {
@@ -139,7 +140,7 @@ fn row_state<'a>(s: &'a mut Prefs, id: &'static str) -> &'a mut ShortcutRecorder
 }
 
 fn composer(id: &str) -> bool {
-    feed::shortcuts::command(id).is_some_and(|c| c.group == Group::Composer && id != "stop")
+    commands::command(id).is_some_and(|c| matches!(c.run, Run::Message(_)))
 }
 
 fn propose(id: &'static str, next: Option<&Shortcut>) -> Result<(), ShortcutError> {
@@ -266,7 +267,7 @@ fn command_row(s: &Prefs, id: &'static str, title: &str, k: &Kit) -> El {
 pub fn page(s: &Prefs, k: &Kit) -> El {
     let mut out = parts::page().child(any_app_row(s, k));
     for group in Group::ALL {
-        let rows = COMMANDS.iter().filter(|c| c.group == group).map(|c| command_row(s, c.id, c.title, k)).collect();
+        let rows = commands::all().iter().filter(|c| c.group == Some(group)).map(|c| command_row(s, c.id, c.title, k)).collect();
         out = out.child(section(group.title(), rows, None, k));
     }
     let restore = parts::button("Restore defaults")

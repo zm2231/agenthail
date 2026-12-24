@@ -1,13 +1,38 @@
-use super::*;
+use super::Feature;
+use crate::kinds::*;
+use crate::over::nav;
+use crate::commands::{Command, Group};
 use crate::over::listing;
 
 pub struct Chats;
 
-pub const KIND: &dyn Kind = &Chats;
+pub const FEATURE: Feature = Feature { pages: &[&Chats], commands: COMMANDS, ..Feature::NONE };
+
+const COMMANDS: &[Command] = &[
+    Command::new("showChats", "Chats", |s, _| {
+        nav::go(s, Route::chats());
+        true
+    })
+    .fixed_keys("shift+mod+s"),
+    Command::new("findSession", "Find chat", |s, tx| {
+        crate::over::sessions::open(s, |list| list.query.focused = true);
+        s.chat_mut().composer.focused = false;
+        tx.focus(s.chat().key("sessions-search"), false);
+        true
+    })
+    .keys("mod+f")
+    .group(Group::Sessions),
+];
 
 impl Kind for Chats {
     fn name(&self) -> &'static str {
         agenthail_ui::nav::CHATS
+    }
+
+    fn listed(&self, s: &App) -> Option<Listed> {
+        let working = s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None));
+        let hint = if working > 0 { Some(format!("{working} working")) } else { hint("showChats") };
+        Some(Listed { place: 1, icon: &agenthail_ui::icons::MESSAGE, words: "Chats", hint, working: working > 0 })
     }
 
     fn title(&self, _: &App, _: &Route) -> String {

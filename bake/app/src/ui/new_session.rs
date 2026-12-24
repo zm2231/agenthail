@@ -538,6 +538,13 @@ pub fn reached(s: &mut App) {
     }
 }
 
+/// Opens the form for the chat or project on show.
+pub fn open_here(s: &mut App, tx: &mut Tx) {
+    crate::over::close_palette(s);
+    let prefill = prefill_for(s);
+    open(s, prefill, tx);
+}
+
 pub fn cancel(s: &mut App) {
     if form::touch() { go_back(s) } else { close(s) }
 }
@@ -613,7 +620,7 @@ fn close_hidden_forms(s: &mut App) {
     let active = s.chat().nav.ids()[s.chat().nav.active()];
     for id in form_tabs(s).into_iter().filter(|id| *id != active) {
         if let Some(i) = s.chat().nav.index_of(id) {
-            crate::over::nav::send(s, agenthail_ui::nav::Event::CloseTab(i));
+            crate::over::nav::close_tab(s, i);
         }
     }
 }

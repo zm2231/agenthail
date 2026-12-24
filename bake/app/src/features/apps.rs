@@ -1,12 +1,17 @@
-use super::*;
+use super::Feature;
+use crate::kinds::*;
 
 pub struct Apps;
 
-pub const KIND: &dyn Kind = &Apps;
+pub const FEATURE: Feature = Feature { pages: &[&Apps], ..Feature::NONE };
 
 impl Kind for Apps {
     fn name(&self) -> &'static str {
         agenthail_ui::nav::APPS
+    }
+
+    fn listed(&self, _: &App) -> Option<Listed> {
+        Some(Listed { place: 2, icon: &rune_theme_opencode::icons::EXTENSIONS, words: "Apps", hint: None, working: false })
     }
 
     fn title(&self, _: &App, _: &Route) -> String {
@@ -14,7 +19,7 @@ impl Kind for Apps {
     }
 
     fn mark(&self, _: &App, _: &Route) -> Mark {
-        app_page::MARK
+        super::app_page::MARK
     }
 
     fn draw(&self, s: &App, cx: &mut Cx<App>, _: &Route, d: &mut Drawing) -> El {

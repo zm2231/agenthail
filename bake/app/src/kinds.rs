@@ -1,13 +1,13 @@
-//! Every kind of page a pane can show, each defined once in its own file. Tabs, panes, the sidebar and navigation ask a
-//! page these questions and never which kind it is. To add one, put a file here with a `KIND`: the build finds it.
-include!(concat!(env!("OUT_DIR"), "/kinds.rs"));
+//! Every kind of page a pane can show, each defined once, by the feature it belongs to. Tabs, panes, the sidebar and navigation ask a
+//! page these questions and never which kind it is. To add one, list it in a feature.
+use std::sync::LazyLock;
 
-use agenthail_ui::nav::Route;
-use rune::{Cx, El, Icon, KeyEvent, Tx};
+pub use agenthail_ui::nav::Route;
+pub use rune::{Cx, El, Icon, KeyEvent, Tx};
 use rune_kit::KitTheme;
 
-use crate::App;
-use crate::shell::beside::Under;
+pub use crate::App;
+pub use crate::shell::beside::Under;
 
 /// What a tab shows before its title.
 #[derive(Clone, Hash)]
@@ -34,6 +34,22 @@ pub enum Status {
     Quiet,
     Working,
     NeedsYou,
+}
+
+/// A page's row at the top of the sidebar.
+pub struct Listed {
+    /// Lower comes first.
+    pub place: u8,
+    pub icon: &'static Icon,
+    pub words: &'static str,
+    /// Said at the end of the row.
+    pub hint: Option<String>,
+    pub working: bool,
+}
+
+/// The keys that open a page, for the end of its row. A phone has none.
+pub fn hint(command: &str) -> Option<String> {
+    if agenthail_ui::form::touch() { None } else { crate::commands::shown_keys(command) }
 }
 
 /// What a page draws with.
@@ -85,6 +101,11 @@ pub trait Kind: Sync {
         self.project(s, at)
     }
 
+    /// Its row at the top of the sidebar, which opens the page with nothing more to its address.
+    fn listed(&self, _: &App) -> Option<Listed> {
+        None
+    }
+
     /// Whether every project is on this page, so all their work is read.
     fn shows_every_project(&self) -> bool {
         false
@@ -129,20 +150,28 @@ pub trait Kind: Sync {
         true
     }
 
-    /// A tab with it was closed, on show or not. On show, `leave` ran first.
+    /// A tab with it was closed and is gone, its pane too if it was the last. If it was on show, `leave` ran first.
     fn closed(&self, _: &mut App, _: &Route) {}
 }
 
 pub fn all() -> &'static [&'static dyn Kind] {
-    KINDS
+    static ALL: LazyLock<Vec<&'static dyn Kind>> = LazyLock::new(|| crate::features::all().iter().flat_map(|f| f.pages).copied().collect());
+    &ALL
+}
+
+/// The pages the sidebar lists, in order.
+pub fn listed(s: &App) -> Vec<(&'static dyn Kind, Listed)> {
+    let mut listed: Vec<_> = all().iter().filter_map(|k| Some((*k, k.listed(s)?))).collect();
+    listed.sort_by_key(|(_, at)| at.place);
+    listed
 }
 
 pub fn of(at: &Route) -> &'static dyn Kind {
-    KINDS.iter().find(|k| at.is(k.name())).copied().unwrap_or(&Missing)
+    all().iter().find(|k| at.is(k.name())).copied().unwrap_or(&Missing)
 }
 
 pub fn opens(at: &Route) -> bool {
-    KINDS.iter().any(|k| at.is(k.name()) && k.opens(at))
+    all().iter().any(|k| at.is(k.name()) && k.opens(at))
 }
 
 /// Stands in for a page whose kind isn't in this build.
@@ -158,7 +187,7 @@ impl Kind for Missing {
     }
 
     fn mark(&self, _: &App, _: &Route) -> Mark {
-        app_page::MARK
+        Mark::Glyph(Glyph(&rune_theme_opencode::icons::EXTENSIONS))
     }
 
     fn draw(&self, _: &App, cx: &mut Cx<App>, _: &Route, d: &mut Drawing) -> El {
