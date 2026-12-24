@@ -187,7 +187,9 @@ fn arrive(s: &mut App, route: &Route) {
             }
         }
         Route::Session { id } => chat_pane::on_page(s, |s| {
-            chat_pane::activate(s, s.chat().id);
+            if !s.windows.is_unasked() {
+                chat_pane::activate(s, s.chat().id);
+            }
             crate::select(s, id);
         }),
         Route::Work { key } => super::worksearch::reread(s, key),

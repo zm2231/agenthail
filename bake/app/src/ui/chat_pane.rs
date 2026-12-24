@@ -191,10 +191,7 @@ pub fn open(s: &mut App, chat: &str) -> Id {
     let id = s.chats.next;
     s.chats.next += 1;
     s.chats.panes.push(ChatPane::new(id, Some(chat.clone())));
-    within(s, id, |s| {
-        crate::select(s, &chat);
-        s.chat_mut().composer.focused = false;
-    });
+    within(s, id, |s| crate::select(s, &chat));
     id
 }
 
@@ -245,9 +242,13 @@ pub fn end_recall_of(s: &mut App, chat: &str, text: &str) {
     });
 }
 
+pub fn is_active(s: &App) -> bool {
+    s.chats.active == s.chat().id
+}
+
 /// Puts the cursor in this pane's message box if this is the active pane.
 pub fn take_cursor(s: &mut App) {
-    if s.chats.active == s.chat().id {
+    if is_active(s) {
         s.chat_mut().composer.focused = true;
     }
 }

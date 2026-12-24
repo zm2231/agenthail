@@ -133,11 +133,16 @@ pub struct Windows {
     owners: [Option<Id>; KINDS.len()],
     focused: Id,
     acts: Vec<(Id, super::keys::Act)>,
+    unasked: bool,
 }
 
 impl Windows {
     pub fn current(&self) -> Id {
         self.current
+    }
+
+    pub fn is_unasked(&self) -> bool {
+        self.unasked
     }
 
     pub fn focused(&self) -> Id {
@@ -353,6 +358,10 @@ pub fn close(s: &mut App, id: Id) {
     crate::over::layout::touched();
     let held: Vec<Kind> = KINDS.into_iter().filter(|k| owner(s, *k) == Some(id)).collect();
     for kind in held {
+        // It hangs from a button in the closed window.
+        if kind == Kind::RoleMenu {
+            drop_dialog(s, kind);
+        }
         let elsewhere = dialog_session(s, kind).map(|session| showing_other(s, &session));
         if let Some(None) = elsewhere {
             drop_dialog(s, kind);
@@ -472,6 +481,15 @@ pub fn rekeyed(s: &mut App, old: &str, new: &str) {
 
 pub fn holder(s: &App, holds: impl Fn(&Local) -> bool) -> Option<Id> {
     s.windows.stash.iter().find(|(id, l)| **id != s.windows.current && holds(l)).map(|(id, _)| *id)
+}
+
+/// Runs work that arrived by itself, such as a reply from the daemon. It may open a chat but never takes the cursor
+/// from the pane in use.
+pub fn unasked<T>(s: &mut App, f: impl FnOnce(&mut App) -> T) -> T {
+    let was = std::mem::replace(&mut s.windows.unasked, true);
+    let out = f(s);
+    s.windows.unasked = was;
+    out
 }
 
 pub fn within(s: &mut App, w: Id, f: impl FnOnce(&mut App)) {

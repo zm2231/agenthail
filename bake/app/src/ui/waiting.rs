@@ -714,7 +714,7 @@ pub(crate) fn waiting_card(s: &App, x: &Session, pick: fn(&OpenRequest) -> bool,
         body = body.child(request_body(s, request, Route::Session(x.id.clone()), busy, None, k));
     }
     body = body.child(row().w_full().flex_wrap().gap(8.0).pt(4.0).items_center().children(reply).children(dismiss).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));
-    card_shell(s, body, Route::Session(x.id.clone()), "waiting-card".into(), roomy, k)
+    card_shell(s, body, Route::Session(x.id.clone()), s.chat().key("waiting-card"), roomy, k)
 }
 
 fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, roomy: bool, k: &Kit) -> El {
@@ -750,7 +750,7 @@ fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, roomy: 
         let id = x.id.clone();
         Button::new("Dismiss").variant(ButtonVariant::Neutral).build(k).key("waiting-dismiss").on_press(move |s: &mut App| crate::over::inbox::dismiss_in_session(s, &id, None))
     });
-    card_shell(s, body.child(actions.children(dismiss).child(next)), Route::Session(x.id.clone()), "waiting-card".into(), roomy, k)
+    card_shell(s, body.child(actions.children(dismiss).child(next)), Route::Session(x.id.clone()), s.chat().key("waiting-card"), roomy, k)
 }
 
 pub(crate) fn card_shell(s: &App, body: El, route: Route, key: String, roomy: bool, k: &Kit) -> El {

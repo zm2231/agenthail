@@ -504,7 +504,7 @@ fn question_line(s: &App, x: &Session, k: &Kit) -> El {
         .hover(agenthail_ui::theme::hover())
         .child(icon(&icons::HAND, k.text_size(13.0)).color(agenthail_ui::theme::you()))
         .child(text(words).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::you()).truncate().min_w(0.0))
-        .on_press(move |s: &mut App| answer_in_panel(s, &id));
+        .on_press(super::chat_pane::act(s.chat().id, move |s, _| answer_in_panel(s, &id)));
     col().w_full().items_center().pb(space::S12).child(col().w_full().max_w(look::COLUMN).px(look::COLUMN_PAD - space::S8).child(line))
 }
 

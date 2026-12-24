@@ -13,8 +13,8 @@ fn side_by_side(s: &App, cx: &mut Cx<App>) -> El {
     let k = cx.kit();
     let half = |pane: &ChatPane| {
         crate::ui::chat_pane::draw(s, pane.id, || {
-            let id = s.selected().unwrap();
-            col().key(format!("half-{}", pane.id)).w(600.0).child(crate::ui::session::composer(s, crate::session(s, id).unwrap(), &k))
+            let x = s.selected().and_then(|id| crate::session(s, id));
+            col().key(format!("half-{}", pane.id)).w(600.0).children(x.map(|x| crate::ui::session::composer(s, x, &k)))
         })
     };
     row().w_full().h_full().items_end().children(s.chats.iter().map(half)).on_paste_content(crate::ui::paste::unfocused)
@@ -817,14 +817,17 @@ fn opening_a_chat_puts_the_cursor_in_it_not_in_the_pane_last_used() {
     assert_eq!((crate::unsent_text(&rt.state, "c"), said(&rt).1), ("new".into(), "right".into()));
 }
 
+fn waiting(id: &str) -> Session {
+    session(id, 0, json!({"capabilities": {"send": true, "attach": true, "respond": true}, "attention": {"kind": "request", "reason": "Run the migration"}, "waitingOn": {"kind": "approval", "id": "ask-1"}}))
+}
+
 #[test]
 fn answering_in_ones_own_words_keeps_the_cursor_when_the_other_chat_hears_back() {
     if !isolated("two_chats::answering_in_ones_own_words_keeps_the_cursor_when_the_other_chat_hears_back") {
         return;
     }
     let dir = Dir::new("two-chats-answer");
-    let waits = session(RIGHT, 0, json!({"capabilities": {"send": true, "attach": true, "respond": true}, "attention": {"kind": "request", "reason": "Run the migration"}, "waitingOn": {"kind": "approval", "id": "ask-1"}}));
-    let mut rt = drawn(&dir, vec![ready(LEFT), waits], conversations);
+    let mut rt = drawn(&dir, vec![ready(LEFT), waiting(RIGHT)], conversations);
     let approval: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-1", "kind": "approval", "tool": "Bash", "title": "Run the migration", "actions": [{"id": "allow", "title": "Allow"}, {"id": "reply", "title": "Reply…"}]})).unwrap();
     rt.update(|s, _| {
         s.requests.insert(RIGHT.into(), vec![approval]);
@@ -881,4 +884,93 @@ fn escape_once_in_each_copy_clears_neither() {
     key(&mut rt, Key::Escape);
     settle(&mut rt);
     assert_eq!(boxes(&rt), ["", ""], "twice in one still clears it");
+}
+
+#[test]
+fn the_waiting_line_opens_the_question_beside_its_own_chat() {
+    if !isolated("two_chats::the_waiting_line_opens_the_question_beside_its_own_chat") {
+        return;
+    }
+    let dir = Dir::new("two-chats-line");
+    let mut rt = drawn(&dir, vec![ready(LEFT), waiting(RIGHT)], conversations);
+    let question: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-1", "kind": "ask", "title": "Which one?", "questions": [{"question": "Which one?", "options": [{"id": "o0", "label": "This"}]}], "actions": [{"id": "o0", "title": "This"}]})).unwrap();
+    rt.update(|s, _| {
+        s.requests.insert(RIGHT.into(), vec![question]);
+    });
+    settle(&mut rt);
+    let (x, y) = rt.find("composer").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    letters(&mut rt, "left");
+    settle(&mut rt);
+    let line = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("question-line")).expect("the waiting line is drawn").rect;
+    assert!(line[0] > 600.0);
+    press_middle(&mut rt, line);
+    let chats: Vec<_> = rt.state.chats.iter().map(|p| p.composer_for.clone().unwrap()).collect();
+    assert_eq!((chats, rt.state.selected()), (vec![LEFT.to_string(), RIGHT.to_string()], Some(RIGHT)));
+    assert_eq!((said(&rt).0.as_str(), rt.state.tab.as_str()), ("left", crate::ui::panel_decisions::DECISIONS));
+}
+
+#[test]
+fn a_chat_that_opens_by_itself_leaves_the_cursor_where_it_is() {
+    if !isolated("two_chats::a_chat_that_opens_by_itself_leaves_the_cursor_where_it_is") {
+        return;
+    }
+    let dir = Dir::new("two-chats-late-open");
+    let mut rt = drawn(&dir, vec![ready(LEFT), ready(RIGHT)], side_by_side);
+    rt.update(|s, _| {
+        let link = agenthail_ui::nav::Link::parse(&format!("{}://session/c", crate::link::SCHEME), crate::link::SCHEME).expect("a chat link");
+        let now = s.clock;
+        crate::over::nav::send(s, agenthail_ui::nav::Event::Link { link, now });
+    });
+    click(&mut rt, 900.0);
+    letters(&mut rt, "ri");
+    send(&rt, snapshot(2, vec![ready(LEFT), ready(RIGHT), ready("c")], None));
+    settle(&mut rt);
+    letters(&mut rt, "ght");
+    let shown: Vec<_> = rt.state.chats.iter().map(|p| p.composer_for.clone().unwrap()).collect();
+    assert_eq!(shown, ["c", RIGHT], "the chat opens on the left");
+    assert_eq!((crate::unsent_text(&rt.state, "c"), said(&rt).1), (String::new(), "right".into()));
+}
+
+#[test]
+fn next_waiting_reaches_the_card_in_the_copy_in_use() {
+    if !isolated("two_chats::next_waiting_reaches_the_card_in_the_copy_in_use") {
+        return;
+    }
+    let dir = Dir::new("two-chats-card");
+    let mut rt = drawn(&dir, vec![waiting(LEFT), ready(RIGHT)], conversations);
+    let approval: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-1", "kind": "approval", "tool": "Bash", "title": "Run it", "actions": [{"id": "allow", "title": "Allow"}]})).unwrap();
+    rt.update(|s, _| {
+        s.requests.insert(LEFT.into(), vec![approval]);
+    });
+    both_on_the_left_chat(&mut rt);
+    rt.update(|s, tx| {
+        chat_pane::activate(s, 1);
+        crate::ui::waiting::focus_answer(s, "ask-1", "waiting-card", tx);
+    });
+    settle(&mut rt);
+    let focused: Vec<_> = rt.elements().into_iter().filter(|e| e.focused).map(|e| (e.key.unwrap_or_default(), e.rect[0] > 600.0)).collect();
+    assert_eq!(focused, [("waiting-card@1".to_string(), true)]);
+}
+
+#[test]
+fn a_role_menu_closes_with_the_window_it_hangs_in() {
+    if !isolated("two_chats::a_role_menu_closes_with_the_window_it_hangs_in") {
+        return;
+    }
+    use crate::ui::window::{self, Kind};
+    let dir = Dir::new("two-chats-role");
+    let mut rt = two_chats(&dir);
+    let (client, _log) = super::steer_now::steering_daemon();
+    rt.update(|s, _| {
+        s.hosts.connected(client);
+        s.fixtures = None;
+        let w = window::open(s, RIGHT);
+        window::within(s, w, |s| crate::ui::role::open_menu(s, RIGHT));
+        window::give(s, Kind::RoleMenu, w);
+        assert!(crate::ui::role::menu_open(s));
+        window::close(s, w);
+        assert!(!crate::ui::role::menu_open(s) && window::owner(s, Kind::RoleMenu).is_none());
+    });
 }
