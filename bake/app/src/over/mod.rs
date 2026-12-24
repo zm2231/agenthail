@@ -327,7 +327,7 @@ pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
         Some((request, field)) => crate::ui::waiting::focus_answer(s, &request, &field, tx),
         None => s.chat_mut().composer.focused = true,
     }
-    tx.scroll_to_bottom(format!("transcript-{id}"));
+    crate::transcript::to_latest(s, &id, tx);
     if let Some(n) = s.ov.needs.iter().find(|n| &n.target == t) {
         s.ov.notice = Some(format!("{} is already open. {}: {}", n.who, n.kind.ask(), n.title));
     }

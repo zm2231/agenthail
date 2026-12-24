@@ -10,6 +10,7 @@ use rune::{Color, El, GrowthSpec, ScrollSpec, col, el, icon, memo, row, text};
 use rune_kit::{Kit, MarkdownStyle};
 use rune_kit::markdown::Markdown;
 
+use crate::ui::chat_pane::draw;
 use crate::App;
 use agenthail_ui::{form, icons};
 use agenthail_ui::theme::META;
@@ -94,7 +95,7 @@ pub struct Pane {
     pub last_batch: f64,
     pub earlier: Earlier,
     pub expanding: HashMap<String, crate::history::Loading>,
-    pub rows: HashMap<crate::ui::window::Id, HashSet<String>>,
+    pub rows: HashMap<Spot, HashSet<String>>,
     pub read_at: HashMap<String, std::time::Instant>,
     pub bodies: HashMap<String, crate::history::Read>,
     pub shown: HashMap<String, usize>,
@@ -111,7 +112,24 @@ static FOCUS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new
 const BEHIND_PX: f32 = 120.0;
 
 thread_local! {
-    static BEHIND: std::cell::RefCell<(String, bool, bool)> = const { std::cell::RefCell::new((String::new(), false, false)) };
+    static BEHIND: std::cell::RefCell<HashMap<Spot, (String, bool)>> = std::cell::RefCell::default();
+    static BEHIND_MOVED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// One conversation on screen: its window and the pane in it.
+pub type Spot = (crate::ui::window::Id, crate::ui::chat_pane::Id);
+
+fn spot(s: &App) -> Spot {
+    (s.windows.current(), s.chat().id)
+}
+
+/// The name of a chat's scrolling list in this pane.
+pub fn list(s: &App, chat: &str) -> String {
+    s.chat().key(&format!("transcript-{chat}"))
+}
+
+pub fn to_latest(s: &App, chat: &str, tx: &mut rune::Tx) {
+    tx.scroll_to_bottom(list(s, chat));
 }
 
 pub fn focused() -> bool {
@@ -136,25 +154,33 @@ pub fn set_focus(s: &mut App, on: bool) {
     crate::over::layout::save(s);
 }
 
-fn watch_end(id: String) -> impl Fn(rune::ScrollPos) + 'static {
+fn watch_end(spot: Spot, id: String) -> impl Fn(rune::ScrollPos) + 'static {
     move |at| {
         crate::trace::scroll(at);
         let hidden = at.max[1] - at.offset[1] > BEHIND_PX;
         BEHIND.with_borrow_mut(|b| {
-            if b.0 != id || b.1 != hidden {
-                *b = (id.clone(), hidden, true);
+            if b.get(&spot).is_none_or(|(was, behind)| *was != id || *behind != hidden) {
+                b.insert(spot, (id.clone(), hidden));
+                BEHIND_MOVED.set(true);
                 agenthail_ui::wake::poke();
             }
         });
     }
 }
 
-fn behind(id: &str) -> bool {
-    BEHIND.with_borrow(|b| b.0 == id && b.1)
+fn behind(spot: Spot, id: &str) -> bool {
+    BEHIND.with_borrow(|b| b.get(&spot).is_some_and(|(at, behind)| at == id && *behind))
+}
+
+pub fn forget_window(s: &mut App, window: crate::ui::window::Id) {
+    BEHIND.with_borrow_mut(|b| b.retain(|(w, _), _| *w != window));
+    for pane in s.panes.values_mut() {
+        pane.rows.retain(|(w, _), _| *w != window);
+    }
 }
 
 pub fn take_behind_moved() -> bool {
-    BEHIND.with_borrow_mut(|b| std::mem::take(&mut b.2))
+    BEHIND_MOVED.take()
 }
 
 impl Pane {
@@ -369,8 +395,8 @@ fn tools_key(block: &str) -> String {
     format!("tools:{block}")
 }
 
-fn show_tools(session: &str, block: &str) -> impl Fn(&mut App, &mut rune::Tx) + 'static {
-    let (key, list) = (tools_key(block), format!("transcript-{session}"));
+fn show_tools(list: String, block: &str) -> impl Fn(&mut App, &mut rune::Tx) + 'static {
+    let key = tools_key(block);
     move |s: &mut App, tx: &mut rune::Tx| {
         if tx.touch_tap() && moved::moved() {
             return;
@@ -511,7 +537,7 @@ fn block_el(cx: &Cx, block: &Block, open: bool, gap: f32, last: bool, k: &Kit) -
             row_el.hover_group().child(footer)
         } else {
             let shown = cx.open.contains(&tools_key(&block.id));
-            let row_el = moved::watched(row_el).on_background_press(show_tools(cx.session, &block.id)).a11y_action("message-tools", if shown { "Hide message actions" } else { "Show message actions" }, show_tools(cx.session, &block.id));
+            let row_el = moved::watched(row_el).on_background_press(show_tools(list(cx.app, cx.session), &block.id)).a11y_action("message-tools", if shown { "Hide message actions" } else { "Show message actions" }, show_tools(list(cx.app, cx.session), &block.id));
             if shown { row_el.child(footer.key(tools_key(&block.id))) } else { row_el }
         };
     }
@@ -668,14 +694,17 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
     let today = local_day();
     let count = s.panes.get(id).map(|p| p.blocks.len()).unwrap_or(0);
     let key = id.to_string();
-    let stack = col().key(format!("rows-{id}")).w_full().items_center().growth(GrowthSpec::default()).selection_group(true).pb(s.chat().cover.reserve() + if form::touch() { space::S16 } else { 0.0 }).virtual_rows(
+    let (pane, at) = (s.chat().id, spot(s));
+    let (list, rows) = (list(s, id), s.chat().key(&format!("rows-{id}")));
+    let stack = col().key(rows.clone()).w_full().items_center().growth(GrowthSpec::default()).selection_group(true).pb(s.chat().cover.reserve() + if form::touch() { space::S16 } else { 0.0 }).virtual_rows(
         count,
         60.0,
         {
             let key = key.clone();
-            move |s: &App, i| s.panes.get(&key).map(|p| p.blocks[i].id.clone().into()).unwrap_or_default()
+            move |s: &App, i| s.panes.get(&key).map(|p| draw(s, pane, || s.chat().key(&p.blocks[i].id)).into()).unwrap_or_default()
         },
-        move |s: &App, i| {
+        // Rows are built as they come into view, after this pane is drawn.
+        move |s: &App, i| draw(s, pane, || {
             let Some(pane) = s.panes.get(&key) else { return col() };
             let block = &pane.blocks[i];
             let open = s.open.contains(&block.id);
@@ -691,18 +720,18 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
                 (Kind::AgentFold { members, .. }, _) => crate::ui::peers::stamp(s, &key, members.iter()),
                 _ => 0,
             };
-            memo(&block.id, ((s.chat().id, pane.revs[i]), pane.held, (open, tools), last, gap.to_bits(), images, form::key(), agenthail_ui::theme::paint_key(), row_kit.text_scale().to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))
-        },
+            memo(s.chat().key(&block.id), (pane.revs[i], pane.held, (open, tools), last, gap.to_bits(), images, form::key(), agenthail_ui::theme::paint_key(), row_kit.text_scale().to_bits(), roles, today), || block_el(&cx, block, open, gap, last, &row_kit))
+        }),
     );
-    let (watch, win) = (id.to_string(), s.windows.current());
+    let watch = id.to_string();
     let under = if form::touch() { s.chat().cover.reserve() } else { 0.0 };
-    let stack = stack.on_visible_rows(move |s: &mut App, rows| crate::history::seen_rows(s, &watch, win, rows));
+    let stack = stack.on_visible_rows(move |s: &mut App, rows| crate::history::seen_rows(s, &watch, at, rows));
     let scroller = col().w_full().grow(1.0).min_h(0.0).scroll(ScrollSpec { stick_bottom: true });
     let band = crate::shell::beside::band(&s.chat().cover);
     let top_fade = form::touch().then(|| k.text(agenthail_ui::theme::BODY).line_px());
-    let room = crate::shell::beside::room(&format!("transcript-{id}"));
+    let room = crate::shell::beside::room(&list);
     let stack = stack.pt(band.as_ref().map_or(0.0, |b| b.clear - room).max(top_fade.unwrap_or(0.0)));
-    let mut scroll = crate::shell::beside::scrolls_rows(&format!("transcript-{id}"), Some(crate::shell::keep::Rows::Feed(&format!("rows-{id}"))), scroller, 0.0).scroll_margin(under).chain_scroll_offset(watch_end(id.to_string()));
+    let mut scroll = crate::shell::beside::scrolls_rows(&list, Some(crate::shell::keep::Rows::Feed(&rows)), scroller, 0.0).scroll_margin(under).chain_scroll_offset(watch_end(at, id.to_string()));
     if band.is_none() {
         scroll = scroll.pr(form::beside_clock());
     }
@@ -712,10 +741,9 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
     }
     let scroll = scroll.child(stack);
     let frame = col().w_full().grow(1.0).min_h(0.0).child(scroll).children(band.and_then(|b| b.fade)).children(top_fade.map(fade_under_header));
-    if !behind(id) {
+    if !behind(at, id) {
         return frame;
     }
-    let target = format!("transcript-{id}");
     let jump = row()
         .key("jump-to-latest")
         .gap(6.0)
@@ -728,7 +756,7 @@ pub fn view(s: &App, id: &str, k: &Kit) -> El {
         .hover(agenthail_ui::theme::hover())
         .role("button")
         .label("Jump to latest")
-        .on_press(move |_: &mut App, tx: &mut rune::Tx| tx.scroll_to_bottom(target.clone()))
+        .on_press(move |_: &mut App, tx: &mut rune::Tx| tx.scroll_to_bottom(list.clone()))
         .child(icon(&icons::ARROW_DOWN, k.text_size(12.0)).color(agenthail_ui::theme::ink2()))
         .child(text("Jump to latest").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink()));
     frame.child(col().absolute(0.0, 0.0).w_full().h_full().items_end().justify_end().px(28.0).pb(s.chat().cover.reserve() + 12.0).child(jump))

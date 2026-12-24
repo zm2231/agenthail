@@ -57,5 +57,5 @@ pub(crate) fn on_screen(s: &App, session: &str, item: &str) -> bool {
     });
     let Some((block, work, entry)) = found else { return false };
     let drawn = s.open.contains(&block.id) || !work.folds || (work.live && work.waiting.iter().any(|w| w == entry.id()));
-    drawn && s.open.contains(&format!("entry:{}", entry.id())) && pane.rows.iter().any(|(w, rows)| rows.contains(&block.id) && crate::ui::window::shows_session(s, *w, session))
+    drawn && s.open.contains(&format!("entry:{}", entry.id())) && pane.rows.iter().any(|(at, rows)| rows.contains(&block.id) && crate::ui::window::spot_shows(s, *at, session))
 }

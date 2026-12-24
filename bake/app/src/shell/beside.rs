@@ -364,7 +364,7 @@ pub fn page(s: &App) -> Option<Under> {
         Some(Route::Session { .. }) => {
             let id = s.selected()?;
             match crate::session(s, id).filter(|x| !x.archived) {
-                Some(_) => Under::list(format!("transcript-{id}")),
+                Some(_) => Under::list(crate::transcript::list(s, id)),
                 None => crate::ui::gone::list(s, id).and_then(Under::list),
             }
         }

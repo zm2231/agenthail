@@ -21,6 +21,10 @@ fn side_by_side(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn two_chats(dir: &Dir) -> Runtime<App> {
+    drawn(dir, side_by_side)
+}
+
+fn drawn(dir: &Dir, view: fn(&App, &mut Cx<App>) -> El) -> Runtime<App> {
     let ready = |id: &str| session(id, 0, json!({"capabilities": {"send": true, "attach": true}}));
     let mut s = app(vec![ready(LEFT), ready(RIGHT)], dir);
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session(LEFT));
@@ -32,7 +36,7 @@ fn two_chats(dir: &Dir) -> Runtime<App> {
         on_key: Some(crate::on_key),
         fonts: rune_theme_opencode::FONTS,
         families: rune_theme_opencode::FAMILIES,
-        ..AppSpec::new("Agenthail", size, crate::init, side_by_side)
+        ..AppSpec::new("Agenthail", size, crate::init, view)
     };
     let mut rt = rune::App::new(spec).init(move || s).headless_runtime(size, Env { system_dark: true, scale: 1.0 });
     settle(&mut rt);
@@ -674,4 +678,122 @@ fn send_as_new_acts_on_the_pane_it_was_pressed_in() {
     rt.pointer_up(x, y);
     settle(&mut rt);
     assert_eq!(crate::confirm_question(&rt.state, LEFT).as_deref(), Some("The message in the box may already have arrived. Send it again?"));
+}
+
+#[test]
+fn a_retry_with_another_file_attached_leaves_the_older_prompt_and_the_file() {
+    if !isolated("two_chats::a_retry_with_another_file_attached_leaves_the_older_prompt_and_the_file") {
+        return;
+    }
+    let dir = Dir::new("recall-retry");
+    let mut rt = recalling(&dir, "an old prompt", "unsent");
+    attached(&mut rt, "new.txt");
+    let (client, log) = super::steer_now::steering_daemon();
+    rt.update(|s, tx| {
+        s.hosts.connected(client);
+        s.fixtures = None;
+        s.unsent.add(LEFT, feed::composer::Unsent::from_json(LEFT, &json!({"text": "an old prompt", "key": "k", "maybeDelivered": false, "error": "no", "order": 1})).unwrap());
+        crate::retry(s, LEFT, tx);
+    });
+    let sent = super::steer_now::heard(&mut rt, &log, "send");
+    assert_eq!(sent["message"].as_str(), Some("an old prompt"));
+    settle(&mut rt);
+    assert_eq!((boxes(&rt)[0].as_str(), rt.state.drafts.get(LEFT), files(&rt)), ("an old prompt", "unsent", vec!["new.txt".to_string()]));
+}
+
+fn conversations(s: &App, cx: &mut Cx<App>) -> El {
+    let k = cx.kit();
+    let half = |pane: &ChatPane| chat_pane::draw(s, pane.id, || col().key(format!("half-{}", pane.id)).w(600.0).h_full().child(crate::ui::session::session_screen(s, &k)));
+    row().w_full().h_full().children(s.chats.iter().map(half))
+}
+
+/// Two whole chats side by side, each with `count` messages.
+fn two_conversations(dir: &Dir, count: usize) -> Runtime<App> {
+    let mut rt = drawn(dir, conversations);
+    for id in [LEFT, RIGHT] {
+        let said: Vec<_> = (0..count).map(|n| json!({"id": format!("{id}{n}"), "kind": "message", "role": if n % 2 == 0 { "user" } else { "assistant" }, "text": format!("{id} says {n}")})).collect();
+        rt.update(|s, _| {
+            let pane = s.panes.get_mut(id).expect("both chats are loaded");
+            pane.transcript.prepend(serde_json::from_value(json!(said)).unwrap());
+            pane.rebuild(&mut 0);
+        });
+    }
+    settle(&mut rt);
+    rt
+}
+
+fn press_middle(rt: &mut Runtime<App>, r: [f32; 4]) {
+    let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+    rt.pointer_move(x, y);
+    settle(rt);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+fn place(rt: &Runtime<App>, words: &str, right: bool) -> Option<[f32; 4]> {
+    rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref() == Some(words)).map(|e| e.rect).find(|r| (r[0] > 600.0) == right)
+}
+
+/// Lets time pass. Unlike `settle`, this leaves a list that was scrolled up where it is.
+fn frames(rt: &mut Runtime<App>) {
+    for _ in 0..60 {
+        rt.frame(DT);
+    }
+}
+
+fn jumps(rt: &Runtime<App>) -> Vec<[f32; 4]> {
+    rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref() == Some("jump-to-latest")).map(|e| e.rect).collect()
+}
+
+#[test]
+fn pressing_edit_uses_the_chat_the_message_is_in() {
+    if !isolated("two_chats::pressing_edit_uses_the_chat_the_message_is_in") {
+        return;
+    }
+    let dir = Dir::new("two-chats-press-edit");
+    let mut rt = two_conversations(&dir, 2);
+    for (x, id) in [(900.0, LEFT), (300.0, RIGHT)] {
+        let [_, y, _, h] = rt.presented("composer").unwrap().0;
+        rt.pointer_move(x, y + h / 2.0);
+        rt.pointer_down(x, y + h / 2.0);
+        rt.pointer_up(x, y + h / 2.0);
+        settle(&mut rt);
+        let edit = rt.elements().into_iter().find(|e| e.key.as_deref() == Some(&format!("edit-{id}0"))).expect("Edit is drawn").rect;
+        press_middle(&mut rt, edit);
+        assert_eq!(crate::unsent_text(&rt.state, id), format!("{id} says 0"));
+    }
+}
+
+#[test]
+fn each_conversation_scrolls_and_jumps_to_latest_on_its_own() {
+    if !isolated("two_chats::each_conversation_scrolls_and_jumps_to_latest_on_its_own") {
+        return;
+    }
+    for same in [false, true] {
+        let dir = Dir::new("two-chats-scroll");
+        let mut rt = two_conversations(&dir, 80);
+        if same {
+            both_on_the_left_chat(&mut rt);
+        }
+        let right = if same { LEFT } else { RIGHT };
+        let (left_last, right_last) = (format!("{LEFT} says 79"), format!("{right} says 79"));
+        assert!(place(&rt, &left_last, false).is_some() && place(&rt, &right_last, true).is_some(), "same {same}: both start at the latest message");
+        assert!(jumps(&rt).is_empty());
+        rt.pointer_move(900.0, 200.0);
+        for _ in 0..10 {
+            rt.wheel(900.0, 200.0, 120.0);
+            rt.frame(DT);
+        }
+        frames(&mut rt);
+        assert!(place(&rt, &right_last, true).is_none_or(|r| r[1] > 700.0) && place(&rt, &left_last, false).is_some(), "same {same}: only the right one scrolls");
+        let offered = jumps(&rt);
+        assert!(offered.len() == 1 && offered[0][0] > 600.0, "same {same}: {offered:?}");
+        let [x, y, w, h] = offered[0];
+        rt.pointer_move(x + w / 2.0, y + h / 2.0);
+        rt.pointer_down(x + w / 2.0, y + h / 2.0);
+        rt.pointer_up(x + w / 2.0, y + h / 2.0);
+        frames(&mut rt);
+        assert!(place(&rt, &right_last, true).is_some() && jumps(&rt).is_empty(), "same {same}");
+    }
 }

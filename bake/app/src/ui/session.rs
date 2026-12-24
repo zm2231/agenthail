@@ -636,7 +636,7 @@ pub(crate) fn conversation(s: &App, id: &str, center: El, k: &Kit) -> El {
         } else {
             status
         };
-        col().w_full().h_full().pt(crate::shell::beside::room(&format!("transcript-{id}"))).child(transcript::empty(s, id, note, k))
+        col().w_full().h_full().pt(crate::shell::beside::room(&transcript::list(s, id))).child(transcript::empty(s, id, note, k))
     } else {
         transcript::view(s, id, k)
     };

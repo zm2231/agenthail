@@ -586,8 +586,9 @@ pub fn load_pane(s: &mut App, id: &str) {
         s.panes.insert(id.to_string(), pane);
     }
     streams::catch_up(s, id);
+    let shown = ui::window::shown_sessions(s);
     while s.lru.len() > 8 {
-        let Some(at) = s.lru.iter().position(|x| x != id && !s.windows.holds(x) && s.selected() != Some(x.as_str())) else { break };
+        let Some(at) = s.lru.iter().position(|x| x != id && !s.windows.holds(x) && !shown.contains(x)) else { break };
         let old = s.lru.remove(at);
         s.panes.remove(&old);
     }
@@ -994,8 +995,7 @@ fn waiting_earlier(s: &App, id: &str) -> bool {
 }
 
 fn clear_sent(s: &mut App, id: &str, unsent: &Unsent) {
-    let chips = s.attach.tray.chips(id).len();
-    let same_files = ui::attach::adding(s, id) == 0 && chips == unsent.attachments.len() && s.attach.tray.ready(id).is_ok_and(|now| unsent.same(&unsent.text, &now));
+    let same_files = ui::attach::ready(s, id).is_ok_and(|now| unsent.same(&unsent.text, &now));
     if !same_files {
         return;
     }
@@ -1267,7 +1267,7 @@ fn dispatch(s: &mut App, id: &str, pending: Unsent, resent: bool, tx: &mut Tx) {
         over::layout::save(s);
         return;
     }
-    tx.scroll_to_bottom(format!("transcript-{id}"));
+    ui::chat_pane::at_chat(s, &id, |s| transcript::to_latest(s, &id, tx));
     let out = s.outbox.clone();
     std::thread::spawn(move || {
         let result = client.send_receipt(&pending.session, &pending.text, &pending.ids(), pending.busy, pending.turn.as_ref(), pending.pin, &pending.key);

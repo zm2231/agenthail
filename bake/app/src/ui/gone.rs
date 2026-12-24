@@ -261,7 +261,7 @@ pub fn list(s: &App, id: &str) -> Option<String> {
     if !g.exchanges.is_empty() {
         return Some("gone-exchanges".into());
     }
-    s.panes.get(id).is_some_and(|p| !p.blocks.is_empty()).then(|| format!("transcript-{id}"))
+    s.panes.get(id).is_some_and(|p| !p.blocks.is_empty()).then(|| transcript::list(s, id))
 }
 
 pub fn screen(s: &App, id: &str, k: &Kit) -> El {

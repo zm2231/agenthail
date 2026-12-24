@@ -499,7 +499,7 @@ fn stamp() -> String {
 fn leave_archived(s: &mut App, id: &str) {
     let Some(order) = s.menus.leaving.remove(id) else { return };
     let now = feed::composer::current(&s.rekeyed, id).to_string();
-    if s.selected().is_none() || s.selected() != Some(now.as_str()) {
+    if crate::over::nav::session_of(&s.nav) != Some(now.as_str()) {
         return;
     }
     let order: Vec<String> = order.iter().map(|x| feed::composer::current(&s.rekeyed, x).to_string()).collect();

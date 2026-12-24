@@ -146,7 +146,7 @@ pub fn run(s: &mut App, act: Act, tx: &mut Tx) {
         }
         Act::JumpToLatest => {
             if let Some(id) = search::selected(s) {
-                tx.scroll_to_bottom(format!("transcript-{id}"));
+                crate::transcript::to_latest(s, &id, tx);
             }
         }
         Act::Find => {

@@ -252,7 +252,7 @@ pub fn ids(s: &App) -> Vec<Id> {
 }
 
 pub fn held_anywhere(s: &App) -> Vec<String> {
-    let mut out: Vec<String> = s.selected().map(str::to_string).into_iter().collect();
+    let mut out = shown_sessions(s);
     let stashed = s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current).map(|(_, l)| &l.nav);
     for id in std::iter::once(&s.nav).chain(stashed).flat_map(crate::over::nav::open_sessions) {
         if !out.iter().any(|x| x == id) {
@@ -349,9 +349,7 @@ pub fn close(s: &mut App, id: Id) {
     }
     s.windows.stash.remove(&id);
     s.windows.open.retain(|o| o.id != id);
-    for pane in s.panes.values_mut() {
-        pane.rows.remove(&id);
-    }
+    crate::transcript::forget_window(s, id);
     crate::over::layout::touched();
     let held: Vec<Kind> = KINDS.into_iter().filter(|k| owner(s, *k) == Some(id)).collect();
     for kind in held {
@@ -594,7 +592,7 @@ fn showing_other(s: &App, session: &str) -> Option<Id> {
     if s.selected() == Some(session) {
         return Some(s.windows.current);
     }
-    std::iter::once(MAIN).chain(s.windows.open.iter().map(|o| o.id)).filter(|w| *w != s.windows.current).find(|w| s.windows.stash.get(w).is_some_and(|l| session_of(&l.nav) == Some(session)))
+    std::iter::once(MAIN).chain(s.windows.open.iter().map(|o| o.id)).filter(|w| *w != s.windows.current).find(|w| s.windows.stash.get(w).is_some_and(|l| chats_in(&l.nav, &l.chats).any(|id| id == session)))
 }
 
 pub fn owner(s: &App, kind: Kind) -> Option<Id> {
@@ -655,14 +653,29 @@ pub fn asker_or_showing(s: &App, asker: Id, session: &str) -> Option<Id> {
 }
 
 
+/// The chats a window's panes show: its page's chat, then the ones panes hold themselves.
+fn chats_in<'a>(nav: &'a Nav, chats: &'a super::chat_pane::Chats) -> impl Iterator<Item = &'a str> {
+    chats.iter().filter_map(|p| p.chat.as_deref().or_else(|| session_of(nav)))
+}
+
+/// Every window with the chats on its panes, the current window first.
+fn on_screen(s: &App) -> impl Iterator<Item = (Id, &Nav, &super::chat_pane::Chats)> {
+    std::iter::once((s.windows.current, &s.nav, &s.chats)).chain(s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current).map(|(id, l)| (*id, &l.nav, &l.chats)))
+}
+
 pub fn shown_sessions(s: &App) -> Vec<String> {
     let mut out: Vec<String> = s.selected().map(str::to_string).into_iter().collect();
-    for (_, l) in s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current) {
-        if let Some(id) = session_of(&l.nav).filter(|id| !out.iter().any(|x| x == id)) {
+    for id in on_screen(s).flat_map(|(_, nav, chats)| chats_in(nav, chats)) {
+        if !out.iter().any(|x| x == id) {
             out.push(id.to_string());
         }
     }
     out
+}
+
+/// Whether this one pane still shows `session`.
+pub fn spot_shows(s: &App, (window, pane): crate::transcript::Spot, session: &str) -> bool {
+    alive(s, window) && on_screen(s).any(|(w, nav, chats)| w == window && chats.get(pane).is_some_and(|p| p.chat.as_deref().or_else(|| session_of(nav)) == Some(session)))
 }
 
 pub fn alive(s: &App, w: Id) -> bool {
@@ -685,18 +698,8 @@ pub fn panels(s: &App) -> Vec<(String, String)> {
     out
 }
 
-pub fn shows_session(s: &App, w: Id, session: &str) -> bool {
-    if w == s.windows.current {
-        return s.selected() == Some(session);
-    }
-    alive(s, w) && s.windows.stash.get(&w).is_some_and(|l| session_of(&l.nav) == Some(session))
-}
-
 pub fn showing(s: &App, session: &str) -> Option<Id> {
-    if s.selected() == Some(session) {
-        return Some(s.windows.current);
-    }
-    s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current).find(|(_, l)| session_of(&l.nav) == Some(session)).map(|(id, _)| *id)
+    on_screen(s).find(|(_, nav, chats)| chats_in(nav, chats).any(|id| id == session)).map(|(w, _, _)| w)
 }
 
 pub fn poll(s: &mut App, _: f64, tx: &mut rune::Tx) -> bool {

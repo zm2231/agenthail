@@ -26,11 +26,11 @@ pub fn caught_up(s: &mut App, id: &str) {
     }
 }
 
-pub fn seen_rows(s: &mut App, id: &str, window: crate::ui::window::Id, rows: std::ops::Range<usize>) -> bool {
+pub fn seen_rows(s: &mut App, id: &str, at: crate::transcript::Spot, rows: std::ops::Range<usize>) -> bool {
     let Some(pane) = s.panes.get_mut(id) else { return false };
     pane.earlier.at_top = rows.start == 0;
     let shown = pane.blocks.get(rows.start.min(pane.blocks.len())..rows.end.min(pane.blocks.len())).unwrap_or_default().iter().map(|b| b.id.clone()).collect();
-    pane.rows.insert(window, shown);
+    pane.rows.insert(at, shown);
     pane.earlier.at_top && load_older(s, id)
 }
 
