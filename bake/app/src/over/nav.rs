@@ -2,6 +2,7 @@ use agenthail_ui::nav::{Effect, Event, Facts, GoneWhy, Panel, ProjectFacts, Rout
 use rune::{El, col, el, row, text};
 use rune_kit::{Button, ButtonVariant, ControlSize, IconButton, IconButtonVariant, Kit, KitCx};
 
+use crate::ui::chat_pane;
 use crate::App;
 use crate::ui::{bindings, window};
 use agenthail_ui::theme::{BODY_STRONG, ink2};
@@ -116,7 +117,7 @@ pub fn restored(s: &mut App) {
     if let Some(route) = s.route().cloned() {
         arrive(s, &route);
     }
-    crate::switch_composer(s);
+    chat_pane::on_page(s, crate::switch_composer);
     crate::ui::tabs::seen(s);
 }
 
@@ -138,7 +139,7 @@ fn run(s: &mut App, fx: Effect) {
     match fx {
         Effect::Leave(route) => leave(s, &route),
         Effect::Arrive(route) => arrive(s, &route),
-        Effect::SwitchComposer { .. } => crate::switch_composer(s),
+        Effect::SwitchComposer { .. } => chat_pane::on_page(s, crate::switch_composer),
         Effect::MountPage(_) => super::extensions::arrived(s),
         Effect::UnmountPage(_) => {}
         Effect::SelectPanel { panel: Panel::Decisions, .. } => show_decisions(s),
@@ -185,7 +186,10 @@ fn arrive(s: &mut App, route: &Route) {
                 crate::fetch_requests(s, &lead);
             }
         }
-        Route::Session { id } => crate::select(s, id),
+        Route::Session { id } => chat_pane::on_page(s, |s| {
+            chat_pane::activate(s, s.chat().id);
+            crate::select(s, id);
+        }),
         Route::Work { key } => super::worksearch::reread(s, key),
         Route::NewSession { .. } => crate::ui::new_session::arrived(s),
         Route::Apps | Route::Page { .. } | Route::Home | Route::Sessions { .. } => {}

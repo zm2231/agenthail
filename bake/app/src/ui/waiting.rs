@@ -163,20 +163,21 @@ pub(crate) fn question_context(q: &feed::catalog::RequestQuestion, k: &Kit) -> O
 }
 
 struct PickState {
+    pane: super::chat_pane::Id,
     multi: bool,
     picked: bool,
     recommended: bool,
     busy: bool,
 }
 
-fn pick_el(request: &str, (qi, count): (usize, usize), siblings: Vec<String>, option: &feed::catalog::RequestOption, PickState { multi, picked, recommended, busy }: PickState, k: &Kit) -> El {
+fn pick_el(request: &str, (qi, count): (usize, usize), siblings: Vec<String>, option: &feed::catalog::RequestOption, PickState { pane, multi, picked, recommended, busy }: PickState, k: &Kit) -> El {
     let label = option.label.replace(" (Recommended)", "").replace(" (recommended)", "");
     let mut el = option_row(format!("pick-{}", option.id), picked, label, &option.description, recommended, k);
     if busy {
         return el.opacity(0.5);
     }
     let (request, id) = (request.to_string(), option.id.clone());
-    el = el.on_press(move |s: &mut App, tx: &mut Tx| {
+    el = el.on_press(super::chat_pane::act(pane, move |s, tx| {
         put_down_composer(s, tx);
         s.asks.step.insert(request.clone(), if multi || count < 2 { qi } else { qi + 1 });
         let was_typed = super::secret::forget_words(s, &request, qi);
@@ -186,7 +187,7 @@ fn pick_el(request: &str, (qi, count): (usize, usize), siblings: Vec<String>, op
         if multi || !s.picks.get(&request).is_some_and(|p| p.contains(&id)) {
             toggle_pick(s, &request, &siblings, &id, multi)
         }
-    });
+    }));
     el
 }
 
@@ -230,7 +231,8 @@ pub(crate) fn own_words(s: &App, key: String, placeholder: &str, submit: Option<
     let edit = s.typed.get(&key).unwrap_or(&empty);
     let lens = key.clone();
     let input = text_input(edit, k.text(agenthail_ui::theme::BODY))
-        .key(format!("other-{key}"))
+        .key(s.chat().key(&format!("other-{key}")))
+        .chain_on_focus_change(super::chat_pane::focused(s.chat().id))
         .w_full()
         .px(12.0)
         .py(8.0)
@@ -301,15 +303,15 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
                 .py(if questions.len() > 1 { 8.0 } else { 0.0 })
                 .radius(12.0)
                 .border(1.0, if current { you().alpha(0.45) } else { rune::Color::TRANSPARENT })
-                .on_press(move |s: &mut App, tx: &mut Tx| {
+                .on_press(super::chat_pane::act(s.chat().id, move |s, tx| {
                     put_down_composer(s, tx);
                     s.asks.step.insert(rid.clone(), at);
-                })
+                }))
                 .child(row().w_full().gap(8.0).items_start().children((questions.len() > 1).then(|| text(format!("{}/{}", qi + 1, questions.len())).font(k.text(CAPTION)).color(if current { you() } else { ink3() }))).child(text(q.question.clone()).font(k.text(BODY_STRONG)).color(theme::ink()).wrap().grow(1.0).shrink()).children(hint.map(|h| text(h).font(k.text(META)).color(ink3()))))
                 .children(question_context(q, k))
                 .children(q.options.iter().enumerate().map(|(i, o)| {
                     let recommended = feed::catalog::suggests(q.suggested, i, &o.label);
-                    pick_el(&request.id, (qi, questions.len()), siblings.clone(), o, PickState { multi: q.multi_select, picked: picks.contains(&o.id) && !super::secret::has_words(s, request, qi, q), recommended, busy }, k)
+                    pick_el(&request.id, (qi, questions.len()), siblings.clone(), o, PickState { pane: s.chat().id, multi: q.multi_select, picked: picks.contains(&o.id) && !super::secret::has_words(s, request, qi, q), recommended, busy }, k)
                 }))
                 .children((!request.options_only).then(|| super::secret::answer_box(s, request, qi, q, "Or answer in your own words", None, k))),
         );
@@ -663,7 +665,7 @@ pub(crate) fn focus_answer(s: &mut App, request: &str, field: &str, tx: &mut Tx)
     if field.ends_with("|reply") {
         s.asks.replying.insert(request.to_string());
     }
-    tx.focus(field.to_string(), true);
+    tx.focus(s.chat().key(field), true);
 }
 
 pub(crate) fn approval(r: &OpenRequest) -> bool {
@@ -694,7 +696,7 @@ pub(crate) fn waiting_card(s: &App, x: &Session, pick: fn(&OpenRequest) -> bool,
         None if shown.is_some() => None,
         None => Some(reply.on_press(super::chat_pane::act(s.chat().id, |s, tx| tx.focus(s.chat().key("composer"), true)))),
         Some((_, None)) => None,
-        Some((id, Some(field))) => Some(reply.on_press(move |s: &mut App, tx: &mut Tx| focus_answer(s, &id, &field, tx))),
+        Some((id, Some(field))) => Some(reply.on_press(super::chat_pane::act(s.chat().id, move |s, tx| focus_answer(s, &id, &field, tx)))),
     };
     let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press(crate::over::next_need);
     let dismiss = (shown.is_none() && crate::over::inbox::can_dismiss(s, &x.id, None)).then(|| {
@@ -712,7 +714,7 @@ pub(crate) fn waiting_card(s: &App, x: &Session, pick: fn(&OpenRequest) -> bool,
         body = body.child(request_body(s, request, Route::Session(x.id.clone()), busy, None, k));
     }
     body = body.child(row().w_full().flex_wrap().gap(8.0).pt(4.0).items_center().children(reply).children(dismiss).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));
-    card_shell(body, Route::Session(x.id.clone()), "waiting-card".into(), roomy, k)
+    card_shell(s, body, Route::Session(x.id.clone()), "waiting-card".into(), roomy, k)
 }
 
 fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, roomy: bool, k: &Kit) -> El {
@@ -748,10 +750,10 @@ fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, roomy: 
         let id = x.id.clone();
         Button::new("Dismiss").variant(ButtonVariant::Neutral).build(k).key("waiting-dismiss").on_press(move |s: &mut App| crate::over::inbox::dismiss_in_session(s, &id, None))
     });
-    card_shell(body.child(actions.children(dismiss).child(next)), Route::Session(x.id.clone()), "waiting-card".into(), roomy, k)
+    card_shell(s, body.child(actions.children(dismiss).child(next)), Route::Session(x.id.clone()), "waiting-card".into(), roomy, k)
 }
 
-pub(crate) fn card_shell(body: El, route: Route, key: String, roomy: bool, k: &Kit) -> El {
+pub(crate) fn card_shell(s: &App, body: El, route: Route, key: String, roomy: bool, k: &Kit) -> El {
     let shell = row()
         .w_full()
         .gap(14.0)
@@ -759,7 +761,7 @@ pub(crate) fn card_shell(body: El, route: Route, key: String, roomy: bool, k: &K
         .px(if roomy { 18.0 } else { 12.0 })
         .py(if roomy { 16.0 } else { 12.0 })
         .transition(Transition::scale(0.97))
-        .on_press(put_down_composer)
+        .on_press(super::chat_pane::act(s.chat().id, put_down_composer))
         .key(key)
         .focusable(true)
         .on_key(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| pager_key(s, ev, &route));

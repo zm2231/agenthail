@@ -541,10 +541,10 @@ fn touch_question_line(s: &App, x: &Session, k: &Kit) -> El {
                 .child(text(words).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::you()).truncate().min_w(0.0))
                 .children(named.map(|named| text(named).key("question-line-named").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()).truncate().min_w(0.0))),
         )
-        .on_press(move |s: &mut App, tx: &mut Tx| {
+        .on_press(super::chat_pane::act(s.chat().id, move |s, tx| {
             answer_in_panel(s, &id);
             beside::land::<App>("panel-decisions", "own-asks", tx);
-        });
+        }));
     col().w_full().items_center().pb(space::S12).child(col().w_full().max_w(look::COLUMN).px(look::COLUMN_PAD - space::S8).child(line))
 }
 

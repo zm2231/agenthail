@@ -21,12 +21,15 @@ fn side_by_side(s: &App, cx: &mut Cx<App>) -> El {
 }
 
 fn two_chats(dir: &Dir) -> Runtime<App> {
-    drawn(dir, side_by_side)
+    drawn(dir, vec![ready(LEFT), ready(RIGHT)], side_by_side)
 }
 
-fn drawn(dir: &Dir, view: fn(&App, &mut Cx<App>) -> El) -> Runtime<App> {
-    let ready = |id: &str| session(id, 0, json!({"capabilities": {"send": true, "attach": true}}));
-    let mut s = app(vec![ready(LEFT), ready(RIGHT)], dir);
+fn ready(id: &str) -> Session {
+    session(id, 0, json!({"capabilities": {"send": true, "attach": true}}))
+}
+
+fn drawn(dir: &Dir, sessions: Vec<Session>, view: fn(&App, &mut Cx<App>) -> El) -> Runtime<App> {
+    let mut s = app(sessions, dir);
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session(LEFT));
     chat_pane::open(&mut s, RIGHT);
     crate::shell::keep::forget();
@@ -240,6 +243,7 @@ fn leaving_one_copy_while_an_old_prompt_is_recalled_keeps_the_unsent_words() {
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session(RIGHT)));
     settle(&mut rt);
     assert_eq!(boxes(&rt), ["", "an old prompt"], "the other copy goes on browsing");
+    click(&mut rt, 900.0);
     key(&mut rt, Key::Down);
     settle(&mut rt);
     assert_eq!(boxes(&rt), ["", "unsent"]);
@@ -709,7 +713,7 @@ fn conversations(s: &App, cx: &mut Cx<App>) -> El {
 
 /// Two whole chats side by side, each with `count` messages.
 fn two_conversations(dir: &Dir, count: usize) -> Runtime<App> {
-    let mut rt = drawn(dir, conversations);
+    let mut rt = drawn(dir, vec![ready(LEFT), ready(RIGHT)], conversations);
     for id in [LEFT, RIGHT] {
         let said: Vec<_> = (0..count).map(|n| json!({"id": format!("{id}{n}"), "kind": "message", "role": if n % 2 == 0 { "user" } else { "assistant" }, "text": format!("{id} says {n}")})).collect();
         rt.update(|s, _| {
@@ -796,4 +800,85 @@ fn each_conversation_scrolls_and_jumps_to_latest_on_its_own() {
         frames(&mut rt);
         assert!(place(&rt, &right_last, true).is_some() && jumps(&rt).is_empty(), "same {same}");
     }
+}
+
+#[test]
+fn opening_a_chat_puts_the_cursor_in_it_not_in_the_pane_last_used() {
+    if !isolated("two_chats::opening_a_chat_puts_the_cursor_in_it_not_in_the_pane_last_used") {
+        return;
+    }
+    let dir = Dir::new("two-chats-open");
+    let mut rt = drawn(&dir, vec![ready(LEFT), ready(RIGHT), ready("c")], side_by_side);
+    click(&mut rt, 900.0);
+    letters(&mut rt, "right");
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("c")));
+    settle(&mut rt);
+    letters(&mut rt, "new");
+    assert_eq!((crate::unsent_text(&rt.state, "c"), said(&rt).1), ("new".into(), "right".into()));
+}
+
+#[test]
+fn answering_in_ones_own_words_keeps_the_cursor_when_the_other_chat_hears_back() {
+    if !isolated("two_chats::answering_in_ones_own_words_keeps_the_cursor_when_the_other_chat_hears_back") {
+        return;
+    }
+    let dir = Dir::new("two-chats-answer");
+    let waits = session(RIGHT, 0, json!({"capabilities": {"send": true, "attach": true, "respond": true}, "attention": {"kind": "request", "reason": "Run the migration"}, "waitingOn": {"kind": "approval", "id": "ask-1"}}));
+    let mut rt = drawn(&dir, vec![ready(LEFT), waits], conversations);
+    let approval: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-1", "kind": "approval", "tool": "Bash", "title": "Run the migration", "actions": [{"id": "allow", "title": "Allow"}, {"id": "reply", "title": "Reply…"}]})).unwrap();
+    rt.update(|s, _| {
+        s.requests.insert(RIGHT.into(), vec![approval]);
+    });
+    settle(&mut rt);
+    let (x, y) = rt.find("composer").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(&mut rt);
+    let reply = rt.elements().into_iter().find(|e| e.key.as_deref() == Some("waiting-reply")).expect("Something else is offered").rect;
+    press_middle(&mut rt, reply);
+    send(&rt, Bg::QueueDone(LEFT.into(), ("local".into(), 7), feed::queue::Done::TakenBack("taken back".into())));
+    settle(&mut rt);
+    letters(&mut rt, "wait");
+    assert_eq!(said(&rt), ("taken back".into(), String::new()));
+    assert_eq!(rt.state.typed.get("ask-1|reply").map(|t| t.text.as_str()), Some("wait"));
+}
+
+#[test]
+fn a_dialog_moves_to_a_window_that_shows_its_chat_in_any_pane() {
+    if !isolated("two_chats::a_dialog_moves_to_a_window_that_shows_its_chat_in_any_pane") {
+        return;
+    }
+    use crate::ui::window::{self, Kind, MAIN};
+    let dir = Dir::new("two-chats-dialog");
+    let mut rt = two_chats(&dir);
+    rt.update(|s, _| {
+        let w = window::open(s, RIGHT);
+        window::within(s, w, |s| s.limits.picking = Some((RIGHT.into(), "t".into())));
+        window::give(s, Kind::LimitPick, w);
+        chat_pane::activate(s, chat_pane::FIRST);
+        window::close(s, w);
+        assert_eq!(window::owner(s, Kind::LimitPick), Some(MAIN));
+        assert!(s.limits.picking.is_some(), "it stays open");
+    });
+}
+
+#[test]
+fn escape_once_in_each_copy_clears_neither() {
+    if !isolated("two_chats::escape_once_in_each_copy_clears_neither") {
+        return;
+    }
+    let dir = Dir::new("two-chats-escape");
+    let mut rt = two_chats(&dir);
+    both_on_the_left_chat(&mut rt);
+    click(&mut rt, 300.0);
+    letters(&mut rt, "words");
+    key(&mut rt, Key::Escape);
+    rt.frame(DT);
+    click(&mut rt, 900.0);
+    key(&mut rt, Key::Escape);
+    rt.frame(DT);
+    assert_eq!(boxes(&rt), ["words", "words"]);
+    key(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert_eq!(boxes(&rt), ["", ""], "twice in one still clears it");
 }

@@ -119,7 +119,7 @@ thread_local! {
 /// One conversation on screen: its window and the pane in it.
 pub type Spot = (crate::ui::window::Id, crate::ui::chat_pane::Id);
 
-fn spot(s: &App) -> Spot {
+pub fn spot(s: &App) -> Spot {
     (s.windows.current(), s.chat().id)
 }
 

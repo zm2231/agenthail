@@ -45,7 +45,7 @@ pub const COMPOSER: [(Edit, &str); 9] = [
 
 #[derive(Default)]
 pub struct State {
-    escaped: Option<(String, Instant)>,
+    escaped: Option<(crate::transcript::Spot, String, Instant)>,
     stash: HashMap<String, String>,
 }
 
@@ -138,9 +138,9 @@ fn interrupt(s: &mut App, id: &str) {
         crate::stop(s, id);
         return;
     }
-    let now = Instant::now();
-    if !s.complete.keys.escaped.take().is_some_and(|(at_id, at)| at_id == id && now.duration_since(at) < double_escape()) {
-        s.complete.keys.escaped = Some((id.to_string(), now));
+    let (now, spot) = (Instant::now(), crate::transcript::spot(s));
+    if !s.complete.keys.escaped.take().is_some_and(|(at_spot, at_id, at)| at_spot == spot && at_id == id && now.duration_since(at) < double_escape()) {
+        s.complete.keys.escaped = Some((spot, id.to_string(), now));
         return;
     }
     if !super::complete::clear_into_history(s, id) {

@@ -178,6 +178,14 @@ pub fn activate(s: &mut App, id: Id) {
     s.chats.active = id;
 }
 
+/// Runs `f` for the pane that follows the window's page.
+pub fn on_page(s: &mut App, f: impl FnOnce(&mut App)) {
+    let page = s.chats.iter().find(|p| p.chat.is_none()).map(|p| p.id);
+    if let Some(id) = page {
+        within(s, id, f);
+    }
+}
+
 pub fn open(s: &mut App, chat: &str) -> Id {
     let chat = feed::composer::current(&s.rekeyed, chat).to_string();
     let id = s.chats.next;

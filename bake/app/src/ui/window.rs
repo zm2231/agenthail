@@ -589,7 +589,7 @@ fn drop_dialog(s: &mut App, kind: Kind) {
 
 fn showing_other(s: &App, session: &str) -> Option<Id> {
     let session = feed::composer::current(&s.rekeyed, session);
-    if s.selected() == Some(session) {
+    if chats_in(&s.nav, &s.chats).any(|id| id == session) {
         return Some(s.windows.current);
     }
     std::iter::once(MAIN).chain(s.windows.open.iter().map(|o| o.id)).filter(|w| *w != s.windows.current).find(|w| s.windows.stash.get(w).is_some_and(|l| chats_in(&l.nav, &l.chats).any(|id| id == session)))
@@ -705,7 +705,7 @@ pub fn showing(s: &App, session: &str) -> Option<Id> {
 pub fn poll(s: &mut App, _: f64, tx: &mut rune::Tx) -> bool {
     let mut changed = false;
     if let Some(session) = s.windows.session(s.windows.current).map(str::to_string)
-        && s.selected() != Some(session.as_str())
+        && session_of(&s.nav) != Some(session.as_str())
     {
         crate::over::nav::go(s, Route::session(session));
         changed = true;

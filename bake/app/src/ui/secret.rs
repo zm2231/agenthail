@@ -179,7 +179,7 @@ pub(crate) fn paste_into(s: &mut App, session: &str, pasted: &str, tx: &mut Tx) 
     let secret = s.secrets.typed.entry(key.clone()).or_insert_with(blank);
     let joined = secret.expose_secret(|held| format!("{held}{pasted}"));
     secret.replace_str(&joined);
-    tx.focus(format!("other-{key}"), true);
+    tx.focus(s.chat().key(&format!("other-{key}")), true);
     true
 }
 
@@ -197,7 +197,8 @@ pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQ
     let shown = secret.is_revealed();
     let (lens, eye) = (key.clone(), key.clone());
     let input = secret_input(secret, k.text(theme::BODY))
-        .key(format!("other-{key}"))
+        .key(s.chat().key(&format!("other-{key}")))
+        .chain_on_focus_change(super::chat_pane::focused(s.chat().id))
         .label(if q.question.is_empty() { "Secret answer".to_string() } else { q.question.clone() })
         .w_full()
         .px(12.0)

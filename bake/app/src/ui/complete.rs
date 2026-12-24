@@ -242,33 +242,27 @@ pub fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if !bare || ev.mods.shift || s.chat().composer.anchor != s.chat().composer.focus {
         return false;
     }
-    let look = match &s.chat().recall {
-        Some(_) if !super::paste::recalling(s) => {
-            s.chat_mut().recall = None;
-            return false;
-        }
-        recall => recall.as_ref().map(|r| r.look.clone()),
-    };
-    match ev.key {
-        Key::Up if line_start(&s.chat().composer.text, s.chat().composer.focus) => {
-            let next = match &look {
-                Some(look) => look.older(),
-                None => s.complete.history.get(&x.id).and_then(History::look),
-            };
-            let Some(next) = next else { return look.is_some() };
-            super::paste::recall(s, next);
-            true
-        }
-        Key::Down if line_end(&s.chat().composer.text, s.chat().composer.focus) => {
-            let Some(look) = look else { return false };
-            match look.newer() {
-                Some(next) => super::paste::recall(s, next),
-                None => super::paste::end_recall(s),
-            }
-            true
-        }
-        _ => false,
+    if s.chat().recall.is_some() && !super::paste::recalling(s) {
+        s.chat_mut().recall = None;
+        return false;
     }
+    let look = s.chat().recall.as_ref().map(|r| &r.look);
+    let (next, looking) = match ev.key {
+        Key::Up if line_start(&s.chat().composer.text, s.chat().composer.focus) => {
+            let next = look.map_or_else(|| s.complete.history.get(&x.id).and_then(History::look), |look| look.older());
+            if next.is_none() {
+                return look.is_some();
+            }
+            (next, true)
+        }
+        Key::Down if line_end(&s.chat().composer.text, s.chat().composer.focus) => (look.and_then(|look| look.newer()), look.is_some()),
+        _ => return false,
+    };
+    match next {
+        Some(next) => super::paste::recall(s, next),
+        None => super::paste::end_recall(s),
+    }
+    looking
 }
 
 pub(super) fn clear_into_history(s: &mut App, id: &str) -> bool {

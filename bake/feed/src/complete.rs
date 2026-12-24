@@ -1,4 +1,5 @@
 use std::ops::Range;
+use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -367,7 +368,7 @@ pub fn distinct(prompts: Vec<Prompt>) -> Vec<Prompt> {
 /// What was sent or cleared in a chat, newest first.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct History {
-    entries: Vec<String>,
+    entries: Arc<[String]>,
     sent: Vec<String>,
     cleared: Vec<String>,
 }
@@ -406,7 +407,7 @@ impl History {
 /// One look back through a chat's history. It keeps its place and its list whatever is sent meanwhile.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Look {
-    entries: Vec<String>,
+    entries: Arc<[String]>,
     at: usize,
 }
 
