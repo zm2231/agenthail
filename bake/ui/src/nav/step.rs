@@ -27,6 +27,7 @@ pub fn step(nav: &mut Nav, facts: &Facts, ev: Event) -> Effects<Effect> {
         Event::LedgerMoved { from, to } => remap(nav, |r| r.move_ledger(&from, &to), |_| {}, &mut fx),
         Event::Catalog => catalog(nav, facts, &mut fx),
         Event::Due { attempt, now } => due(nav, attempt, now, &mut fx),
+        Event::Abandon { attempt } => abandon(nav, facts, attempt, &mut fx),
     }
     fx
 }
@@ -333,5 +334,17 @@ fn due(nav: &mut Nav, attempt: Attempt, now: f64, fx: &mut Effects<Effect>) {
     };
     let State::Resolving { want, back, .. } = std::mem::replace(tab, State::showing(Route::Home)) else { unreachable!() };
     *tab = State::Gone { route: want.route(), why: GoneWhy::NotFound, back, fwd: Vec::new() };
+    fx.push(Effect::Persist);
+}
+
+fn abandon(nav: &mut Nav, facts: &Facts, attempt: Attempt, fx: &mut Effects<Effect>) {
+    let waiting = |t: &State| matches!(t, State::Resolving { attempt: mine, .. } if *mine == attempt);
+    let Some(i) = nav.tabs.iter().position(waiting) else { return };
+    let (_, mut back, fwd) = take(&mut nav.tabs[i]);
+    let route = back.pop().unwrap_or(Route::Home);
+    nav.tabs[i] = arrive_at(route, back, fwd, facts);
+    if i == nav.active {
+        switch(None, nav.tabs[i].route(), facts, fx);
+    }
     fx.push(Effect::Persist);
 }

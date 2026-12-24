@@ -583,7 +583,7 @@ fn in_form<T>(s: &mut App, sent_from: Option<super::chat_pane::Id>, f: impl FnOn
 /// Takes the cursor out of the form, for another pane to have it.
 pub fn put_down(s: &mut App) {
     if let Some(sheet) = s.new_session.as_mut() {
-        for field in [&mut sheet.message, &mut sheet.folder, &mut sheet.branch, &mut sheet.base] {
+        for field in [&mut sheet.message, &mut sheet.folder, &mut sheet.branch, &mut sheet.base, &mut sheet.alias, &mut sheet.agent, &mut sheet.schema] {
             field.focused = false;
         }
     }
@@ -1575,4 +1575,16 @@ mod tests {
 #[cfg(test)]
 pub fn sent_from_for_test(s: &mut App, pane: super::chat_pane::Id) {
     sheet_mut(s).sent_from = Some(pane);
+}
+
+#[cfg(test)]
+pub fn focus_for_test(s: &mut App, field: usize) {
+    let sheet = sheet_mut(s);
+    let fields = [&mut sheet.message, &mut sheet.alias, &mut sheet.agent, &mut sheet.schema];
+    fields.into_iter().enumerate().for_each(|(i, f)| f.focused = i == field);
+}
+
+#[cfg(test)]
+pub fn focused_for_test(s: &App) -> bool {
+    s.new_session.as_ref().is_some_and(|x| [&x.message, &x.folder, &x.branch, &x.base, &x.alias, &x.agent, &x.schema].iter().any(|f| f.focused))
 }

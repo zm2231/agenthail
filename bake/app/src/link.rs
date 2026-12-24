@@ -75,6 +75,7 @@ fn settle(s: &mut App, found: Found) {
                 crate::over::search::pin_read(s, row);
             }
             crate::over::nav::go_here(s, Route::session(id.clone()));
+            crate::over::nav::send(s, Event::Abandon { attempt });
             if matches!(found.want, Want::Session { panel: Some(Panel::Decisions), .. }) {
                 crate::over::nav::decisions_for(s, &id);
             }
@@ -84,4 +85,10 @@ fn settle(s: &mut App, found: Found) {
             crate::over::nav::send(s, Event::Due { attempt, now: f64::INFINITY });
         }
     }
+}
+
+#[cfg(test)]
+pub fn found_for_test(s: &mut App, session: feed::catalog::Session) {
+    let want = s.chats.iter().find_map(|p| p.nav.tabs().iter().find_map(|t| if let State::Resolving { want, .. } = t { Some(want.clone()) } else { None })).expect("a link is waiting");
+    found(s, Found { want, result: Ok(session) });
 }

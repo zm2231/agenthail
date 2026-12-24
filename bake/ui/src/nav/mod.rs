@@ -287,6 +287,8 @@ pub enum Event {
     /// The catalog `Facts` changed: links may resolve and routes may vanish or come back.
     Catalog,
     Due { attempt: Attempt, now: f64 },
+    /// What a tab waited for opened in another tab, so it goes back to what it showed before.
+    Abandon { attempt: Attempt },
 }
 
 #[derive(Clone, Debug, PartialEq)]

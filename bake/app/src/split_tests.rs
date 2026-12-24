@@ -617,3 +617,42 @@ fn splitting_beside_the_new_chat_form_does_not_copy_it() {
     assert_eq!((rt.state.chats.active(), rt.state.route()), (1, Some(&Route::Home)));
     assert_eq!(rt.state.chats.get(FIRST).unwrap().nav.route(), Some(&Route::NewSession { project: None }));
 }
+
+#[test]
+fn a_link_found_late_in_a_tab_already_open_settles_the_tab_that_waited() {
+    if !isolated("split::a_link_found_late_in_a_tab_already_open_settles_the_tab_that_waited") {
+        return;
+    }
+    let dir = Dir::new("split-link-tab");
+    let mut rt = opened(&dir);
+    rt.update(|s, _| crate::over::nav::send(s, agenthail_ui::nav::Event::OpenBehind(Route::session("old"))));
+    link(&mut rt, "session/old2");
+    assert!(matches!(rt.state.chat().nav.state(), agenthail_ui::nav::State::Resolving { .. }));
+    rt.update(|s, _| crate::link::found_for_test(s, ready("old")));
+    settle(&mut rt);
+    assert_eq!(rt.state.selected(), Some("old"));
+    rt.update(|s, _| s.clock += 1000.0);
+    for _ in 0..10 {
+        rt.frame(DT);
+    }
+    assert_eq!(shown(&rt), [["a", "old"]], "the tab that waited is back on what it showed");
+}
+
+#[test]
+fn splitting_takes_the_cursor_from_every_field_of_the_form() {
+    if !isolated("split::splitting_takes_the_cursor_from_every_field_of_the_form") {
+        return;
+    }
+    for field in 0..4 {
+        let dir = Dir::new("split-form-fields");
+        let mut rt = opened(&dir);
+        rt.update(|s, _| {
+            crate::over::nav::go(s, Route::NewSession { project: None });
+            crate::ui::new_session::focus_for_test(s, field);
+        });
+        settle(&mut rt);
+        rt.update(|s, _| splits::split(s, DockEdge::Right));
+        settle(&mut rt);
+        assert!(rt.state.chats.active() == 1 && !crate::ui::new_session::focused_for_test(&rt.state), "field {field}");
+    }
+}
