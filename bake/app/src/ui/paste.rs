@@ -52,11 +52,17 @@ pub fn tokenized(text: &str) -> String {
     paste::shared().add(text).unwrap_or_else(|| text.to_string())
 }
 
-pub fn set_composer(s: &mut App, draft: &str) {
+/// Replaces the message box and saves it at once, so only typing can leave it ahead of the saved draft.
+pub fn set_composer(s: &mut App, text: &str) {
     finish(s);
     let focused = s.chat().composer.focused;
-    s.chat_mut().composer = edit(draft);
+    s.chat_mut().composer = edit(text);
     s.chat_mut().composer.focused = focused;
+    if let Some(id) = s.chat().composer_for.clone() {
+        let draft = draft(s);
+        s.drafts.set(&id, &draft);
+        s.chat_mut().agreed = draft;
+    }
 }
 
 fn insert(s: &mut App, content: &ClipboardContent) -> bool {
@@ -96,8 +102,11 @@ pub fn field(s: &App, input: El) -> El {
         .pill_style(|_| PillStyle::new().bg(hover()).fg(theme::ink()).ring(line(), 1.0).radius(5.0))
 }
 
-fn open(s: &mut App, marker: &str, tx: &mut Tx) -> bool {
+pub(crate) fn open(s: &mut App, marker: &str, tx: &mut Tx) -> bool {
+    let reopened = s.chat().paste.as_ref().filter(|p| p.marker == marker).map(|p| p.pending.clone());
     finish(s);
+    let there = |m: &str| s.chat().composer.pills().any(|(_, id)| id == m);
+    let Some(marker) = std::iter::once(marker).chain(reopened.as_deref()).find(|m| there(m)) else { return false };
     let Some(pasted) = paste::shared().text(marker).map(str::to_string) else { return false };
     let Some(pending) = paste::shared().add(&pasted) else { return false };
     let mut edit = TextEdit::new(pasted);

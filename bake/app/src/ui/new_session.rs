@@ -600,9 +600,7 @@ fn put_in_box(s: &mut App, session: &str, words: &str) {
     if words.trim().is_empty() {
         return;
     }
-    let both = feed::composer::put_back(&crate::shown_text(s, session), words);
-    super::chat_pane::fill(s, session, &both, false);
-    s.drafts.set(session, &both);
+    super::chat_pane::hand_back(s, session, words, false);
     crate::over::layout::save(s);
 }
 

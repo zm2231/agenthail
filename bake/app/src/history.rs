@@ -356,8 +356,7 @@ pub fn share(session: String, anchor: String, text: String) -> impl Fn(&mut App,
 
 pub fn edit(pane: crate::ui::chat_pane::Id, text: String) -> impl Fn(&mut App, &mut Tx) + 'static {
     crate::ui::chat_pane::act(pane, move |s, _| {
-        let merged = feed::composer::put_back(&crate::ui::paste::draft(s), &text);
-        crate::ui::paste::set_composer(s, &merged);
-        s.chat_mut().composer.focused = true;
+        let Some(id) = s.chat().composer_for.clone() else { return };
+        crate::ui::chat_pane::hand_back(s, &id, &text, true);
     })
 }

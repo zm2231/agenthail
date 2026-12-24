@@ -209,6 +209,15 @@ pub fn fill(s: &mut App, chat: &str, draft: &str, focus: bool) -> bool {
     any
 }
 
+/// Puts words that came back in front of the unsent draft for `chat`, ending any look at an older prompt first.
+pub fn hand_back(s: &mut App, chat: &str, words: &str, focus: bool) {
+    super::complete::stop_recall(s, chat);
+    let merged = feed::composer::put_back(&crate::shown_text(s, chat), words);
+    if !fill(s, chat, &merged, focus) {
+        s.drafts.set(chat, &merged);
+    }
+}
+
 /// Puts the cursor in this pane's message box if this is the active pane.
 pub fn take_cursor(s: &mut App) {
     if s.chats.active == s.chat().id {

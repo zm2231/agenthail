@@ -298,3 +298,121 @@ fn letters_typed_in_both_copies_before_a_redraw_are_all_kept() {
     assert_eq!(shown[0], shown[1]);
     assert!(shown[0].len() == 2 && shown[0].contains('x') && shown[0].contains('y'), "{shown:?}");
 }
+
+#[test]
+fn the_same_letter_typed_again_right_after_sending_it_stays() {
+    if !isolated("two_chats::the_same_letter_typed_again_right_after_sending_it_stays") {
+        return;
+    }
+    let dir = Dir::new("two-chats-again");
+    let ready = session(LEFT, 0, json!({"capabilities": {"send": true, "attach": true}}));
+    let mut rt = runtime(app(vec![ready], &dir), (1440.0, 900.0));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session(LEFT)));
+    settle(&mut rt);
+    let (client, log) = super::steer_now::steering_daemon();
+    rt.update(|s, _| {
+        s.hosts.connected(client);
+        s.fixtures = None;
+    });
+    letters(&mut rt, "x");
+    settle(&mut rt);
+    key(&mut rt, Key::Enter);
+    key(&mut rt, Key::Text("x".into()));
+    let sent = super::steer_now::heard(&mut rt, &log, "send");
+    assert_eq!(sent["message"].as_str(), Some("x"));
+    settle(&mut rt);
+    assert_eq!((boxes(&rt), rt.state.drafts.get(LEFT)), (vec!["x".to_string()], "x"));
+}
+
+#[test]
+fn a_message_handed_back_during_recall_keeps_the_unsent_words_too() {
+    if !isolated("two_chats::a_message_handed_back_during_recall_keeps_the_unsent_words_too") {
+        return;
+    }
+    for elsewhere in [false, true] {
+        let dir = Dir::new("two-chats-recall-back");
+        let mut rt = two_chats(&dir);
+        rt.update(|s, _| crate::ui::complete::delivered(s, LEFT, "an old prompt"));
+        click(&mut rt, 300.0);
+        letters(&mut rt, "unsent");
+        key(&mut rt, Key::Up);
+        settle(&mut rt);
+        assert_eq!(said(&rt).0, "an old prompt");
+        if elsewhere {
+            rt.update(|s, _| {
+                crate::ui::window::open(s, LEFT);
+                crate::over::nav::go(s, agenthail_ui::nav::Route::session(RIGHT));
+            });
+            settle(&mut rt);
+        }
+        send(&rt, Bg::QueueDone(LEFT.into(), ("local".into(), 7), feed::queue::Done::TakenBack("taken back".into())));
+        settle(&mut rt);
+        let saved = crate::over::layout::encode(&rt.state);
+        for words in ["unsent", "taken back"] {
+            assert!(crate::shown_text(&rt.state, LEFT).contains(words), "elsewhere {elsewhere}: {words}");
+            assert!(saved.contains(words), "elsewhere {elsewhere}: {words} is saved");
+        }
+    }
+}
+
+#[test]
+fn a_pasted_text_removed_in_one_copy_does_not_open_in_the_other() {
+    if !isolated("two_chats::a_pasted_text_removed_in_one_copy_does_not_open_in_the_other") {
+        return;
+    }
+    let dir = Dir::new("two-chats-pill");
+    let mut rt = two_chats(&dir);
+    both_on_the_left_chat(&mut rt);
+    click(&mut rt, 300.0);
+    rt.paste_content(rune::ClipboardContent::new("line\n".repeat(20)));
+    settle(&mut rt);
+    assert_eq!(rt.state.chats.iter().map(|p| p.composer.pills().count()).collect::<Vec<_>>(), [1, 1]);
+    let marker = rt.state.chat().composer.pills().next().unwrap().1.to_string();
+    let press_the_pill = |rt: &mut Runtime<App>| {
+        let [x, y, _, _] = rt.presented("composer@1").expect("the right box is drawn").0;
+        rt.pointer_move(x + 20.0, y + 10.0);
+        rt.pointer_down(x + 20.0, y + 10.0);
+        rt.pointer_up(x + 20.0, y + 10.0);
+    };
+    press_the_pill(&mut rt);
+    settle(&mut rt);
+    let open = |rt: &Runtime<App>| rt.state.chats.iter().map(|p| p.paste.is_some()).collect::<Vec<_>>();
+    assert_eq!(open(&rt), [false, true], "the pill opens in the pane it was pressed in");
+    key(&mut rt, Key::Escape);
+    settle(&mut rt);
+    assert_eq!(open(&rt), [false, false]);
+    click(&mut rt, 500.0);
+    key(&mut rt, Key::Backspace);
+    press_the_pill(&mut rt);
+    settle(&mut rt);
+    rt.update(|s, tx| assert!(!crate::ui::paste::open(s, &marker, tx), "a pill that's gone opens nothing"));
+    assert!(rt.state.chats.iter().all(|p| p.composer.pills().count() == 0 && p.paste.is_none()));
+}
+
+#[test]
+fn a_send_that_fails_late_comes_back_to_its_own_chat() {
+    if !isolated("two_chats::a_send_that_fails_late_comes_back_to_its_own_chat") {
+        return;
+    }
+    let dir = Dir::new("two-chats-fails");
+    let mut rt = two_chats(&dir);
+    rt.update(|s, _| {
+        s.hosts.connected(feed::catalog::Client::new("http://127.0.0.1:1", "t"));
+        s.fixtures = None;
+    });
+    click(&mut rt, 900.0);
+    letters(&mut rt, "for the right");
+    key(&mut rt, Key::Enter);
+    press_at(&mut rt, 300.0);
+    letters(&mut rt, "left");
+    let started = std::time::Instant::now();
+    while rt.state.unsent.list(RIGHT).is_empty() {
+        assert!(started.elapsed() < WAIT, "the send never failed");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rt.frame(DT);
+    }
+    settle(&mut rt);
+    letters(&mut rt, "!");
+    assert_eq!(said(&rt).0, "left!");
+    assert!(rt.state.unsent.list(LEFT).is_empty() && rt.state.unsent.list(RIGHT)[0].text == "for the right");
+}

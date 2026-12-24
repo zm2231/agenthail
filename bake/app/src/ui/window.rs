@@ -215,7 +215,6 @@ pub fn keep_drafts(s: &mut App) {
             let (saved, draft) = (s.drafts.get(&id).to_string(), super::paste::draft(s));
             if saved != draft && !(saved.is_empty() && draft.trim().is_empty()) {
                 super::paste::set_composer(s, &saved);
-                s.chat_mut().agreed = saved;
             }
         });
     }

@@ -305,6 +305,10 @@ pub fn submit(s: &mut App, id: &str, tx: &mut Tx) {
 }
 
 fn accept(s: &mut App, item: &Item) {
+    let offered = s.chat().composer_for.as_deref().and_then(|id| session(s, id)).is_some_and(|x| shown(s, x).0.iter().any(|i| i.id == item.id));
+    if !offered {
+        return;
+    }
     s.chat_mut().popup.highlighted = 0;
     s.chat_mut().composer.focused = true;
     if picking_model(s) {
@@ -411,6 +415,18 @@ fn leave_history(s: &mut App, left: &str) {
         && recalled == Some(super::paste::expand(s.drafts.get(left)))
     {
         s.drafts.set(left, &draft);
+    }
+}
+
+/// Puts the unsent draft for `id` back if an older prompt is showing in its place.
+pub fn stop_recall(s: &mut App, id: &str) {
+    if let Some((_, origin)) = browse_origins(s).into_iter().find(|(chat, _)| chat == id)
+        && !super::chat_pane::fill(s, id, &origin, false)
+    {
+        s.drafts.set(id, &origin);
+    }
+    if let Some(h) = s.complete.history.get_mut(id) {
+        h.leave();
     }
 }
 

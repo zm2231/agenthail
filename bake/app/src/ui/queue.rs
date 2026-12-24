@@ -95,9 +95,7 @@ pub(crate) fn run(s: &mut App, id: &str, row: Queued, op: Op) {
 }
 
 fn hand_back(s: &mut App, id: &str, message: &str) {
-    let merged = feed::composer::put_back(&crate::shown_text(s, id), message);
-    super::chat_pane::fill(s, id, &merged, true);
-    s.drafts.set(id, &merged);
+    super::chat_pane::hand_back(s, id, message, true);
 }
 
 pub(crate) fn done(s: &mut App, id: String, working: (String, i64), done: Done) {

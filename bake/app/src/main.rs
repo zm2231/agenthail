@@ -1150,9 +1150,7 @@ pub fn put_back_unsent(s: &mut App, id: &str) {
     if unsent.busy == Some(Busy::Steer) {
         s.busy_pick.insert(id.to_string(), Busy::Steer);
     }
-    let merged = feed::composer::put_back(&shown_text(s, id), &ui::paste::unsent_draft(&unsent));
-    ui::chat_pane::fill(s, id, &merged, true);
-    s.drafts.set(id, &merged);
+    ui::chat_pane::hand_back(s, id, &ui::paste::unsent_draft(&unsent), true);
     ui::attach::restore(s, id, &unsent);
     over::layout::save(s);
 }
@@ -1256,8 +1254,7 @@ fn dispatch(s: &mut App, id: &str, pending: Unsent, resent: bool, tx: &mut Tx) {
     let id = id.to_string();
     s.confirming.remove(&id);
     s.in_flight.entry(id.clone()).or_default().push(pending.clone());
-    let held = shown_text(s, &id);
-    s.drafts.set(&id, &held);
+    ui::window::keep_drafts(s);
     if let Err(error) = over::layout::save_now(s) {
         settle(s, &id, &pending.key);
         put_back(s, &id, &pending);
@@ -1364,10 +1361,7 @@ pub fn composer_note(s: &App, id: &str) -> Option<String> {
 }
 
 pub fn put_in_composer(s: &mut App, id: &str, text: &str) {
-    let merged = feed::composer::put_back(&shown_text(s, id), text);
-    if !ui::chat_pane::fill(s, id, &merged, true) {
-        s.drafts.set(id, &merged);
-    }
+    ui::chat_pane::hand_back(s, id, text, true);
     over::layout::save(s);
 }
 
