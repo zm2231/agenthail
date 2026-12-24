@@ -36,8 +36,19 @@ func TestAWaitOnTheLeadStaysWithItWhileItIsBusyOrWaitsOnThePersonUntilItPassesIt
 	if pushes.count(turnNeedsYouEvent) != 1 {
 		t.Fatalf("pushes: %d, want only the lead's own wait", pushes.count(turnNeedsYouEvent))
 	}
-	if notices := f.waitNotices(t, "lead"); len(notices) != 1 || !strings.Contains(notices[0], "is still waiting on you: Merge the schema change") {
-		t.Fatalf("the lead's one notice is not its reminder: %q", notices)
+	var reminders, stale int
+	notices := f.queuedWaitNotices(t, "lead")
+	for _, notice := range notices {
+		status, message, _ := strings.Cut(notice, ": ")
+		switch {
+		case strings.Contains(message, "is still waiting on you: Merge the schema change"):
+			reminders++
+		case status != "canceled" && status != "delivered":
+			stale++
+		}
+	}
+	if reminders != 1 || stale != 0 {
+		t.Fatalf("the lead has %d reminders and %d first notices still to come, want one reminder: %q", reminders, stale, notices)
 	}
 
 	request := map[string]any{"requestId": "turn:turn-1", "sessionId": "worker", "decision": "escalate", "message": "only you can merge"}

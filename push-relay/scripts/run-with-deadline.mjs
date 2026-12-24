@@ -26,7 +26,8 @@ function signalGroup(child, signal) {
   try {
     process.kill(-child.pid, signal)
   } catch (error) {
-    if (error.code !== "ESRCH") throw error
+    // macOS can answer EPERM instead of ESRCH for a group that has just ended.
+    if (error.code !== "ESRCH" && error.code !== "EPERM") throw error
   }
 }
 
