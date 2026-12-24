@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use agenthail_ui::form;
-use agenthail_ui::nav::State;
 use agenthail_ui::wake::{self, Window};
 use rune::{Drag, El, Phase, ScrollPos, Tx, col, el, row};
 
@@ -351,10 +350,8 @@ pub fn page(s: &App) -> Option<Under> {
     if let Some(whole) = crate::ui::connect::whole_shown(s) {
         return Under::list(whole);
     }
-    match s.chat().nav.state() {
-        State::Showing { route, .. } | State::Gone { route, .. } => crate::kinds::of(route).scrolls(s, route),
-        State::Resolving { .. } => None,
-    }
+    let at = crate::kinds::drawn(&s.chat().nav)?;
+    crate::kinds::of(at).scrolls(s, at)
 }
 
 pub fn panel(s: &App) -> Option<Under> {

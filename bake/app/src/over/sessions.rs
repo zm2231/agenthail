@@ -17,7 +17,8 @@ use crate::shell::rows::{self, Second};
 use crate::over::ui::{self, BODY, BODY_STRONG, CAPTION, META, PAGE, base, weak};
 use agenthail_ui::theme;
 use crate::App;
-use crate::over::listing::{State, state, state_mut};
+use crate::over::listing::{State, change, state};
+use crate::ui::chat_pane;
 
 pub fn need_of<'a>(s: &'a App, x: &Session) -> Option<&'a crate::over::Need> {
     find_need(&s.ov.needs, &x.id, None)
@@ -153,7 +154,7 @@ fn project_group(s: &App, p: &TreeProject, computers: &HashMap<String, String>, 
         }
     }
     if let Some(more) = p.more_label(expanded, keeping) {
-        let id = p.id.clone();
+        let (pane, id) = (s.chat().id, p.id.clone());
         body = body.child(
             row()
                 .key(format!("more-{}", p.id))
@@ -167,9 +168,11 @@ fn project_group(s: &App, p: &TreeProject, computers: &HashMap<String, String>, 
                 .label(more.clone())
                 .focusable(true)
                 .on_press(move |s: &mut App| {
-                    if !state_mut(s).expanded.remove(&id) {
-                        state_mut(s).expanded.insert(id.clone());
-                    }
+                    change(s, pane, |list| {
+                        if !list.expanded.remove(&id) {
+                            list.expanded.insert(id.clone());
+                        }
+                    })
                 })
                 .child(text(more).font(k.text(META)).color(theme::ink2())),
         );
@@ -195,7 +198,7 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     let compact = form::compact();
     let labels: Vec<String> = SCOPES.iter().map(|(label, scope)| view.filter(|_| !compact).and_then(|v| v.count(scope)).map_or(label.to_string(), |n| format!("{label} {n}"))).collect();
     let scopes = SegmentedControl::new(&labels, Some(state(s).scope)).label("Show");
-    let scopes = ui::filter_wide(scopes).on_pick(|s: &mut App, i, _| state_mut(s).scope = i).build(k).key("chats-scope");
+    let scopes = ui::filter_wide(scopes).on_pick(move |s: &mut App, i, _| change(s, pane, |list| list.scope = i)).build(k).key("chats-scope");
 
     let mut statuses: Vec<String> = vec![ALL_STATUSES.into()];
     statuses.extend(STATUSES.iter().map(|(_, label)| label.to_string()));
@@ -204,11 +207,13 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
         .title("Status")
         .current(Some(&status))
         .open(state(s).status_open)
-        .on_toggle(|s: &mut App| { let list = state_mut(s); list.status_open = !list.status_open })
-        .on_close(|s: &mut App| state_mut(s).status_open = false)
-        .on_choose(|s: &mut App, v: &str, _| {
-            state_mut(s).status = STATUSES.iter().find(|(_, label)| *label == v).map(|(kind, _)| kind.to_string());
-            state_mut(s).status_open = false;
+        .on_toggle(move |s: &mut App| change(s, pane, |list| list.status_open = !list.status_open))
+        .on_close(move |s: &mut App| change(s, pane, |list| list.status_open = false))
+        .on_choose(move |s: &mut App, v: &str, _| {
+            change(s, pane, |list| {
+                list.status = STATUSES.iter().find(|(_, label)| *label == v).map(|(kind, _)| kind.to_string());
+                list.status_open = false;
+            })
         })
         .build(k, layer);
 
@@ -219,11 +224,13 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
         .title("Agent")
         .current(Some(&surface))
         .open(state(s).surface_open)
-        .on_toggle(|s: &mut App| { let list = state_mut(s); list.surface_open = !list.surface_open })
-        .on_close(|s: &mut App| state_mut(s).surface_open = false)
-        .on_choose(|s: &mut App, v: &str, _| {
-            state_mut(s).surface = state(s).surfaces().iter().find(|x| feed::projects::surface_label(x) == v).cloned();
-            state_mut(s).surface_open = false;
+        .on_toggle(move |s: &mut App| change(s, pane, |list| list.surface_open = !list.surface_open))
+        .on_close(move |s: &mut App| change(s, pane, |list| list.surface_open = false))
+        .on_choose(move |s: &mut App, v: &str, _| {
+            change(s, pane, |list| {
+                list.surface = list.surfaces().iter().find(|x| feed::projects::surface_label(x) == v).cloned();
+                list.surface_open = false;
+            })
         })
         .build(k, layer);
 
@@ -236,11 +243,13 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
         .title("Project")
         .current(Some(&current))
         .open(state(s).project_open)
-        .on_toggle(|s: &mut App| { let list = state_mut(s); list.project_open = !list.project_open })
-        .on_close(|s: &mut App| state_mut(s).project_open = false)
+        .on_toggle(move |s: &mut App| change(s, pane, |list| list.project_open = !list.project_open))
+        .on_close(move |s: &mut App| change(s, pane, |list| list.project_open = false))
         .on_choose(move |s: &mut App, v: &str, _| {
-            state_mut(s).project = choices.iter().find(|(_, label)| label == v).map(|(id, _)| id.clone());
-            state_mut(s).project_open = false;
+            change(s, pane, |list| {
+                list.project = choices.iter().find(|(_, label)| label == v).map(|(id, _)| id.clone());
+                list.project_open = false;
+            })
         })
         .build(k, layer);
 
@@ -268,7 +277,7 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
                 .on_edit(move |s: &mut App| s.chats.edit(pane, |p| Some(&mut p.page_mut::<State>().query))),
         );
     let refined = state(s).status.is_some() || state(s).surface.is_some();
-    let clear = || Button::new("Clear filters").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(|s: &mut App| state_mut(s).clear_refinement()).build(k);
+    let clear = || Button::new("Clear filters").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(move |s: &mut App| change(s, pane, State::clear_refinement)).build(k);
     if compact {
         let filters = row().w_full().gap(theme::space::S8).items_center().flex_wrap().child(status).child(surface).child(project).children(refined.then(clear));
         let found = col().w_full().gap(theme::space::S12).child(search.w_full()).child(scopes);
@@ -328,12 +337,12 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
                 .gap(10.0)
                 .items_center()
                 .child(text(error.clone()).font(k.text(META)).color(theme::fail()).wrap().shrink())
-                .child(Button::new("Try again").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(crate::over::listing::retry).build(&k).key("sessions-retry")),
+                .child(Button::new("Try again").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(chat_pane::act(s.chat().id, |s, _| crate::over::listing::retry(s))).build(&k).key("sessions-retry")),
         );
     } else if state(s).loading_more() {
         list = list.child(text("Loading…".to_string()).font(k.text(META)).color(theme::ink3()));
     } else if listing.is_some_and(|l| l.next.is_some()) {
-        list = list.child(Button::new("Show more").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(crate::over::listing::more).build(&k).key("sessions-more"));
+        list = list.child(Button::new("Show more").variant(ButtonVariant::Ghost).control_size(ControlSize::Small).on_press(chat_pane::act(s.chat().id, |s, _| crate::over::listing::more(s))).build(&k).key("sessions-more"));
     }
     let main = crate::shell::beside::scrolls_headed("sessions", col().w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(list);
     let page = Page::new(main).title(crate::over::nav::title(s, &k, ui::crumb(&[("Chats", true)], &k))).actions(ui::needs_button(s, &k));
@@ -347,10 +356,7 @@ pub fn route() -> agenthail_ui::nav::Route {
 /// Goes to the list of chats, wherever it's open, and narrows it.
 pub fn open(s: &mut App, narrow: impl FnOnce(&mut State)) {
     crate::over::nav::go(s, route());
-    let pane = s.chats.active();
-    if let Some(pane) = s.chats.get_mut(pane) {
-        narrow(pane.page_mut());
-    }
+    change(s, s.chats.active(), narrow);
 }
 
 pub fn show_surface(s: &mut App, surface: &str) {

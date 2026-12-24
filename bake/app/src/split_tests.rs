@@ -700,3 +700,75 @@ fn a_page_in_a_wide_pane_and_a_narrow_one_fits_each() {
     }
     assert_eq!(sizes(&rt), was, "and they don't take turns");
 }
+
+#[test]
+fn a_filter_left_open_closes_with_the_pane_and_never_changes_the_other_list() {
+    if !isolated("split::a_filter_left_open_closes_with_the_pane_and_never_changes_the_other_list") {
+        return;
+    }
+    use crate::over::listing::State;
+    let dir = Dir::new("split-filter-menu");
+    let mut rt = opened(&dir);
+    rt.update(|s, _| crate::over::sessions::open(s, |_| {}));
+    settle(&mut rt);
+    press(&mut rt, Key::Command('d'), CMD);
+    let chat = Route::session("d");
+    rt.update(|s, _| crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(chat)));
+    rt.update(|s, _| chat_pane::activate(s, FIRST));
+    for filter in 0..3 {
+        rt.update(|s, _| {
+            chat_pane::activate(s, FIRST);
+            let list: &mut State = s.chat_mut().page_mut();
+            *[&mut list.status_open, &mut list.surface_open, &mut list.project_open][filter] = true;
+        });
+        settle(&mut rt);
+        link(&mut rt, "session/d");
+        settle(&mut rt);
+        assert_eq!(rt.state.chats.active(), 1);
+        assert!(!rt.state.chats.iter().any(|p| p.page::<State>().menu_open()), "filter {filter}");
+    }
+    rt.update(|s, _| crate::over::listing::change(s, FIRST, |list| list.status_open = true));
+    settle(&mut rt);
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(!rt.state.chats.get(FIRST).unwrap().page::<State>().menu_open(), "a menu closes in the pane that drew it");
+}
+
+#[test]
+fn home_behind_a_zoomed_chat_is_not_on_screen() {
+    if !isolated("split::home_behind_a_zoomed_chat_is_not_on_screen") {
+        return;
+    }
+    let dir = Dir::new("split-zoom-pace");
+    let mut rt = opened(&dir);
+    press(&mut rt, Key::Command('d'), CMD);
+    rt.update(|s, _| {
+        chat_pane::within(s, FIRST, |s| crate::over::nav::go(s, Route::home()));
+        chat_pane::activate(s, 1);
+    });
+    settle(&mut rt);
+    assert!(crate::ledger_pace::on_screen(&rt.state).every());
+    rt.update(|s, _| {
+        s.chats.layout.maximize(1);
+    });
+    assert!(!crate::ledger_pace::on_screen(&rt.state).every(), "zoomed over");
+    rt.update(|s, _| {
+        s.chats.layout.restore();
+    });
+    assert!(crate::ledger_pace::on_screen(&rt.state).every());
+}
+
+#[test]
+fn a_project_found_late_is_brought_into_the_sidebar() {
+    if !isolated("split::a_project_found_late_is_brought_into_the_sidebar") {
+        return;
+    }
+    let dir = Dir::new("split-late-project");
+    let mut rt = opened(&dir);
+    link(&mut rt, "project/not-listed");
+    settle(&mut rt);
+    if matches!(rt.state.chat().nav.state(), agenthail_ui::nav::State::Gone { .. }) {
+        assert_eq!(rt.state.revealed, None, "a row that isn't there wasn't shown");
+    } else {
+        panic!("the project is missing: {:?}", rt.state.chat().nav.state());
+    }
+}

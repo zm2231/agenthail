@@ -28,7 +28,9 @@ impl Kind for Chats {
     }
 
     fn put_down(&self, s: &mut App) {
-        listing::state_mut(s).query.focused = false;
+        let list = listing::state_mut(s);
+        list.query.focused = false;
+        list.close_menus();
     }
 
     fn state(&self) -> Option<Box<dyn std::any::Any>> {

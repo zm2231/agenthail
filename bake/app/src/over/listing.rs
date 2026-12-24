@@ -109,6 +109,10 @@ impl State {
         self.status_open || self.surface_open || self.project_open
     }
 
+    pub fn close_menus(&mut self) {
+        (self.status_open, self.surface_open, self.project_open) = (false, false, false);
+    }
+
     pub fn clear_refinement(&mut self) {
         self.status = None;
         self.surface = None;
@@ -122,6 +126,13 @@ pub fn state(s: &App) -> &State {
 
 pub fn state_mut(s: &mut App) -> &mut State {
     s.chat_mut().page_mut()
+}
+
+/// Changes the list in one pane, whichever is in use by then.
+pub fn change(s: &mut App, pane: crate::ui::chat_pane::Id, f: impl FnOnce(&mut State)) {
+    if let Some(pane) = s.chats.get_mut(pane) {
+        f(pane.page_mut());
+    }
 }
 
 /// A chat any of the window's lists has read.
@@ -318,7 +329,7 @@ pub fn poll(s: &mut App) -> bool {
         take(s, read, request, got);
         changed |= loading || shown(state(s)) != before;
     }
-    let visible = s.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS));
+    let visible = s.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS)) && crate::shell::splits::shows(s, s.chat().id);
     state_mut(s).visible = visible;
     if !visible || s.hosts.client().is_none() {
         return changed;

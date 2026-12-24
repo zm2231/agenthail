@@ -155,3 +155,17 @@ fn a_session_tab_opens_in_its_own_window() {
     assert_eq!(routes(&s), sessions(&["b"]));
     assert!(s.windows.holds("a"));
 }
+
+#[test]
+fn builds_before_chats_had_a_link_can_read_the_tab_and_a_page_that_is_gone_keeps_the_place() {
+    let mut s = app();
+    go(&mut s, Route::session("a"));
+    send(&mut s, Event::NewTab(Route::chats()));
+    send(&mut s, Event::NewTab(Route::session("b")));
+    send(&mut s, Event::ActivateTab(1));
+    let saved = saved(&s);
+    assert_eq!((&saved["tabs"][1]["sessions"], &saved["active"]), (&json!(true), &json!(1)));
+    let without = json!({ "tabs": [{ "url": "agenthail://removed/1" }, { "url": "agenthail://session/a" }, { "url": "agenthail://session/b" }], "active": 1 });
+    load(&mut s, &without, &Value::Null);
+    assert_eq!((routes(&s), s.chat().nav.active()), (sessions(&["a", "b"]), 0));
+}

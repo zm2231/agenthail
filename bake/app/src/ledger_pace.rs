@@ -21,6 +21,11 @@ impl OnScreen {
         OnScreen { all: false, projects: projects.iter().map(|p| p.to_string()).collect() }
     }
 
+    #[cfg(test)]
+    pub fn every(&self) -> bool {
+        self.all
+    }
+
     fn has(&self, id: &str, key: &str) -> bool {
         self.all || self.projects.contains(id) || self.projects.contains(key)
     }
@@ -28,7 +33,7 @@ impl OnScreen {
 
 pub fn on_screen(s: &App) -> OnScreen {
     let mut screen = OnScreen::default();
-    for at in s.chats.iter().filter_map(|p| p.nav.route()) {
+    for at in s.chats.iter().filter(|p| crate::shell::splits::shows(s, p.id)).filter_map(|p| p.nav.route()) {
         let kind = crate::kinds::of(at);
         screen.all |= kind.shows_every_project();
         screen.projects.extend(kind.ledger(s, at));

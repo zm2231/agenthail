@@ -42,4 +42,12 @@ impl Kind for NewChat {
     fn copies(&self) -> bool {
         false
     }
+
+    fn reopens(&self) -> bool {
+        false
+    }
+
+    fn closed(&self, s: &mut App, _: &Route) {
+        new_session::left(s);
+    }
 }

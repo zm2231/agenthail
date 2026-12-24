@@ -32,6 +32,14 @@ pub fn on(s: &App) -> bool {
     possible(s) && s.chats.iter().count() > 1
 }
 
+/// Whether a pane is on screen, not behind one that fills the window.
+pub fn shows(s: &App, id: Id) -> bool {
+    match s.chats.layout.maximized() {
+        Some(whole) if on(s) => *whole == id,
+        _ => on(s) || s.chats.active() == id,
+    }
+}
+
 /// Whether this is being drawn as one pane among several.
 pub fn drawing(s: &App) -> bool {
     s.chats.around.borrow().is_some()

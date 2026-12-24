@@ -1615,10 +1615,7 @@ fn poll_all(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     for w in due {
         ui::window::within(s, w, refresh_diff);
     }
-    let row = match s.chat().nav.state() {
-        agenthail_ui::nav::State::Showing { route, .. } | agenthail_ui::nav::State::Gone { route, .. } => kinds::of(route).row(s, route),
-        agenthail_ui::nav::State::Resolving { .. } => None,
-    };
+    let row = kinds::drawn(&s.chat().nav).and_then(|at| kinds::of(at).row(s, at));
     match row {
         None => s.revealed = None,
         Some(row) if s.revealed.as_deref() != Some(row.as_str()) && s.ov.sidebar.is_open() => {

@@ -27,3 +27,9 @@ fn a_link_that_names_no_page_is_refused() {
         assert!(crate::link::parse(&format!("{}://{path}", crate::link::SCHEME)).is_none(), "{path}");
     }
 }
+
+#[test]
+fn no_two_kinds_keep_the_same_type_of_state() {
+    let states: Vec<_> = kinds::all().iter().filter_map(|k| k.state()).map(|x| (*x).type_id()).collect();
+    assert_eq!(states.iter().collect::<HashSet<_>>().len(), states.len());
+}

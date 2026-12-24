@@ -106,7 +106,7 @@ pub trait Kind: Sync {
     }
 
     /// What the page keeps in each pane: its search, filters and what it has read. Reached by its type, with
-    /// `ChatPane::page`.
+    /// `ChatPane::page`, so the type is this kind's own.
     fn state(&self) -> Option<Box<dyn std::any::Any>> {
         None
     }
@@ -119,10 +119,18 @@ pub trait Kind: Sync {
     /// This pane doesn't have the keyboard any more.
     fn put_down(&self, _: &mut App) {}
 
-    /// Whether two panes can have the same page.
+    /// Whether a split can show the same page in both panes.
     fn copies(&self) -> bool {
         true
     }
+
+    /// Whether a tab of it that was closed is offered back.
+    fn reopens(&self) -> bool {
+        true
+    }
+
+    /// A tab with it was closed, on show or not. On show, `leave` ran first.
+    fn closed(&self, _: &mut App, _: &Route) {}
 }
 
 pub fn all() -> &'static [&'static dyn Kind] {
@@ -176,6 +184,15 @@ pub fn poll(s: &mut App) -> bool {
 /// Whether the page in this pane has a menu open.
 pub fn menu_open(s: &App) -> bool {
     s.route().is_some_and(|at| of(at).menu_open(s))
+}
+
+/// The page this pane draws: the one it's showing, or a removed chat's, which has a page of its own.
+pub fn drawn(nav: &agenthail_ui::nav::Nav) -> Option<&Route> {
+    use agenthail_ui::nav::{GoneWhy, State};
+    match nav.state() {
+        State::Showing { route, .. } | State::Gone { route, why: GoneWhy::SessionRemoved, .. } => Some(route),
+        State::Gone { .. } | State::Resolving { .. } => None,
+    }
 }
 
 /// The project the page in this pane is about.

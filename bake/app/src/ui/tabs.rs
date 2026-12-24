@@ -375,21 +375,17 @@ fn shut(s: &mut App, id: TabId) -> Option<(Route, String)> {
     let i = s.chat().nav.index_of(id)?;
     let route = saved_route(&s.chat().nav.tabs()[i]);
     let title = route_title(s, &route);
-    let form = !kinds::of(&route).copies();
+    let kind = kinds::of(&route);
     let alone = s.chat().nav.tabs().len() == 1;
     if alone && crate::shell::splits::on(s) {
-        if form {
-            super::new_session::left(s);
-        }
+        kind.closed(s, &route);
         let pane = s.chat().id;
         crate::shell::splits::close(s, pane);
         return None;
     }
     crate::over::nav::send(s, Event::CloseTab(i));
-    if form {
-        super::new_session::left(s);
-    }
-    (!form && !(alone && route == Route::home())).then_some((route, title))
+    kind.closed(s, &route);
+    (kind.reopens() && !(alone && route == Route::home())).then_some((route, title))
 }
 
 fn offer_back(s: &mut App, mut shut: Vec<(Route, String)>) {
@@ -559,7 +555,12 @@ fn list(s: &App, layer: &mut Vec<El>, k: &Kit) {
 
 fn route_json(s: &App, route: &Route) -> Value {
     let title = route_title(s, route);
-    json!({ "url": route.url(SCHEME), "title": title })
+    let mut saved = json!({ "url": route.url(SCHEME), "title": title });
+    if route.is(agenthail_ui::nav::CHATS) {
+        // Builds before chats had a link know them by this alone.
+        saved["sessions"] = Value::Bool(true);
+    }
+    saved
 }
 
 fn route_of(v: &Value) -> Option<Route> {
@@ -579,13 +580,16 @@ fn nav_json(s: &App, nav: &Nav) -> Value {
 }
 
 fn nav_of(s: &mut App, saved: &Value) -> Option<Nav> {
-    let routes: Vec<(Route, Option<&str>)> = saved["tabs"].as_array()?.iter().filter_map(|t| route_of(t).map(|r| (r, t["title"].as_str()))).collect();
+    let tabs = saved["tabs"].as_array()?;
+    let routes: Vec<(Route, Option<&str>)> = tabs.iter().filter_map(|t| route_of(t).map(|r| (r, t["title"].as_str()))).collect();
     for (route, title) in &routes {
         if let (Some(id), Some(title)) = (route.session_id(), title) {
             s.tabs.names.insert(id.to_string(), (None, Some(title.to_string())));
         }
     }
     let active = saved["active"].as_u64().unwrap_or(0) as usize;
+    // Tabs this build has no page for are left out, so the active one moves up.
+    let active = tabs.iter().take(active).filter(|t| route_of(t).is_some()).count();
     Some(Nav::restore(routes.into_iter().map(|(r, _)| r).collect(), active))
 }
 

@@ -137,13 +137,11 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
 }
 
 fn page_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Vec<El>) -> El {
-    use agenthail_ui::nav::State;
     crate::shell::beside::lies_over(s, connect::room(s));
     let mut d = crate::kinds::Drawing { chrome, layer };
-    match crate::shell::swipe::nav(s).state() {
-        State::Showing { route, .. } => crate::kinds::of(route).draw(s, cx, route, &mut d),
-        State::Gone { route, .. } if s.selected().is_some() => crate::kinds::of(route).draw(s, cx, route, &mut d),
-        State::Gone { .. } | State::Resolving { .. } => {
+    match crate::kinds::drawn(crate::shell::swipe::nav(s)) {
+        Some(at) => crate::kinds::of(at).draw(s, cx, at, &mut d),
+        None => {
             let k = cx.kit();
             cx.with_kit(chrome, |cx| crate::over::nav::elsewhere(s, cx, &k))
         }
