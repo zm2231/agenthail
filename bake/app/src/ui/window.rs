@@ -691,7 +691,7 @@ fn on_screen(s: &App) -> impl Iterator<Item = (Id, &super::chat_pane::Chats)> {
 
 /// The chats in view, in any window.
 pub fn drawn_sessions(s: &App) -> Vec<String> {
-    on_screen(s).flat_map(|(_, panes)| panes.iter().filter(|p| !panes.covered(p.id))).filter_map(|p| session_of(&p.nav)).map(str::to_string).collect()
+    on_screen(s).flat_map(|(_, panes)| crate::shell::splits::drawn(panes)).filter_map(|p| session_of(&p.nav)).map(str::to_string).collect()
 }
 
 pub fn shown_sessions(s: &App) -> Vec<String> {

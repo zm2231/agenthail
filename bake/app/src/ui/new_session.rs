@@ -576,6 +576,8 @@ fn in_form<T>(s: &mut App, sent_from: Option<super::chat_pane::Id>, f: impl FnOn
     let pane = sent.or(Some(s.chat()).filter(shows)).or(s.chats.iter().find(shows)).or(s.chats.iter().find(|p| has_form(p))).map_or(here, |p| p.id);
     let out = super::chat_pane::within(s, pane, f).expect("the pane is open");
     if s.new_session.is_none() {
+        // Closing a page takes down what's said over the window, which here is about the chat that just started.
+        let said = s.ov.notice.clone();
         let rest: Vec<_> = s.chats.iter().filter(|p| p.id != pane).map(|p| p.id).collect();
         for id in rest {
             super::chat_pane::within(s, id, |s| {
@@ -584,6 +586,7 @@ fn in_form<T>(s: &mut App, sent_from: Option<super::chat_pane::Id>, f: impl FnOn
                 }
             });
         }
+        s.ov.notice = said;
     }
     out
 }

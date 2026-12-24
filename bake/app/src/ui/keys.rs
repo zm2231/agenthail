@@ -1,3 +1,4 @@
+use feed::catalog::Session;
 use rune::{Chord, KeyEvent, MenuItem, Tx};
 
 use super::bindings;
@@ -17,19 +18,23 @@ pub fn first(among: impl Iterator<Item = &'static Command>, matches: impl Fn(&Ch
 }
 
 pub fn is(id: &str, ev: &KeyEvent, tx: &Tx) -> bool {
-    bindings::chord(id).is_some_and(|c| c.matches_tx(ev, tx))
+    find(|c| c.matches_tx(ev, tx)).is_some_and(|c| c.id == id)
 }
 
 pub fn pressed(id: &str, ev: &KeyEvent) -> bool {
-    bindings::chord(id).is_some_and(|c| c.matches(ev))
+    find(|c| c.matches(ev)).is_some_and(|c| c.id == id)
 }
 
 pub const CLOSE_TAB: &str = "closeTab";
-const CLOSE_WINDOW: &str = "mod+w";
+/// Closes the window when it has no tab to close, whatever Close Tab's own keys are.
+pub const CLOSE_WINDOW: &str = "mod+w";
 
-fn close(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if is(CLOSE_TAB, ev, tx) && close_tab(s) {
-        return true;
+/// Closes the tab, or the window when that's all there is, if `hit` leaves these keys to it.
+fn close(s: &mut App, hit: Option<&Command>, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    match hit {
+        Some(c) if c.id != CLOSE_TAB => return false,
+        Some(_) if close_tab(s) => return true,
+        _ => {}
     }
     if !super::tabs::closes_tab(s) && CLOSE_WINDOW.parse::<Chord>().is_ok_and(|c| c.matches_tx(ev, tx)) {
         close_window(s, tx);
@@ -47,10 +52,11 @@ fn close_window(s: &mut App, tx: &mut Tx) {
 }
 
 pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if close(s, ev, tx) {
+    let hit = find(|c| c.matches_tx(ev, tx));
+    if close(s, hit, ev, tx) {
         return true;
     }
-    match find(|c| c.matches_tx(ev, tx)) {
+    match hit {
         Some(c) if c.id == CLOSE_TAB => false,
         Some(c) => {
             commands::run(s, c.id, tx);
@@ -60,11 +66,17 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     }
 }
 
-pub fn in_field(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if super::composer_keys::find(|c| c.matches_tx(ev, tx)).is_none() && close(s, ev, tx) {
+/// The same while typing a message to `x`, when the message box's own commands count too.
+pub fn typing(s: &mut App, x: &Session, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let hit = first(commands::all().iter().copied(), |c| c.matches_tx(ev, tx));
+    if close(s, hit, ev, tx) {
         return true;
     }
-    find(|c| c.matches_tx(ev, tx)).is_some_and(|c| c.while_typing && commands::run(s, c.id, tx))
+    match hit {
+        Some(Command { run: Run::Message(run), .. }) => run(s, x, tx),
+        Some(c) if c.while_typing => commands::run(s, c.id, tx),
+        _ => false,
+    }
 }
 
 pub fn close_tab_or_window(s: &mut App, tx: &mut Tx) {
@@ -145,7 +157,13 @@ fn close_title(state: &MenuState) -> &'static str {
 }
 
 fn close_shortcut(state: &MenuState) -> Option<rune::Shortcut> {
-    if state.tab { bindings::shortcut("closeTab") } else { CLOSE_WINDOW.parse().ok() }
+    if state.tab {
+        return bindings::shortcut(CLOSE_TAB);
+    }
+    // Shortcuts saved before Settings kept these keys back may have given them to another command.
+    let window: rune::Shortcut = CLOSE_WINDOW.parse().ok()?;
+    let taken = commands::all().iter().any(|c| c.id != CLOSE_TAB && bindings::shortcut(c.id).is_some_and(|keys| keys.to_string() == window.to_string()));
+    (!taken).then_some(window)
 }
 
 fn close_item(state: &MenuState) -> MenuItem<App> {

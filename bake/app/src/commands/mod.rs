@@ -139,15 +139,23 @@ impl Command {
         Command { while_typing: true, ..self }
     }
 
+    /// Stops the build when a message box's command is offered where there's no message.
+    const fn anywhere(&self) {
+        assert!(matches!(self.run, Run::App(_)), "only a command that works anywhere can have a menu item or a Jump to row");
+    }
+
     pub const fn menu(self, of: &'static str, title: &'static str) -> Command {
+        self.anywhere();
         Command { menu: Some(Menu::new(of, title)), ..self }
     }
 
     pub const fn full_menu(self, menu: Menu) -> Command {
+        self.anywhere();
         Command { menu: Some(menu), ..self }
     }
 
     pub const fn row(self, icon: &'static Icon, title: fn(&App) -> Option<String>) -> Command {
+        self.anywhere();
         Command { row: Some(Row { icon, title }), ..self }
     }
 }

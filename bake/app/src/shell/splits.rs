@@ -24,20 +24,26 @@ pub struct Around {
     detail: Option<Detail>,
 }
 
+fn allowed() -> bool {
+    form::now() == Form::Window && !form::touch() && crate::ui::tabs::on()
+}
+
 pub fn possible(s: &App) -> bool {
-    form::now() == Form::Window && !form::touch() && s.windows.current() == window::MAIN && crate::ui::tabs::on()
+    allowed() && s.windows.current() == window::MAIN
+}
+
+/// The panes of a window that are drawn: all of them, the one that fills it, or the one in use where there are no splits.
+pub fn drawn(panes: &chat_pane::Chats) -> impl Iterator<Item = &chat_pane::ChatPane> {
+    let only = if allowed() { panes.layout.maximized().copied() } else { Some(panes.active()) };
+    panes.iter().filter(move |p| only.is_none_or(|id| p.id == id))
 }
 
 pub fn on(s: &App) -> bool {
     possible(s) && s.chats.iter().count() > 1
 }
 
-/// Whether a pane is on screen, not behind one that fills the window.
 pub fn shows(s: &App, id: Id) -> bool {
-    match s.chats.layout.maximized() {
-        Some(whole) if on(s) => *whole == id,
-        _ => on(s) || s.chats.active() == id,
-    }
+    drawn(&s.chats).any(|p| p.id == id)
 }
 
 /// Whether this is being drawn as one pane among several.

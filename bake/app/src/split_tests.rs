@@ -362,7 +362,8 @@ fn a_new_chat_opens_in_the_pane_its_form_was_in() {
     let right = rect(&rt, "composer@1");
     press_at(&mut rt, right);
     letters(&mut rt, "ri");
-    rt.update(|s, _| crate::ui::window::unasked(s, |s| crate::ui::new_session::outcome_for_test(s, feed::create::Outcome::Started { session: "c".into(), note: String::new() })));
+    rt.update(|s, _| crate::ui::window::unasked(s, |s| crate::ui::new_session::outcome_for_test(s, feed::create::Outcome::Started { session: "c".into(), note: "Its folder has changes.".into() })));
+    assert_eq!(rt.state.ov.notice.as_deref(), Some("Its folder has changes."), "closing the other copy leaves what was said");
     settle(&mut rt);
     letters(&mut rt, "ght");
     assert_eq!((shown(&rt), crate::unsent_text(&rt.state, "b")), (vec![vec!["c".to_string()], vec!["b".to_string()]], "right".into()));
@@ -568,7 +569,8 @@ fn the_form_that_was_sent_becomes_the_chat_not_a_hidden_copy() {
     });
     settle(&mut rt);
     letters(&mut rt, "ri");
-    rt.update(|s, _| crate::ui::window::unasked(s, |s| crate::ui::new_session::outcome_for_test(s, feed::create::Outcome::Started { session: "c".into(), note: String::new() })));
+    rt.update(|s, _| crate::ui::window::unasked(s, |s| crate::ui::new_session::outcome_for_test(s, feed::create::Outcome::Started { session: "c".into(), note: "Its folder has changes.".into() })));
+    assert_eq!(rt.state.ov.notice.as_deref(), Some("Its folder has changes."), "closing the other copy leaves what was said");
     settle(&mut rt);
     letters(&mut rt, "ght");
     assert_eq!((shown(&rt), crate::unsent_text(&rt.state, "b")), (vec![vec!["c".to_string()], vec!["b".to_string()]], "right".into()));
@@ -777,6 +779,14 @@ fn a_project_found_late_is_brought_into_the_sidebar() {
     settle(&mut rt);
     assert_eq!(rt.state.route(), Some(&Route::project("not-listed")), "found by the update that listed it");
     assert!(rt.state.revealed.is_some());
+    let raw: feed::derive::Recorded = serde_json::from_value(json!({"updatedAt": at(1), "hostEpoch": super::EPOCH, "catalogSeq": 2, "projects": [{"id": "other", "displayName": "Other", "lastActive": at(1)}]})).unwrap();
+    rt.update(|s, _| {
+        s.ov.live = feed::derive::live::Overview::recorded(raw);
+        s.panes_moved = true;
+        s.built_at = f64::NEG_INFINITY;
+    });
+    settle(&mut rt);
+    assert!(matches!(rt.state.chat().nav.state(), agenthail_ui::nav::State::Gone { .. }), "and gone with the update that dropped it");
 }
 
 #[test]
@@ -824,4 +834,27 @@ fn a_new_chat_whose_first_message_failed_keeps_it_when_its_pane_closes() {
         assert!(shown(&rt).concat().contains(&"b".to_string()), "the started chat has a tab: {:?}", shown(&rt));
         assert_eq!(crate::unsent_text(s, "b"), "Fix the build");
     }
+}
+
+#[test]
+fn a_command_given_the_close_keys_runs_and_nothing_closes() {
+    if !isolated("split::a_command_given_the_close_keys_runs_and_nothing_closes") {
+        return;
+    }
+    let dir = Dir::new("split-close-keys");
+    let mut rt = opened(&dir);
+    rt.update(|s, _| crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(Route::session("b"))));
+    settle(&mut rt);
+    // Close tab on mod+], which a shifted ] also matches.
+    crate::ui::bindings::change(|sc| *sc = crate::commands::Shortcuts::load(Some(br#"{"goForward":null,"closeTab":{"carbonKeyCode":30,"carbonModifiers":256},"zoomPane":{"carbonKeyCode":13,"carbonModifiers":256}}"#), None)).unwrap();
+    for typing in [false, true] {
+        rt.update(|s, _| s.chat_mut().composer.focused = typing);
+        settle(&mut rt);
+        let was = rt.state.chat().nav.active();
+        press(&mut rt, Key::Command(']'), Mods { shift: true, ..CMD });
+        assert_eq!((rt.state.chat().nav.tabs().len(), rt.state.chat().nav.active()), (2, 1 - was), "next tab, typing: {typing}");
+    }
+    press(&mut rt, Key::Command('d'), CMD);
+    press(&mut rt, Key::Command('w'), CMD);
+    assert!(rt.state.chats.layout.maximized().is_some(), "keys saved for another command run it");
 }

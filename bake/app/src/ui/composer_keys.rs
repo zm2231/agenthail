@@ -2,11 +2,10 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use feed::catalog::Session;
-use rune::{Chord, Key, KeyEvent, Mods, Tx};
+use rune::{Key, KeyEvent, Mods, Tx};
 use serde_json::{Value, json};
 
 use crate::App;
-use crate::commands::{self, Command, Run};
 use crate::over::search;
 
 #[cfg(target_os = "macos")]
@@ -69,21 +68,6 @@ impl State {
             };
             self.stash.insert(new.to_string(), text);
         }
-    }
-}
-
-/// The command these keys run, of those that work on the message being typed.
-pub fn find(matches: impl Fn(&Chord) -> bool) -> Option<&'static Command> {
-    super::keys::first(commands::all().iter().copied().filter(|c| matches!(c.run, Run::Message(_))), matches)
-}
-
-pub fn key(s: &mut App, x: &Session, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if super::keys::in_field(s, ev, tx) {
-        return true;
-    }
-    match find(|c| c.matches_tx(ev, tx)).map(|c| c.run) {
-        Some(Run::Message(run)) => run(s, x, tx),
-        _ => false,
     }
 }
 
@@ -177,10 +161,12 @@ mod tests {
     use rune::{KeyPlatform, TextEdit};
 
     use super::*;
+    use crate::commands::{self, Run};
+    use crate::ui::keys::first;
 
     fn press(key: Key, mods: Mods) -> Option<&'static str> {
         let ev = KeyEvent { key, mods };
-        find(|c| c.matches_on(&ev, KeyPlatform::Mac)).map(|c| c.id)
+        first(commands::all().iter().copied().filter(|c| matches!(c.run, Run::Message(_))), |c| c.matches_on(&ev, KeyPlatform::Mac)).map(|c| c.id)
     }
 
     const CTRL: Mods = Mods { shift: false, cmd: false, alt: false, ctrl: true, logo: false };

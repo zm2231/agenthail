@@ -236,7 +236,7 @@ pub fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.complete.keys.escape_handled();
         return true;
     }
-    if super::composer_keys::key(s, &x, ev, tx) {
+    if super::keys::typing(s, &x, ev, tx) {
         return true;
     }
     if !bare || ev.mods.shift || s.chat().composer.anchor != s.chat().composer.focus {

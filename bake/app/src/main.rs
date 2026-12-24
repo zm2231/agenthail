@@ -593,18 +593,22 @@ pub fn load_pane(s: &mut App, id: &str) {
     }
 }
 
+fn projects_and_leads(s: &App) -> Vec<(String, Option<String>)> {
+    s.ov.d.projects.iter().map(|p| (p.key.clone(), p.lead.clone())).collect()
+}
+
 fn rebuild(s: &mut App) -> bool {
     let focused = over::focused_need(s);
     let shown = quiet::shown_minute(s);
     let mut moved = false;
-    let places = s.ov.d.places();
+    let (places, listed) = (s.ov.d.places(), projects_and_leads(s));
     over::jump::keep_highlight(s, |s| {
         let panes: Vec<(&str, &[feed::Item], Option<u64>)> = s.panes.iter().map(|(id, p)| (id.as_str(), p.transcript.items(), p.read_through.then_some(p.transcript.seq))).collect();
         moved = s.ov.rebuild(&panes, shown);
     });
     over::requested_needs(s, focused);
-    // A page waiting for something that has only now been listed.
-    if s.chats.iter().flat_map(|p| p.nav.tabs()).any(|t| t.route().is_none()) {
+    // Pages open or close with the projects just listed, and with the leads they have now.
+    if listed != projects_and_leads(s) || s.chats.iter().flat_map(|p| p.nav.tabs()).any(|t| t.route().is_none()) {
         over::nav::catalog(s);
     }
     over::worksearch::follow(s, &places);

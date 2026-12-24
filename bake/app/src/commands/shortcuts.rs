@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use feed::shortcuts::{ANY_APP, ANY_APP_ID, FIXED, MAC_APP_ONLY, Stored};
 
 use super::{all, command};
+use crate::ui::keys::{CLOSE_TAB, CLOSE_WINDOW};
 
 const MAC: bool = cfg!(target_os = "macos");
 
@@ -104,6 +105,9 @@ impl Shortcuts {
         };
         if let Some((_, title)) = FIXED.iter().find(|(spec, _)| Stored::parse(spec) == Some(shortcut)) {
             return Some(title);
+        }
+        if except != CLOSE_TAB && Stored::parse(CLOSE_WINDOW) == Some(shortcut) {
+            return Some("Close window");
         }
         MAC_APP_ONLY.iter().find(mac_app).map(|(_, title, _)| *title)
     }
@@ -244,6 +248,15 @@ mod tests {
         sc.reset_all();
         assert!(!sc.any_customized());
         assert_eq!(sc.spec("refresh").as_deref(), Some("mod+r"));
+    }
+
+    #[test]
+    fn the_keys_that_close_the_window_go_to_nothing_but_close_tab() {
+        let mut sc = Shortcuts::default();
+        assert_eq!(sc.set("closeTab", None), Ok(()));
+        assert_eq!(sc.set("refresh", Some(s("mod+w"))), Err("Close window"));
+        assert_eq!(sc.set_any_app_on(Some(s("mod+w")), true), Err("Close window"));
+        assert_eq!(sc.set("closeTab", Some(s("mod+w"))), Ok(()));
     }
 
     #[test]
