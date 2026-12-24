@@ -121,6 +121,7 @@ fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: 
             None => body,
         },
         (None, _) if !main => session_body(s, cx, chrome, false),
+        (None, _) if crate::shell::splits::on(s) => crate::shell::splits::view(s, cx, chrome, |s, cx| page_body(s, cx, chrome, &mut layer)),
         (None, _) => {
             crate::shell::swipe::draw_before(s, || page_body(s, cx, chrome, &mut Vec::new()));
             page_body(s, cx, chrome, &mut layer)

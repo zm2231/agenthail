@@ -310,6 +310,9 @@ pub fn session_notice(message: &str, session: String, k: &Kit) -> El {
 }
 
 pub fn needs_button(s: &App, k: &Kit) -> Option<El> {
+    if crate::shell::splits::drawing(s) {
+        return None;
+    }
     let n = crate::over::needs_count(s);
     if form::one_page() {
         return n.filter(|n| *n > 0).map(|n| needs_labelled(n.to_string(), true, k).label(feed::derive::text::needs_you(n)));
@@ -338,6 +341,10 @@ pub fn project_for(s: &App, x: &feed::catalog::Session) -> Option<String> {
 }
 
 pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_kit: &Kit) -> El {
+    if crate::shell::splits::drawing(s) {
+        let k = cx.kit();
+        return crate::shell::splits::pane(s, sidebar, page, &k);
+    }
     if let Some(fold) = form::shape().fold {
         return crate::shell::narrow::half_open(cx, s, sidebar, page, fold, main_kit);
     }
@@ -358,6 +365,7 @@ const BAR_BOTTOM: f32 = FRAME + form::TARGET;
 pub fn split(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_kit: &Kit) -> El {
     let k = cx.kit();
     let Page { title, actions, body, detail } = page;
+    let body = crate::shell::splits::measured(s, body);
     let (has_side, has_rail) = (sidebar.is_some(), detail.is_some());
     let motion = PaneMotion::new().spring(Spring::new(0.3, 0.0));
     let spring = motion.spring_for(&k, if has_side { s.ov.sidebar.width() } else { s.ov.inspector.width() });

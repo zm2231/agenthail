@@ -345,7 +345,7 @@ pub fn width(s: &App) -> f32 {
 }
 
 pub fn arrows(s: &App, k: &Kit) -> Option<El> {
-    if !shows_arrows(s) {
+    if !shows_arrows(s) || crate::shell::splits::drawing(s) {
         return None;
     }
     let back = arrow(&agenthail_ui::icons::CHEVRON_LEFT, "Back", "goBack", can_back(s)).on_press(|s: &mut App| {

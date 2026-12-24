@@ -28,6 +28,9 @@ fn event(spec: &str) -> KeyEvent {
             "bracketleft" => key = Some(Key::Command('[')),
             "bracketright" => key = Some(Key::Command(']')),
             "tab" => key = Some(Key::Tab),
+            "enter" => key = Some(Key::Enter),
+            "left" => key = Some(Key::Left),
+            "right" => key = Some(Key::Right),
             "up" => key = Some(Key::Up),
             "down" => key = Some(Key::Down),
             one if one.chars().count() == 1 => key = one.chars().next().map(Key::Command),
@@ -72,7 +75,7 @@ fn lands(spec: &str) -> (Route, Route) {
     let second = Route::session(chat(2));
     match spec {
         "shift+mod+s" => (home, crate::over::sessions::route()),
-        "shift+mod+d" => (second, Route::Project { key: project(2), view: ProjectView::Decisions }),
+        "shift+mod+e" => (second, Route::Project { key: project(2), view: ProjectView::Decisions }),
         "mod+j" => (home, Route::session(chat(7))),
         "ctrl+tab" => (second, Route::session(chat(3))),
         "ctrl+shift+tab" => (second, Route::session(chat(1))),

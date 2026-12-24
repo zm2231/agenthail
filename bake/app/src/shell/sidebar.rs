@@ -365,6 +365,9 @@ fn group_part<'a>(g: Group, k: &'a Kit) -> Part<'a> {
 }
 
 pub fn sidebar(s: &App, current_project: Option<&str>, selected: Option<&str>, k: &Kit) -> El {
+    if super::splits::aside(s) {
+        return col();
+    }
     sidebar_part(s, current_project, selected, k).el()
 }
 

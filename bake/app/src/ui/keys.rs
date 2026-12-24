@@ -2,6 +2,9 @@ use feed::search::Command;
 use rune::{Chord, KeyEvent, MenuItem, Tx};
 
 use super::bindings;
+use rune_kit::shell::DockEdge;
+
+use crate::shell::splits;
 use crate::over::{self, search};
 use crate::App;
 
@@ -28,6 +31,13 @@ pub enum Act {
     TogglePin,
     Back,
     Forward,
+    SplitRight,
+    SplitDown,
+    ZoomPane,
+    PaneLeft,
+    PaneRight,
+    PaneUp,
+    PaneDown,
 }
 
 pub struct Binding {
@@ -36,7 +46,7 @@ pub struct Binding {
     pub menu: Option<(&'static str, &'static str)>,
 }
 
-pub const APP: [Binding; 21] = [
+pub const APP: [Binding; 28] = [
     Binding { act: Act::NewSession, id: "newSession", menu: Some(("File", "New Chat")) },
     Binding { act: Act::GoToSession, id: "goToSession", menu: Some(("Chat", "Go to Chat…")) },
     Binding { act: Act::Stop, id: "stop", menu: Some(("Chat", "Stop")) },
@@ -58,6 +68,13 @@ pub const APP: [Binding; 21] = [
     Binding { act: Act::PreviousTab, id: "previousTab", menu: Some(("Chat", "Previous Tab")) },
     Binding { act: Act::Back, id: "goBack", menu: Some(("View", "Back")) },
     Binding { act: Act::Forward, id: "goForward", menu: Some(("View", "Forward")) },
+    Binding { act: Act::SplitRight, id: "splitRight", menu: Some(("View", "Split Right")) },
+    Binding { act: Act::SplitDown, id: "splitDown", menu: Some(("View", "Split Down")) },
+    Binding { act: Act::ZoomPane, id: "zoomPane", menu: Some(("View", "Zoom Pane")) },
+    Binding { act: Act::PaneLeft, id: "paneLeft", menu: None },
+    Binding { act: Act::PaneRight, id: "paneRight", menu: None },
+    Binding { act: Act::PaneUp, id: "paneUp", menu: None },
+    Binding { act: Act::PaneDown, id: "paneDown", menu: None },
 ];
 
 pub fn find(matches: impl Fn(&Chord) -> bool) -> Option<Act> {
@@ -124,6 +141,10 @@ pub fn in_field(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         Some(Act::NextSession) => step(s, 1),
         Some(Act::Back) => over::nav::back(s),
         Some(Act::Forward) => over::nav::forward(s),
+        Some(act @ (Act::SplitRight | Act::SplitDown | Act::ZoomPane | Act::PaneLeft | Act::PaneRight | Act::PaneUp | Act::PaneDown)) => {
+            run(s, act, tx);
+            true
+        }
         _ => false,
     }
 }
@@ -185,6 +206,13 @@ pub fn run(s: &mut App, act: Act, tx: &mut Tx) {
         Act::Forward => {
             over::nav::forward(s);
         }
+        Act::SplitRight => splits::split(s, DockEdge::Right),
+        Act::SplitDown => splits::split(s, DockEdge::Bottom),
+        Act::ZoomPane => splits::zoom(s),
+        Act::PaneLeft => splits::go(s, DockEdge::Left),
+        Act::PaneRight => splits::go(s, DockEdge::Right),
+        Act::PaneUp => splits::go(s, DockEdge::Top),
+        Act::PaneDown => splits::go(s, DockEdge::Bottom),
     }
 }
 
@@ -334,7 +362,7 @@ mod tests {
             }
         }
         let menus: Vec<_> = APP.iter().filter_map(|b| b.menu).collect();
-        assert_eq!(menus, vec![("File", "New Chat"), ("Chat", "Go to Chat…"), ("Chat", "Stop"), ("View", "Refresh"), ("Chat", "Talk to Orchestrator…"), ("View", "Show Inspector"), ("View", "Pin or Unpin Project"), ("View", "Make Text Bigger"), ("View", "Make Text Smaller"), ("View", "Actual Text Size"), ("File", "New Tab"), ("Chat", "Open in New Window"), ("Chat", "Next Tab"), ("Chat", "Previous Tab"), ("View", "Back"), ("View", "Forward")]);
+        assert_eq!(menus, vec![("File", "New Chat"), ("Chat", "Go to Chat…"), ("Chat", "Stop"), ("View", "Refresh"), ("Chat", "Talk to Orchestrator…"), ("View", "Show Inspector"), ("View", "Pin or Unpin Project"), ("View", "Make Text Bigger"), ("View", "Make Text Smaller"), ("View", "Actual Text Size"), ("File", "New Tab"), ("Chat", "Open in New Window"), ("Chat", "Next Tab"), ("Chat", "Previous Tab"), ("View", "Back"), ("View", "Forward"), ("View", "Split Right"), ("View", "Split Down"), ("View", "Zoom Pane")]);
     }
 
     #[test]

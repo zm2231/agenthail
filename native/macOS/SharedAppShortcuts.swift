@@ -21,7 +21,7 @@ enum SharedAppShortcuts {
         (StoredShortcut(carbonKeyCode: kVK_ANSI_Comma, carbonModifiers: cmdKey), "Settings"),
         (StoredShortcut(carbonKeyCode: kVK_ANSI_S, carbonModifiers: cmdKey | shiftKey), "Chats"),
         (StoredShortcut(carbonKeyCode: kVK_ANSI_N, carbonModifiers: cmdKey | shiftKey), "Home"),
-        (StoredShortcut(carbonKeyCode: kVK_ANSI_D, carbonModifiers: cmdKey | shiftKey), "Decisions for this project"),
+        (StoredShortcut(carbonKeyCode: kVK_ANSI_E, carbonModifiers: cmdKey | shiftKey), "Decisions for this project"),
         (StoredShortcut(carbonKeyCode: kVK_ANSI_J, carbonModifiers: cmdKey), "Next chat that needs you"),
         (StoredShortcut(carbonKeyCode: kVK_ANSI_1, carbonModifiers: cmdKey), "Your recent chat 1"),
         (StoredShortcut(carbonKeyCode: kVK_ANSI_2, carbonModifiers: cmdKey), "Your recent chat 2"),

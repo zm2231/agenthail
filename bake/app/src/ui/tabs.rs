@@ -6,11 +6,12 @@ use agenthail_ui::theme::{META, ink, ink2};
 use feed::derive::needs::Target;
 use agenthail_ui::menu::{Menu, MenuItem};
 use rune::{Color, El, Tx, el, row, text};
-use rune_kit::shell::{TabItem, TabItemStatus, TabOrientation, TabOverflow, TabStrip};
+use rune_kit::shell::{DockEdge, TabDragState, TabItem, TabItemStatus, TabOrientation, TabOverflow, TabStrip, TearOutSpec};
 use rune_kit::{Kit, MenuEntry};
 use rune_theme_opencode::icons;
 use serde_json::{Value, json};
 
+use super::chat_pane;
 use super::window::{self, MAIN};
 use crate::App;
 
@@ -42,6 +43,7 @@ pub struct Strip {
     pub closed: Option<(Route, String, f64)>,
     closed_titles: Vec<(Route, String)>,
     pub menu: Option<(TabId, rune::PointerPress)>,
+    pub drag: TabDragState,
 }
 
 pub fn on() -> bool {
@@ -136,7 +138,7 @@ pub fn reveal(s: &mut App, tx: &mut Tx) {
     let at = (id, width.round() as u32, s.chat().nav.tabs().len());
     if s.chat().strip.shown_at != Some(at) {
         s.chat_mut().strip.shown_at = Some(at);
-        tx.scroll_into_view_in(format!("{STRIP}-scroll"), format!("t-{}", key(id)));
+        tx.scroll_into_view_in(format!("{}-scroll", s.chat().key(STRIP)), format!("t-{}", key(id)));
     }
 }
 
@@ -176,7 +178,7 @@ pub fn route_title(s: &App, route: &Route) -> String {
     }
 }
 
-fn tab_title(s: &App, tab: &Tab) -> String {
+pub fn tab_title(s: &App, tab: &Tab) -> String {
     match tab {
         Tab::Resolving { want: Want::Session { reference, .. }, .. } => format!("Opening {reference}…"),
         Tab::Resolving { .. } => "Opening…".into(),
@@ -230,14 +232,20 @@ fn id_of(key: &str) -> Option<TabId> {
     key.strip_prefix("tab-")?.parse().ok()
 }
 
+/// The tabs over one pane among several, there even for a single tab.
+pub fn pane_strip(s: &App, k: &Kit) -> Option<El> {
+    strip_on(s).then(|| tabs_part(s, k).el())
+}
+
 pub fn strip(s: &App, k: &Kit) -> Option<El> {
     strip_part(s, k).map(|p| p.el())
 }
 
 pub fn strip_part<'a>(s: &'a App, k: &'a Kit) -> Option<Part<'a>> {
-    if !shown(s) {
-        return None;
-    }
+    (shown(s) && !crate::shell::splits::drawing(s)).then(|| tabs_part(s, k))
+}
+
+fn tabs_part<'a>(s: &'a App, k: &'a Kit) -> Part<'a> {
     let closed = s.chat().strip.closed.as_ref().map(|(_, t, _)| t.clone());
     let active_id = s.chat().nav.ids()[s.chat().nav.active()];
     let tabs: Vec<Shown> = s
@@ -251,8 +259,12 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit) -> Option<Part<'a>> {
     let active = key(active_id);
     let overflowing = overflows(s, k);
     let width = s.chat().strip.width.map(f32::to_bits);
-    let v = agenthail_ui::rows::hash(&(&tabs, &active, &closed, overflowing, width, s.chat().strip.listing));
-    Some(Part::row("tab-strip", v, move || {
+    let drag = s.chat().strip.drag.clone();
+    let dragging = (drag != TabDragState::default()).then(|| format!("{drag:?}"));
+    let v = agenthail_ui::rows::hash(&(&tabs, &active, &closed, overflowing, width, s.chat().strip.listing, dragging));
+    let pane = s.chat().id;
+    let (named, listed) = (s.chat().key(STRIP), s.chat().key("tab-strip"));
+    Part::row(listed, v, move || {
         let (pressed, hover) = (k.c.pressed, k.c.hover);
         let mut plain = k.clone();
         plain.c.pressed = Color::TRANSPARENT;
@@ -272,9 +284,12 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit) -> Option<Part<'a>> {
                 Look::Icon(n) => item.icon(look_icon(*n)),
             };
             let wash = if t.active { pressed } else if t.marked { hover } else { Color::TRANSPARENT };
-            item.status(status).marked(t.marked).decorate(move |el, _| el.radius(TAB_RADIUS).fill(wash).hover(if wash == Color::TRANSPARENT { hover } else { wash }).on_secondary_press(move |s: &mut App, at, _: &mut Tx| s.chat_mut().strip.menu = Some((id, at))))
+            item.status(status).marked(t.marked).decorate(move |el, _| el.radius(TAB_RADIUS).fill(wash).hover(if wash == Color::TRANSPARENT { hover } else { wash }).on_secondary_press(move |s: &mut App, at, _: &mut Tx| {
+                chat_pane::activate(s, pane);
+                s.chat_mut().strip.menu = Some((id, at));
+            }))
         });
-        let mut strip = TabStrip::<App>::new(STRIP, TabOrientation::Horizontal)
+        let mut strip = TabStrip::<App>::new(named, TabOrientation::Horizontal)
             .tabs(items)
             .active(Some(active.as_str()))
             .label("Tabs")
@@ -284,26 +299,46 @@ pub fn strip_part<'a>(s: &'a App, k: &'a Kit) -> Option<Part<'a>> {
             .overflow_chevrons(false)
             .fill(Color::TRANSPARENT)
             .busy_indicator(|k| crate::marks::glyph(crate::marks::Mark::Working, k))
-            .on_select(|s: &mut App, key, _| {
+            .on_select(move |s: &mut App, key, tx| {
                 if let Some(id) = id_of(key) {
-                    activate(s, id);
+                    chat_pane::act(pane, move |s, _| activate(s, id))(s, tx);
                 }
             })
-            .on_close(|s: &mut App, key, _| {
+            .drag_state(&drag, move |s: &mut App| match s.chats.get(pane) {
+                Some(_) => &mut s.chats.get_mut(pane).expect("the pane is there").strip.drag,
+                None => &mut s.chats.current_mut().strip.drag,
+            })
+            .tear_out(crate::shell::splits::possible(s).then(|| TearOutSpec { lone: crate::shell::splits::on(s), ..TearOutSpec::default() }))
+            .on_reorder(move |s: &mut App, moved, _| {
+                chat_pane::within(s, pane, |s| crate::over::nav::send(s, Event::MoveTab(moved.from, moved.to)));
+            })
+            .on_tear_move(move |s: &mut App, tab, _| {
+                if let Some(id) = id_of(&tab.id) {
+                    chat_pane::within(s, pane, |s| crate::shell::splits::hovers(s, id, tab.torn.then_some(tab.window_point)));
+                }
+            })
+            .on_tear_out(move |s: &mut App, tab, _| {
+                if let Some(id) = id_of(&tab.id) {
+                    chat_pane::within(s, pane, |s| crate::shell::splits::lands(s, id, tab.window_point));
+                }
+            })
+            .on_close(move |s: &mut App, key, _| {
                 if let Some(id) = id_of(key) {
-                    close(s, id);
+                    chat_pane::within(s, pane, |s| close(s, id));
                 }
             });
         if overflowing {
             strip = strip.trailing_action(list_button(count, k)).trailing_width(k.text_size(LIST_WIDTH));
         }
-        let strip = strip.build(&plain).grow(1.0).min_w(0.0).on_layout(|s: &mut App, r: [f32; 4]| measured(s, r[2]));
+        let strip = strip.build(&plain).grow(1.0).min_w(0.0).on_layout(move |s: &mut App, r: [f32; 4]| {
+            chat_pane::within(s, pane, |s| measured(s, r[2]));
+        });
         let mut bar = row().w_full().items_center().gap(BAR_GAP).child(strip);
         if let Some(n) = notice(s, k) {
             bar = bar.child(n);
         }
         bar
-    }))
+    })
 }
 
 fn look_icon(n: u8) -> &'static rune::Icon {
@@ -384,6 +419,14 @@ fn shut(s: &mut App, id: TabId) -> Option<(Route, String)> {
     let title = route_title(s, &route);
     let form = matches!(route, Route::NewSession { .. });
     let alone = s.chat().nav.tabs().len() == 1;
+    if alone && crate::shell::splits::on(s) {
+        if form {
+            super::new_session::left(s);
+        }
+        let pane = s.chat().id;
+        crate::shell::splits::close(s, pane);
+        return None;
+    }
     crate::over::nav::send(s, Event::CloseTab(i));
     if form {
         super::new_session::left(s);
@@ -436,7 +479,7 @@ pub fn to_window(s: &mut App, id: TabId) {
 }
 
 pub fn closes_tab(s: &App) -> bool {
-    strip_on(s) && (s.chat().nav.tabs().len() > 1 || s.route() != Some(&Route::Home))
+    strip_on(s) && (s.chat().nav.tabs().len() > 1 || s.route() != Some(&Route::Home) || crate::shell::splits::on(s))
 }
 
 pub fn close_active(s: &mut App) {
@@ -454,6 +497,7 @@ pub fn expire(s: &mut App) -> bool {
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
+    crate::shell::splits::overlays(s, layer, k);
     if s.chat().strip.listing && shown(s) && in_main(s) {
         list(s, layer, k);
     }
@@ -479,7 +523,27 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
             s.chat_mut().strip.menu = None;
             close_others(s, id);
         }));
+    let menu = if crate::shell::splits::possible(s) {
+        menu.separator().item(MenuItem::new("Split Right").on_select(move |s: &mut App| split_with(s, id, DockEdge::Right))).item(MenuItem::new("Split Down").on_select(move |s: &mut App| split_with(s, id, DockEdge::Bottom)))
+    } else {
+        menu
+    };
     menu.build(k, layer);
+}
+
+/// Puts a tab in its own pane beside this one, or a second look at it when it's the only one here.
+fn split_with(s: &mut App, id: TabId, edge: DockEdge) {
+    let pane = s.chat().id;
+    s.chat_mut().strip.menu = None;
+    if s.chat().nav.tabs().len() > 1 {
+        crate::shell::splits::move_tab(s, pane, id, pane, edge);
+    } else {
+        crate::shell::splits::split(s, edge);
+    }
+}
+
+pub fn pane_title(s: &App, pane: chat_pane::Id) -> String {
+    s.chats.get(pane).map(|p| tab_title(s, p.nav.state())).unwrap_or_default()
 }
 
 fn tab_lead(s: &App, tab: &Tab, k: &Kit) -> El {
@@ -554,10 +618,30 @@ fn route_of(v: &Value) -> Option<Route> {
     }
 }
 
-pub fn saved(s: &App) -> Value {
-    let Some(nav) = crate::ui::window::main_panes(s).iter().next().map(|p| &p.nav) else { return Value::Null };
+fn nav_json(s: &App, nav: &Nav) -> Value {
     let tabs: Vec<Value> = nav.tabs().iter().map(|t| route_json(s, &saved_route(t))).collect();
-    let mut saved = json!({ "tabs": tabs, "active": nav.active() });
+    json!({ "tabs": tabs, "active": nav.active() })
+}
+
+fn nav_of(s: &mut App, saved: &Value) -> Option<Nav> {
+    let routes: Vec<(Route, Option<&str>)> = saved["tabs"].as_array()?.iter().filter_map(|t| route_of(t).map(|r| (r, t["title"].as_str()))).collect();
+    for (route, title) in &routes {
+        if let (Route::Session { id }, Some(title)) = (route, title) {
+            s.tabs.names.insert(id.clone(), (None, Some(title.to_string())));
+        }
+    }
+    let active = saved["active"].as_u64().unwrap_or(0) as usize;
+    Some(Nav::restore(routes.into_iter().map(|(r, _)| r).collect(), active))
+}
+
+pub fn saved(s: &App) -> Value {
+    let panes = crate::ui::window::main_panes(s);
+    let Some(shown) = panes.get(panes.active()) else { return Value::Null };
+    let mut saved = nav_json(s, &shown.nav);
+    if let Some(mut arranged) = crate::shell::splits::saved(panes) {
+        arranged["tabs"] = panes.iter().map(|p| (p.id.to_string(), nav_json(s, &p.nav))).collect::<serde_json::Map<String, Value>>().into();
+        saved["panes"] = arranged;
+    }
     if let Some(on) = crate::look::tabs_setting().map(|t| t.on).or(s.tabs.last_on) {
         saved["on"] = Value::Bool(on);
     }
@@ -565,15 +649,11 @@ pub fn saved(s: &App) -> Value {
 }
 
 pub fn load(s: &mut App, saved: &Value, older: &Value) {
-    if let Some(tabs) = saved["tabs"].as_array() {
-        let routes: Vec<(Route, Option<&str>)> = tabs.iter().filter_map(|t| route_of(t).map(|r| (r, t["title"].as_str()))).collect();
-        for (route, title) in &routes {
-            if let (Route::Session { id }, Some(title)) = (route, title) {
-                s.tabs.names.insert(id.clone(), (None, Some(title.to_string())));
-            }
+    if let Some(nav) = nav_of(s, saved) {
+        let navs = saved["panes"]["tabs"].as_object().into_iter().flatten().filter_map(|(id, v)| Some((id.parse().ok()?, nav_of(s, v)?))).collect();
+        if !crate::shell::splits::load(s, &saved["panes"], navs) {
+            s.chat_mut().nav = nav;
         }
-        let active = saved["active"].as_u64().unwrap_or(0) as usize;
-        s.chat_mut().nav = Nav::restore(routes.into_iter().map(|(r, _)| r).collect(), active);
         s.tabs.last_on = saved["on"].as_bool();
         return;
     }

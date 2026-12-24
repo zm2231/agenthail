@@ -1,8 +1,9 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use agenthail_ui::nav::{Nav, Route};
 use feed::composer::Cover;
 use rune::{KeyEvent, TextEdit, Tx};
+use rune_kit::shell::{DockEdge, DockLayout, DockNode};
 
 use crate::App;
 
@@ -65,9 +66,17 @@ impl ChatPane {
     }
 }
 
-/// A window's chat panes, never empty.
+/// A window's panes, never empty, and where each is.
 pub struct Chats {
     panes: Vec<ChatPane>,
+    pub layout: DockLayout<Id>,
+    /// Where in the window the panes are, once they've been drawn.
+    pub area: Option<[f32; 4]>,
+    /// Where the tab being dragged would land.
+    pub landing: Option<(Id, DockEdge, String)>,
+    /// Whether the message box had the cursor when a divider was pressed, to have it back afterwards.
+    pub typing: bool,
+    pub around: RefCell<Option<crate::shell::splits::Around>>,
     active: Id,
     at: Cell<Option<Id>>,
     next: Id,
@@ -82,7 +91,7 @@ impl Default for Chats {
 
 impl Chats {
     pub fn new(nav: Nav) -> Chats {
-        Chats { panes: vec![ChatPane::new(FIRST, nav)], active: FIRST, at: Cell::new(None), next: FIRST + 1, spare: TextEdit::new("") }
+        Chats { layout: DockLayout::single(FIRST), area: None, landing: None, typing: false, around: RefCell::new(None), panes: vec![ChatPane::new(FIRST, nav)], active: FIRST, at: Cell::new(None), next: FIRST + 1, spare: TextEdit::new("") }
     }
 }
 
@@ -93,6 +102,24 @@ impl Chats {
 
     pub fn get(&self, id: Id) -> Option<&ChatPane> {
         self.panes.iter().find(|p| p.id == id)
+    }
+
+    pub fn arranged(panes: Vec<(Id, Nav)>, tree: DockNode<Id>, active: Id, zoomed: Option<Id>) -> Chats {
+        let next = panes.iter().map(|(id, _)| id + 1).max().unwrap_or(FIRST + 1);
+        let mut layout = DockLayout::from_root(Some(tree));
+        layout.sanitize();
+        if let Some(id) = zoomed {
+            layout.maximize(id);
+        }
+        Chats { panes: panes.into_iter().map(|(id, nav)| ChatPane::new(id, nav)).collect(), layout, active, next, ..Chats::default() }
+    }
+
+    pub fn active(&self) -> Id {
+        self.active
+    }
+
+    pub fn get_mut(&mut self, id: Id) -> Option<&mut ChatPane> {
+        self.panes.iter_mut().find(|p| p.id == id)
     }
 
     pub fn active_first(&self) -> Vec<Id> {
@@ -197,12 +224,39 @@ pub fn activate(s: &mut App, id: Id) {
     s.chats.active = id;
 }
 
+/// A new pane at `edge` of `beside`, not yet the active one.
+pub fn add(s: &mut App, nav: Nav, beside: Id, edge: DockEdge) -> Id {
+    let id = s.chats.next;
+    s.chats.next += 1;
+    s.chats.panes.push(ChatPane::new(id, nav));
+    s.chats.layout.restore();
+    s.chats.layout.dock_at_leaf(id, &beside, edge, 0.5);
+    id
+}
+
+/// Closes a pane, keeping what was typed in it. The one nearest takes over.
+pub fn remove(s: &mut App, id: Id) {
+    if s.chats.panes.len() < 2 || s.chats.get(id).is_none() {
+        return;
+    }
+    within(s, id, super::paste::finish);
+    super::window::keep_drafts(s);
+    let order: Vec<Id> = s.chats.layout.panes().into_iter().copied().collect();
+    let at = order.iter().position(|x| *x == id).unwrap_or(0);
+    let near = if at > 0 { order.get(at - 1) } else { order.get(1) }.copied();
+    s.chats.layout.restore();
+    s.chats.layout.remove(&id);
+    s.chats.panes.retain(|p| p.id != id);
+    crate::transcript::forget_pane(s, id);
+    if s.chats.active == id {
+        s.chats.active = near.unwrap_or(s.chats.panes[0].id);
+    }
+}
+
 #[cfg(test)]
 pub fn open(s: &mut App, chat: &str) -> Id {
     let chat = feed::composer::current(&s.rekeyed, chat).to_string();
-    let id = s.chats.next;
-    s.chats.next += 1;
-    s.chats.panes.push(ChatPane::new(id, Nav::new(Route::session(chat.clone()))));
+    let id = add(s, Nav::new(Route::session(chat.clone())), FIRST, DockEdge::Right);
     within(s, id, |s| crate::select(s, &chat));
     id
 }

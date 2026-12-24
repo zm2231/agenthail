@@ -218,6 +218,35 @@ impl Nav {
         self.ids.iter().position(|x| *x == id)
     }
 
+    /// One tab on its own, with its way back.
+    pub fn of(tab: State) -> Nav {
+        Nav { active: 0, tabs: vec![tab], ids: vec![0], next_id: 1, seq: Seq::new() }
+    }
+
+    /// Takes a tab out to go in another set. Home takes the place of the only one.
+    pub fn take(&mut self, id: TabId) -> Option<State> {
+        let i = self.index_of(id)?;
+        self.ids.remove(i);
+        let taken = self.tabs.remove(i);
+        if self.tabs.is_empty() {
+            self.tabs.push(State::showing(Route::Home));
+            let id = self.push_id();
+            self.ids.push(id);
+        }
+        if i < self.active || self.active >= self.tabs.len() {
+            self.active = self.active.saturating_sub(1);
+        }
+        Some(taken)
+    }
+
+    /// Adds a tab taken from another set and shows it.
+    pub fn put(&mut self, tab: State) {
+        let id = self.push_id();
+        self.tabs.push(tab);
+        self.ids.push(id);
+        self.active = self.tabs.len() - 1;
+    }
+
     fn push_id(&mut self) -> TabId {
         let id = self.next_id;
         self.next_id += 1;

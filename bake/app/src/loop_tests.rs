@@ -108,6 +108,8 @@ mod polish;
 mod composer_fit;
 #[path = "diff_colours_tests.rs"]
 mod diff_colours;
+#[path = "split_tests.rs"]
+mod split;
 #[path = "two_chats_tests.rs"]
 mod two_chats;
 #[path = "steer_now_tests.rs"]

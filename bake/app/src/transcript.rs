@@ -172,6 +172,14 @@ fn behind(spot: Spot, id: &str) -> bool {
     BEHIND.with_borrow(|b| b.get(&spot).is_some_and(|(at, behind)| at == id && *behind))
 }
 
+pub fn forget_pane(s: &mut App, pane: crate::ui::chat_pane::Id) {
+    let spot = (s.windows.current(), pane);
+    BEHIND.with_borrow_mut(|b| b.remove(&spot));
+    for pane in s.panes.values_mut() {
+        pane.rows.remove(&spot);
+    }
+}
+
 pub fn forget_window(s: &mut App, window: crate::ui::window::Id) {
     BEHIND.with_borrow_mut(|b| b.retain(|(w, _), _| *w != window));
     for pane in s.panes.values_mut() {

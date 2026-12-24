@@ -615,7 +615,7 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         nav::go(s, sessions::route());
         return true;
     }
-    if ev.is_command('d') && ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl {
+    if ev.is_command('e') && ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl {
         return open_decisions(s);
     }
     if ev.is_command('j') {
