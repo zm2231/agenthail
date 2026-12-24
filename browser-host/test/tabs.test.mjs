@@ -32,7 +32,7 @@ function serve(t) {
     }
     if (request.url === '/alerts') {
       response.writeHead(200, { 'content-type': 'text/html' });
-      response.end('<title>Alerts</title><script>alert("loading")</script><p>loaded</p><button onclick="setTimeout(() => alert(\'later\'), 200)">Soon</button>');
+      response.end('<title>Alerts</title><script>alert("loading")</script><p>loaded</p><button onclick="setTimeout(() => alert(\'later\'), 3000)">Soon</button>');
       return;
     }
     if (request.url === '/long') {
@@ -263,7 +263,8 @@ test('a snapshot too long to return whole fits the limit, names the file that ho
   const whole2 = await ok(host.socket, 'tabs.snapshot', { limit: LIMIT, owner, tab: small.tab });
   assert.equal(whole2.truncated, false);
   assert.equal(whole2.full, undefined);
-  assert.equal(fs.readFileSync(whole2.file, 'utf8'), whole2.snapshot);
+  assert.equal(whole2.file, undefined);
+  assert.match(whole2.snapshot, /\[ref=e\d+\]/);
 });
 
 test('a screenshot saves the view, the whole page or one element, for its owner only', { timeout: 600_000 }, async t => {
@@ -301,7 +302,8 @@ test('a page whose title and URL are each over the limit still returns a result 
   }
   const taken = await ok(host.socket, 'tabs.snapshot', { limit: LIMIT, owner, tab });
   assert.ok(taken.title.endsWith('…') && taken.url.endsWith('…'), `${taken.title.slice(-20)} ${taken.url.slice(-20)}`);
-  assert.match(fs.readFileSync(taken.file, 'utf8'), /body/);
+  assert.equal(taken.file, undefined);
+  assert.match(taken.snapshot, /body/);
 });
 
 test('an owner keeps no more than its cap, and one result over it is refused', () => {
@@ -349,7 +351,7 @@ test('text scrolls a lazy page to its end first and returns all of its text, cut
   assert.equal(loaded.loaded.complete, true);
   assert.equal(loaded.truncated, false);
   assert.match(loaded.text, /Row 99/);
-  assert.equal(fs.readFileSync(loaded.file, 'utf8'), loaded.text);
+  assert.equal(loaded.file, undefined);
 
   const long = await ok(host.socket, 'tabs.open', { owner, url: `${url}/long` });
   const cut = await ok(host.socket, 'tabs.text', { limit: LIMIT, owner, tab: long.tab });
