@@ -1,7 +1,7 @@
 //! Which keys run which command: each command's own, unless the person chose others.
 use std::collections::BTreeMap;
 
-use feed::shortcuts::{CMD, CONTROL, ANY_APP, ANY_APP_ID, FIXED, MAC_APP_ONLY, Stored};
+use feed::shortcuts::{ANY_APP, CMD, CONTROL, SHIFT, ANY_APP_ID, FIXED, MAC_APP_ONLY, Stored};
 
 use super::{Command, PLUGIN, all, command};
 use crate::ui::keys::{CLOSE_TAB, CLOSE_WINDOW};
@@ -16,6 +16,16 @@ fn default_of(id: &str) -> Option<Stored> {
 fn pressed(s: Stored, mac: bool) -> Stored {
     if mac || s.carbon_modifiers & CONTROL == 0 { s } else { Stored { carbon_modifiers: s.carbon_modifiers & !CONTROL | CMD, ..s } }
 }
+
+/// The same for telling presses apart: a key that isn't a letter types something else with Shift, so ⇧⌘= can be read as ⌘=.
+fn felt(s: Stored, mac: bool) -> Stored {
+    let s = pressed(s, mac);
+    let letter = s.spec().is_some_and(|spec| spec.rsplit('+').next().is_some_and(|key| key.len() == 1 && key.as_bytes()[0].is_ascii_alphabetic()));
+    let printed = s.spec().is_some_and(|spec| spec.rsplit('+').next().is_some_and(|key| key.len() == 1 || PRINTED.contains(&key)));
+    if printed && !letter { Stored { carbon_modifiers: s.carbon_modifiers & !SHIFT, ..s } } else { s }
+}
+
+const PRINTED: [&str; 11] = ["minus", "equal", "comma", "period", "slash", "semicolon", "quote", "bracketleft", "bracketright", "backslash", "backquote"];
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shortcuts {
@@ -55,10 +65,10 @@ impl Shortcuts {
     /// the app's, not an earlier plugin's, and nothing that types.
     fn plugins_on(&self, mac: bool) -> impl Iterator<Item = (&'static str, Option<Stored>)> {
         let (plugins, own): (Vec<&'static Command>, Vec<_>) = all().iter().copied().partition(|c| c.id.starts_with(PLUGIN));
-        let mut taken: Vec<Stored> = own.iter().filter_map(|c| self.wanted(c.id, mac)).map(|s| pressed(s, mac)).collect();
+        let mut taken: Vec<Stored> = own.iter().filter_map(|c| self.wanted(c.id, mac)).map(|s| felt(s, mac)).collect();
         plugins.into_iter().map(move |c| {
-            let free = self.wanted(c.id, mac).filter(|s| !s.types() && !taken.contains(&pressed(*s, mac)) && self.reserved_on(*s, c.id, mac).is_none());
-            taken.extend(free.map(|s| pressed(s, mac)));
+            let free = self.wanted(c.id, mac).filter(|s| !s.types() && !taken.contains(&felt(*s, mac)) && self.reserved_on(*s, c.id, mac).is_none());
+            taken.extend(free.map(|s| felt(s, mac)));
             (c.id, free)
         })
     }
@@ -120,7 +130,9 @@ impl Shortcuts {
     }
 
     fn owner_on(&self, shortcut: Stored, except: &str, mac: bool) -> Option<&'static str> {
-        if let Some(c) = all().iter().find(|c| c.id != except && self.get_on(c.id, mac) == Some(shortcut)) {
+        // A plugin's own keys give way to anything a person chooses, and what they chose for it to all but the app's defaults.
+        let gives_way = |c: &Command| c.id.starts_with(PLUGIN) && !except.starts_with(PLUGIN) && (!self.customized(c.id) || Some(shortcut) == default_of(except));
+        if let Some(c) = all().iter().find(|c| c.id != except && !gives_way(c) && self.get_on(c.id, mac) == Some(shortcut)) {
             return Some(c.title);
         }
         self.reserved_on(shortcut, except, mac)
@@ -131,11 +143,13 @@ impl Shortcuts {
         if except != ANY_APP_ID && self.any_app.is_some_and(|a| a.in_app_twins(mac).contains(&shortcut)) {
             return Some(ANY_APP);
         }
+        let plugin = except.starts_with(PLUGIN);
+        let same = |s: Option<Stored>| s.is_some_and(|s| s == shortcut || plugin && felt(s, mac) == felt(shortcut, mac));
         let mac_app = |(id, _, default): &&(&str, &str, Option<&str>)| match self.overrides.get(*id) {
-            Some(chosen) => *chosen == Some(shortcut),
-            None => default.and_then(Stored::parse) == Some(shortcut),
+            Some(chosen) => same(*chosen),
+            None => same(default.and_then(Stored::parse)),
         };
-        if let Some((_, title)) = FIXED.iter().find(|(spec, _)| Stored::parse(spec) == Some(shortcut)) {
+        if let Some((_, title)) = FIXED.iter().find(|(spec, _)| same(Stored::parse(spec))) {
             return Some(title);
         }
         // Off the Mac ⌘ is Ctrl, and what works on the message being typed may share these keys, as it comes first there.

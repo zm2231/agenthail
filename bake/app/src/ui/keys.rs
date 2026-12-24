@@ -12,10 +12,11 @@ pub fn find(matches: impl Fn(&Chord) -> bool) -> Option<&'static Command> {
 }
 
 /// The command whose keys match with the most held down, as ⇧⌘] can also be read as ⌘]. Off the Mac ⌘ is Ctrl, so two can
-/// match alike: then the message box's own comes first.
+/// match alike: then the message box's own comes first. A plugin's comes
+/// last, whatever it holds down.
 pub fn first(among: impl Iterator<Item = &'static Command>, matches: impl Fn(&Chord) -> bool) -> Option<&'static Command> {
     let hit = among.filter_map(|c| Some((bindings::chord(c.id).filter(&matches)?, c)));
-    hit.min_by_key(|(keys, c)| (std::cmp::Reverse(keys.to_string().matches('+').count()), c.works_anywhere())).map(|(_, c)| c)
+    hit.min_by_key(|(keys, c)| (c.id.starts_with(commands::PLUGIN), std::cmp::Reverse(keys.to_string().matches('+').count()), c.works_anywhere())).map(|(_, c)| c)
 }
 
 pub fn is(id: &str, ev: &KeyEvent, tx: &Tx) -> bool {

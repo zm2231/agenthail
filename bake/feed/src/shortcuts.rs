@@ -7,7 +7,7 @@ pub const ANY_APP: &str = "Open chats from any app";
 pub const ANY_APP_ID: &str = "openPalette";
 
 pub const CMD: i64 = 0x100;
-const SHIFT: i64 = 0x200;
+pub const SHIFT: i64 = 0x200;
 const OPTION: i64 = 0x800;
 pub const CONTROL: i64 = 0x1000;
 const MODS: [(i64, &str); 4] = [(CONTROL, "ctrl"), (OPTION, "alt"), (SHIFT, "shift"), (CMD, "mod")];

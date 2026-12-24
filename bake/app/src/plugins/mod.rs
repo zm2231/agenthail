@@ -18,7 +18,7 @@ use agenthail_ui::page::Page;
 use agenthail_ui::theme;
 use rune::{Cx, El, Tx};
 use rune_kit::KitCx;
-use rune_psychoscript::{Data, ErrorKind, Host, JsFn, JsObj, JsResult, LogLevel, Script, ScriptError, ScriptOptions, Val};
+use rune_psychoscript::{Data, ErrorKind, Host, JsError, JsFn, JsObj, JsResult, LogLevel, Script, ScriptError, ScriptOptions, Val};
 use serde::Deserialize;
 
 use crate::App;
@@ -39,7 +39,12 @@ const MOST_ASKED: usize = 8;
 const LONGEST_ASKED: usize = 2048;
 const LONGEST_LINE: usize = 500;
 /// What a plugin has none of: with these it could run whenever it liked.
-const NO_TIMERS: [&str; 5] = ["task", "setTimeout", "clearTimeout", "setInterval", "clearInterval"];
+const NO_TIMERS: [&str; 7] = ["task", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "AbortSignal", "AbortController"];
+/// The most a plugin may draw in one frame. Laying it out takes the window far longer than its code took to ask.
+const MOST_DRAWN: usize = 4000;
+const TOO_MUCH: &str = "This page draws too much at once. Long lists need ui.virtualList, which draws only what's in view.";
+/// Everything in `@rune/ui` that makes something to draw.
+const DRAWS: [&str; 8] = ["row", "col", "box", "spacer", "text", "rich", "each", "virtualList"];
 
 /// `plugin.json`.
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -75,6 +80,8 @@ enum What {
 }
 
 struct Ask {
+    /// Whether a person did this, rather than only having the pointer pass over it.
+    by_hand: bool,
     /// The pane the plugin was in when it asked.
     from: Id,
     what: What,
@@ -91,6 +98,8 @@ struct Shared {
     from: Cell<Option<Id>>,
     /// Whether that event is something a person did.
     by_hand: Cell<bool>,
+    /// How much it has drawn this frame.
+    drawn: Cell<usize>,
 }
 
 pub struct Plugin {
@@ -170,6 +179,7 @@ fn api(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
     for name in NO_TIMERS {
         host.global(name, Val::UNDEFINED);
     }
+    limit_drawing(host, shared)?;
     // Fired once new data is in, so what read the old is drawn again.
     host.signal(CHANGED)?;
     let ctx = host.ctx();
@@ -196,6 +206,39 @@ fn api(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
     Ok(())
 }
 
+/// Counts everything the plugin draws, and stops it at the most there may be.
+fn limit_drawing(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
+    let Some(ui) = host.get_module("@rune/ui") else { return Ok(()) };
+    let ctx = host.ctx();
+    for name in DRAWS {
+        let Some(draw) = ctx.obj_get_str(ui, name).and_then(|f| ctx.pin_fn(f)) else { continue };
+        let shared = Rc::downgrade(shared);
+        let counted = ctx.new_local_fn(name, move |ctx, args| {
+            let given: Vec<Val> = (0..args.len()).map(|i| args.get(i)).collect();
+            if let Some(shared) = shared.upgrade() {
+                let drawn = shared.drawn.get() + 1 + given.first().map_or(0, |first| size(ctx, name, *first));
+                shared.drawn.set(drawn);
+                if drawn > MOST_DRAWN {
+                    return Err(JsError::runtime(TOO_MUCH).to_val(ctx));
+                }
+            }
+            let draw = ctx.get_fn(draw);
+            ctx.call_fn_val(draw, Val::UNDEFINED, &given)
+        });
+        ctx.obj_set_str(ui, name, counted);
+    }
+    Ok(())
+}
+
+/// How much more than one thing a call draws: the pieces of a rich text or a list, or long words.
+fn size(ctx: &rune_psychoscript::HostCtx, draws: &str, first: Val) -> usize {
+    match draws {
+        "text" => ctx.as_str(first).map_or(0, |words| words.len() / 200),
+        "rich" | "each" => ctx.array_len(first).unwrap_or(0),
+        _ => 0,
+    }
+}
+
 impl Shared {
     fn ask(&self, what: What, text: String) {
         let mut asked = self.asked.borrow_mut();
@@ -203,7 +246,7 @@ impl Shared {
         let Some(from) = self.from.get() else { return };
         let may = matches!(what, What::Open) || self.by_hand.get();
         if may && asked.len() < MOST_ASKED && text.len() <= LONGEST_ASKED {
-            asked.push(Ask { from, what, text });
+            asked.push(Ask { by_hand: self.by_hand.get(), from, what, text });
         }
     }
 
@@ -225,6 +268,9 @@ fn fill(ctx: &mut rune_psychoscript::HostCtx, object: &JsObj, now: &Data) {
 }
 
 fn by_hand(s: &App) -> bool {
+    if s.windows.current() != crate::ui::window::MAIN {
+        return false;
+    }
     let pressed = s.plugins.pressed.get().is_some_and(|(pane, at)| pane == s.chats.active() && s.clock - at <= PRESS_SECS);
     pressed || s.plugins.focused.get() == Some(s.chats.active())
 }
@@ -310,16 +356,23 @@ impl Plugin {
         self.broke.borrow().as_ref().is_some_and(|b| b.why.kind == ErrorKind::Timeout)
     }
 
-    /// Stops it if what it ran since the last frame took too long. Whether it did.
+    /// Stops it with why, until its files change.
+    fn stop(&self, why: &str) {
+        eprintln!("agenthail: plugin {} was stopped: {why}", self.name);
+        *self.broke.borrow_mut() = Some(Broke { why: ScriptError::new(ErrorKind::Timeout, why), version: self.script.version() });
+    }
+
+    /// Stops it if what it ran since the last frame took too long, or it found a way to run later. Whether it did.
     fn weigh(&self) -> bool {
         let spent = self.script.metrics().vm_time;
         let over = spent - self.spent.replace(spent) > FRAME;
+        let later = self.script.next_deadline().is_some();
         if over {
-            let why = ScriptError::new(ErrorKind::Timeout, "It took too long, so it was stopped.");
-            eprintln!("agenthail: plugin {} took too long and was stopped", self.name);
-            *self.broke.borrow_mut() = Some(Broke { why, version: self.script.version() });
+            self.stop("It took too long, so it was stopped.");
+        } else if later {
+            self.stop("It tried to run by itself later, so it was stopped.");
         }
-        over
+        over || later
     }
 
     #[cfg(test)]
@@ -336,15 +389,15 @@ impl Plugin {
         self.script.metrics().vm_calls
     }
 
-    /// What it keeps across a change to its files, if it says so with `saveHotState`.
-    fn hand_over(&self, to: &Plugin) {
+    /// What it keeps across a change to its files, if it says so with `saveHotState`. The new version is only taken in if
+    /// it takes this too.
+    fn hand_over(&self, to: &Plugin) -> Result<(), ScriptError> {
         let has = |p: &Plugin, name: &str| p.script.module().is_some_and(|m| p.script.with_ctx(|ctx| m.get_fn(ctx, name)).flatten().is_some());
-        if has(self, "saveHotState")
-            && has(to, "loadHotState")
-            && let Ok(state) = self.script.query("saveHotState", [])
-        {
-            let _ = to.script.query("loadHotState", [state]);
+        if !self.stopped() && has(self, "saveHotState") && has(to, "loadHotState") {
+            let state = self.script.query("saveHotState", [])?;
+            to.script.query("loadHotState", [state])?;
         }
+        Ok(())
     }
 }
 
@@ -367,10 +420,10 @@ fn take(s: &mut App) -> bool {
             match (plugin.script.error(), at) {
                 // Nothing of it is taken in: not its manifest, nor what it asked for as it started.
                 (Some(why), Some(_)) => refuse(s, &name, &why.message),
-                (_, Some(at)) => {
-                    s.plugins.plugins[at].hand_over(&plugin);
-                    s.plugins.plugins[at] = plugin;
-                }
+                (_, Some(at)) => match s.plugins.plugins[at].hand_over(&plugin) {
+                    Ok(()) => s.plugins.plugins[at] = plugin,
+                    Err(why) => refuse(s, &name, &why.message),
+                },
                 (why, None) => {
                     if let Some(why) = why {
                         refuse(s, &name, &why.message);
@@ -433,8 +486,9 @@ pub fn poll(s: &mut App, at: f64, tx: &mut Tx) -> bool {
     let mut changed = take(s);
     let mut asked = Vec::new();
     for plugin in s.plugins.plugins.iter().filter(|p| !p.stopped()) {
-        changed |= plugin.script.poll(at, tx);
-        changed |= plugin.weigh();
+        plugin.shared.drawn.set(0);
+        // Weighed first, so nothing it left for later runs.
+        changed |= plugin.weigh() || plugin.script.poll(at, tx);
         asked.append(&mut plugin.shared.asked.borrow_mut());
     }
     for ask in asked {
@@ -453,10 +507,10 @@ fn answer(s: &mut App, ask: Ask, tx: &mut Tx) {
                 return;
             };
             chat_pane::within(s, ask.from, |s| {
-                if in_use {
+                if in_use && ask.by_hand {
                     crate::ui::window::asked(s, |s| crate::link::follow(s, link, tx));
                 } else if let Some(at) = crate::over::nav::facts(s).landing(&link) {
-                    // Another pane is in use, so this one turns to it alone.
+                    // Nobody chose to go there, so this pane turns to it alone.
                     crate::over::nav::go_here(s, at);
                 }
             });
@@ -470,6 +524,11 @@ fn answer(s: &mut App, ask: Ask, tx: &mut Tx) {
 
 /// Runs a command a plugin declared.
 pub fn call(s: &mut App, plugin: &str, function: &str) -> bool {
+    if s.windows.current() != crate::ui::window::MAIN {
+        // Its page and what it opens are in the main window, and it has no say over this one.
+        crate::over::say_here(s, "That works in Agenthail's main window.".into());
+        return true;
+    }
     let pane = s.chats.active();
     let Some(plugin) = get(s, plugin).filter(|p| !p.stopped()) else { return false };
     plugin.refresh(s);
@@ -526,7 +585,12 @@ fn framed(s: &App, cx: &mut Cx<App>, plugin: &Plugin, page: El, chrome: &rune_ki
             .key(s.chat().key("plugin-page"))
             .w_full()
             .h_full()
-            .on_any_press(move |s: &mut App, _, _, _| s.plugins.pressed.set(Some((pane, s.clock))))
+            .on_any_press(move |s: &mut App, _, p: rune::PointerEvent, _| {
+                // It hears of every press in the window.
+                if (0.0..=p.w).contains(&p.x) && (0.0..=p.h).contains(&p.y) {
+                    s.plugins.pressed.set(Some((pane, s.clock)));
+                }
+            })
             .chain_on_focus_within_change(move |s: &mut App, on, _| {
                 if on {
                     s.plugins.focused.set(Some(pane));

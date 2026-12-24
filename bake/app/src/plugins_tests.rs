@@ -111,7 +111,8 @@ fn a_plugins_command_is_like_any_other() {
     let id = "plugin.working-now.first";
     assert_eq!(crate::commands::shown_keys(id).as_deref(), Some("⌥⌘N"));
     let mut sc = crate::commands::Shortcuts::default();
-    assert_eq!(sc.set("refresh", feed::shortcuts::Stored::parse("alt+mod+n")), Err("Open the first chat"), "Settings knows who has its keys");
+    assert_eq!(sc.set("refresh", feed::shortcuts::Stored::parse("alt+mod+n")), Ok(()), "keys it only came with give way");
+    assert_eq!(sc.get(id), None);
     rt.key(KeyEvent { key: Key::Command('n'), mods: Mods { alt: true, ..CMD } });
     settle(&mut rt);
     assert!(rt.state.selected().is_some(), "its keys run it");
@@ -279,7 +280,7 @@ fn a_plugin_runs_only_when_drawn_or_pressed_and_never_for_long() {
     }
     let dir = Dir::new("plugin-time");
     let ui = r#"import { open } from "@agenthail/api";
-    const timers = [typeof task, typeof setTimeout, typeof setInterval].filter((t) => t !== "undefined").length;
+    const timers = [typeof task, typeof setTimeout, typeof setInterval, typeof AbortSignal, typeof AbortController].filter((t) => t !== "undefined").length;
     export function render() {
         open("session/c");
         return <row key="slow" onPress={() => { for (;;) {} }}>{`timers: ${timers}`}</row>;
@@ -371,12 +372,16 @@ fn a_plugins_keys_are_only_what_nothing_else_has() {
         json!({ "title": "Keys", "commands": commands })
     };
     let ui = "export function render() {}";
-    let (mut rt, folder) = with(&dir, "keys", declared(&[("taken", "mod+r"), ("closes", "mod+w"), ("types", "k"), ("free", "alt+mod+n"), ("again", "alt+mod+n")]), ui);
+    let (mut rt, folder) = with(&dir, "keys", declared(&[("taken", "mod+r"), ("closes", "mod+w"), ("types", "k"), ("free", "alt+mod+n"), ("again", "alt+mod+n"), ("bigger", "shift+mod+equal"), ("quits", "shift+mod+1")]), ui);
     let close_cleared = br#"{"closeTab":null}"#;
     crate::ui::bindings::change(|sc| *sc = Shortcuts::load(Some(close_cleared), None)).unwrap();
     let keys = |name: &str| shown_keys(&format!("plugin.keys.{name}"));
-    assert_eq!([keys("taken"), keys("closes"), keys("types"), keys("again")], [None, None, None, None]);
+    assert_eq!([keys("taken"), keys("closes"), keys("types"), keys("again"), keys("bigger"), keys("quits")], [const { None }; 6]);
     assert_eq!(keys("free").as_deref(), Some("⌥⌘N"));
+    crate::ui::bindings::change(|sc| *sc = Shortcuts::load(Some(br#"{"refresh":null}"#), None)).unwrap();
+    assert_eq!((keys("taken").as_deref(), shown_keys("refresh")), (Some("⌘R"), None), "what the app gave up is free");
+    assert_eq!(crate::ui::bindings::change(|sc| sc.reset("refresh")), Ok(Ok(())), "and it takes it back when asked");
+    assert_eq!((keys("taken"), shown_keys("refresh").as_deref()), (None, Some("⌘R")));
     // Refresh is cleared and its keys given to the plugin, which then goes and comes back.
     let given = br#"{"refresh":null,"plugin.keys.free":{"carbonKeyCode":15,"carbonModifiers":256}}"#;
     crate::ui::bindings::change(|sc| *sc = Shortcuts::load(Some(given), None)).unwrap();
@@ -386,8 +391,76 @@ fn a_plugins_keys_are_only_what_nothing_else_has() {
     until(&mut rt, "it goes", |rt| rt.state.plugins.plugins.is_empty());
     assert_eq!(crate::ui::bindings::change(|sc| sc.reset("refresh")), Ok(Ok(())), "nothing gone holds keys");
     assert_eq!(shown_keys("refresh").as_deref(), Some("⌘R"));
-    write(&folder, "keys", declared(&[("taken", "mod+r"), ("closes", "mod+w"), ("types", "k"), ("free", "alt+mod+n"), ("again", "alt+mod+n")]), ui);
+    write(&folder, "keys", declared(&[("taken", "mod+r"), ("closes", "mod+w"), ("types", "k"), ("free", "alt+mod+n"), ("again", "alt+mod+n"), ("bigger", "shift+mod+equal"), ("quits", "shift+mod+1")]), ui);
     until(&mut rt, "it's back", |rt| rt.state.plugins.plugins.len() == 1);
     assert_eq!((keys("free"), shown_keys("refresh").as_deref()), (None, Some("⌘R")), "its choice is kept only if it's still free");
     assert!(std::ptr::eq(first, commands::all()), "the same plugin makes nothing new");
+}
+
+#[test]
+fn a_version_that_cant_take_what_the_last_one_kept_changes_nothing() {
+    if !isolated("plugins::a_version_that_cant_take_what_the_last_one_kept_changes_nothing") {
+        return;
+    }
+    let dir = Dir::new("plugin-hand-over");
+    let version = |n: u32, load: &str| format!("let n = 0; export function saveHotState() {{ return n; }} export function loadHotState(was) {{ {load} }} export function render() {{ return <col><row key='add' px={{12}} py={{8}} onPress={{() => {{ n += 1; }}}}>{{`v{n}: ${{n}}`}}</row></col>; }}");
+    let (mut rt, folder) = with(&dir, "keeps", json!({ "title": "Keeps", "page": true }), &version(1, "n = was;"));
+    rt.update(|s, _| crate::over::nav::go(s, page("keeps")));
+    settle(&mut rt);
+    press(&mut rt, "add");
+    assert!(says(&rt, "v1: 1"));
+    write(&folder, "keeps", json!({ "title": "Other", "page": true }), &version(2, "n = 99; throw new Error('too old');"));
+    until(&mut rt, "it says why", |rt| rt.state.ov.notice.as_deref().is_some_and(|n| n.contains("too old")));
+    press(&mut rt, "add");
+    assert!(says(&rt, "v1: 2") && says(&rt, "Keeps") && !says(&rt, "Other"), "the last version goes on");
+    write(&folder, "keeps", json!({ "title": "Other", "page": true }), &version(3, "n = was;"));
+    until(&mut rt, "the next one takes over with what was kept", |rt| says(rt, "v3: 2"));
+}
+
+#[test]
+fn a_page_that_draws_too_much_is_stopped_and_a_long_list_isnt() {
+    if !isolated("plugins::a_page_that_draws_too_much_is_stopped_and_a_long_list_isnt") {
+        return;
+    }
+    let dir = Dir::new("plugin-long");
+    let long = "const rows = Array.from({ length: 5000 }, (_, i) => i); export function render() { return <col scrollY>{rows.map((i) => <text>{`Row ${i}`}</text>)}</col>; }";
+    let (mut rt, folder) = with(&dir, "long", json!({ "title": "Long", "page": true }), long);
+    rt.update(|s, _| crate::over::nav::go(s, page("long")));
+    settle(&mut rt);
+    assert!(says(&rt, "Long has a problem") && says(&rt, "draws too much at once"));
+    let virtual_list = "import * as ui from '@rune/ui'; export function render() { return ui.col({ w: 'full', h: 'full' }, [ui.virtualList({ count: 5000, estimatedRowHeight: 24, version: 1, renderRow: (i) => ui.text(`Row ${i}`) })]); }";
+    write(&folder, "long", json!({ "title": "Long", "page": true }), virtual_list);
+    until(&mut rt, "a list that draws what's in view is fine", |rt| says(rt, "Row 3"));
+    wait(&mut rt, 50);
+    assert!(!says(&rt, "has a problem"));
+}
+
+#[test]
+fn a_press_elsewhere_isnt_a_plugins_and_a_hover_never_moves_a_person() {
+    if !isolated("plugins::a_press_elsewhere_isnt_a_plugins_and_a_hover_never_moves_a_person") {
+        return;
+    }
+    let dir = Dir::new("plugin-hover");
+    let ui = r#"import { open, run } from "@agenthail/api";
+    export function render() {
+        return <col w="full" h="full"><row key="spot" w={200} h={60} onHover={() => { run("splitRight"); open("session/b"); }}>Hover me</row></col>;
+    }"#;
+    let (mut rt, _) = with(&dir, "hovers", json!({ "title": "Hovers", "page": true }), ui);
+    rt.update(|s, _| crate::over::nav::go(s, page("hovers")));
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Command('d'), mods: CMD });
+    settle(&mut rt);
+    rt.update(|s, _| {
+        crate::over::nav::go(s, Route::session("b"));
+        chat_pane::activate(s, chat_pane::FIRST);
+    });
+    settle(&mut rt);
+    let (x, y) = rt.find("spot").unwrap();
+    rt.pointer_move(20.0, 880.0);
+    rt.pointer_down(20.0, 880.0);
+    rt.pointer_up(20.0, 880.0);
+    settle(&mut rt);
+    rt.pointer_move(x, y);
+    settle(&mut rt);
+    assert_eq!((rt.state.chats.iter().count(), rt.state.chats.active()), (2, chat_pane::FIRST), "no command ran and the pane in use is the same");
 }
