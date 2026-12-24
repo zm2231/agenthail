@@ -377,7 +377,10 @@ fn a_second_copy_of_a_finished_form_closes() {
     let mut rt = opened(&dir);
     rt.update(|s, _| crate::over::nav::go(s, Route::NewSession { project: None }));
     settle(&mut rt);
-    press(&mut rt, Key::Command('d'), CMD);
+    rt.update(|s, _| {
+        splits::open_beside(s, agenthail_ui::nav::Nav::new(Route::NewSession { project: None }), DockEdge::Right);
+    });
+    settle(&mut rt);
     assert_eq!(rt.state.chats.iter().count(), 2);
     rt.update(|s, _| {
         crate::ui::new_session::touch_for_test(s);
@@ -484,4 +487,133 @@ fn two_app_pages_side_by_side_each_keep_their_own() {
         chat_pane::within(s, 1, |s| s.chat_mut().web.reload());
     });
     assert!(opened_current(&rt.state.chats.get(FIRST).unwrap().web) && !opened_current(&rt.state.chats.get(1).unwrap().web), "reloading one leaves the other");
+}
+
+fn app_pages(rt: &mut Runtime<App>) {
+    let (client, _asked) = super::project_page::serving(|port| json!([{"id": "notes", "label": "Notes", "state": "loaded", "page": {"port": port, "entry": "/"}}]));
+    rt.update(|s, _| s.hosts.connected(client));
+}
+
+fn waits(rt: &mut Runtime<App>, what: &str, done: impl Fn(&App) -> bool) {
+    let started = std::time::Instant::now();
+    while !done(&rt.state) {
+        assert!(started.elapsed() < WAIT, "{what}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rt.frame(DT);
+    }
+}
+
+#[test]
+fn an_app_goes_on_loading_beside_the_chat_in_use() {
+    if !isolated("split::an_app_goes_on_loading_beside_the_chat_in_use") {
+        return;
+    }
+    use crate::web::tests::opened_current;
+    let dir = Dir::new("split-app-loads");
+    let mut rt = two(&dir);
+    app_pages(&mut rt);
+    rt.update(|s, _| {
+        chat_pane::within(s, FIRST, |s| crate::over::nav::open_page(s, "local/notes/page"));
+        chat_pane::activate(s, 1);
+    });
+    assert!(!opened_current(&rt.state.chats.get(FIRST).unwrap().web), "it hasn't signed in yet");
+    waits(&mut rt, "the app signs in and opens with the chat in use", |s| s.chats.get(FIRST).unwrap().web.slot().is_some() && s.chats.get(FIRST).unwrap().web.phase() != crate::web::Phase::SigningIn);
+    assert_eq!(rt.state.chats.active(), 1);
+}
+
+#[test]
+fn opening_a_failed_app_again_from_the_other_pane_tries_it_again() {
+    if !isolated("split::opening_a_failed_app_again_from_the_other_pane_tries_it_again") {
+        return;
+    }
+    let dir = Dir::new("split-app-retry");
+    let mut rt = two(&dir);
+    app_pages(&mut rt);
+    rt.update(|s, _| {
+        chat_pane::within(s, FIRST, |s| crate::over::nav::open_page(s, "local/notes/page"));
+    });
+    waits(&mut rt, "the app is listed", |s| crate::over::extensions::current_entry_in(s, FIRST).is_some());
+    waits(&mut rt, "the page is made", |s| s.chats.get(FIRST).unwrap().web.slot().is_some());
+    rt.update(|s, _| {
+        chat_pane::within(s, FIRST, |s| s.chat_mut().web.fail_for_test("down"));
+        chat_pane::activate(s, 1);
+    });
+    assert_eq!(rt.state.chats.get(FIRST).unwrap().web.phase(), crate::web::Phase::Failed("down".into()));
+    rt.update(|s, _| {
+        let entry = crate::over::extensions::current_entry_in(s, FIRST).unwrap();
+        crate::over::extensions::open(s, &entry);
+    });
+    assert_eq!(rt.state.chats.active(), FIRST);
+    assert!(!matches!(rt.state.chats.get(FIRST).unwrap().web.phase(), crate::web::Phase::Failed(_)), "it tries again");
+}
+
+#[test]
+fn the_form_that_was_sent_becomes_the_chat_not_a_hidden_copy() {
+    if !isolated("split::the_form_that_was_sent_becomes_the_chat_not_a_hidden_copy") {
+        return;
+    }
+    let dir = Dir::new("split-hidden-form");
+    let mut rt = opened(&dir);
+    rt.update(|s, _| crate::over::nav::go(s, Route::NewSession { project: None }));
+    settle(&mut rt);
+    rt.update(|s, _| {
+        splits::open_beside(s, agenthail_ui::nav::Nav::new(Route::NewSession { project: None }), DockEdge::Right);
+    });
+    settle(&mut rt);
+    rt.update(|s, _| {
+        chat_pane::activate(s, 1);
+        crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(Route::session("b")));
+        crate::ui::new_session::touch_for_test(s);
+        crate::ui::new_session::sent_from_for_test(s, FIRST);
+    });
+    settle(&mut rt);
+    letters(&mut rt, "ri");
+    rt.update(|s, _| crate::ui::window::unasked(s, |s| crate::ui::new_session::outcome_for_test(s, feed::create::Outcome::Started { session: "c".into(), note: String::new() })));
+    settle(&mut rt);
+    letters(&mut rt, "ght");
+    assert_eq!((shown(&rt), crate::unsent_text(&rt.state, "b")), (vec![vec!["c".to_string()], vec!["b".to_string()]], "right".into()));
+}
+
+#[test]
+fn archiving_goes_to_the_tab_that_already_has_the_next_chat() {
+    if !isolated("split::archiving_goes_to_the_tab_that_already_has_the_next_chat") {
+        return;
+    }
+    let dir = Dir::new("split-archive-tab");
+    let mut rt = opened(&dir);
+    rt.update(|s, _| {
+        crate::over::nav::send(s, agenthail_ui::nav::Event::OpenBehind(Route::session("b")));
+        crate::ui::window::unasked(s, |s| crate::ui::session_menu::archived_for_test(s, "a", &["a", "b", "c"]));
+    });
+    settle(&mut rt);
+    assert_eq!(rt.state.selected(), Some("b"));
+    assert_eq!(shown(&rt)[0].iter().filter(|id| *id == "b").count(), 1);
+}
+
+#[test]
+fn a_zoomed_layout_from_the_build_before_opens_zoomed() {
+    if !isolated("split::a_zoomed_layout_from_the_build_before_opens_zoomed") {
+        return;
+    }
+    let dir = Dir::new("split-old-zoom");
+    let rt = two(&dir);
+    let mut saved = crate::ui::tabs::saved(&rt.state);
+    saved["panes"]["zoomed"] = json!(0);
+    let mut s = app(["a", "b"].into_iter().map(ready).collect(), &dir);
+    crate::ui::tabs::load(&mut s, &saved, &json!(null));
+    assert_eq!((s.chats.active(), s.chats.layout.maximized().copied()), (1, Some(1)));
+}
+
+#[test]
+fn splitting_beside_the_new_chat_form_does_not_copy_it() {
+    if !isolated("split::splitting_beside_the_new_chat_form_does_not_copy_it") {
+        return;
+    }
+    let dir = Dir::new("split-one-form");
+    let mut rt = opened(&dir);
+    rt.update(|s, _| crate::over::nav::go(s, Route::NewSession { project: None }));
+    settle(&mut rt);
+    press(&mut rt, Key::Command('d'), CMD);
+    assert_eq!((rt.state.chats.active(), rt.state.route()), (1, Some(&Route::Home)));
+    assert_eq!(rt.state.chats.get(FIRST).unwrap().nav.route(), Some(&Route::NewSession { project: None }));
 }

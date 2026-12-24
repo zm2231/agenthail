@@ -135,11 +135,12 @@ pub fn send(s: &mut App, ev: Event) {
     take(s, ev, was, back);
 }
 
-/// Opens a page in this very tab, even one another tab already has. For a tab that has to move on from what it shows.
+/// Opens a page in this pane, even one another pane already has. For a pane that has to move on from what it shows.
 pub fn go_here(s: &mut App, route: Route) {
     let was = s.route().cloned();
     let route = current(s, route);
-    take(s, Event::Go(route), was, false);
+    let ev = shown_elsewhere(s, &route).map_or(Event::Go(route), Event::ActivateTab);
+    take(s, ev, was, false);
 }
 
 fn take(s: &mut App, ev: Event, was: Option<Route>, back: bool) {

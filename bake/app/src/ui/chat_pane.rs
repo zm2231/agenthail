@@ -223,6 +223,17 @@ pub fn activate(s: &mut App, id: Id) {
     super::window::keep_drafts(s);
     for p in s.chats.iter_mut().filter(|p| p.id != id) {
         p.composer.focused = false;
+        if let Some(search) = &mut p.popup.search {
+            search.query.focused = false;
+        }
+        if let Some(paste) = &mut p.paste {
+            paste.edit.focused = false;
+        }
+    }
+    super::new_session::put_down(s);
+    s.ov.sessions_query.focused = false;
+    for draft in s.ov.projects.lead_drafts.values_mut() {
+        draft.focused = false;
     }
     s.chats.active = id;
     if s.chats.layout.maximized().is_some() {

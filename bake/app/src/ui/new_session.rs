@@ -132,6 +132,8 @@ pub struct Sheet {
     error: Option<String>,
     existing: Option<String>,
     attempt: Option<Attempt>,
+    /// The pane it was started from, to turn into the chat.
+    sent_from: Option<super::chat_pane::Id>,
     prefill: Prefill,
     filled: (Launch, String),
     held: bool,
@@ -171,6 +173,7 @@ impl Sheet {
             error: None,
             existing: None,
             attempt: None,
+            sent_from: None,
             held: form::touch() && prefill.from_project,
             prefill,
             offline: false,
@@ -556,10 +559,13 @@ fn has_form(p: &super::chat_pane::ChatPane) -> bool {
     p.nav.tabs().iter().any(|t| matches!(t.route(), Some(agenthail_ui::nav::Route::NewSession { .. })))
 }
 
-/// Finishes the form in the pane it's in, whichever pane is in use by then, and closes any other copy of it.
-fn in_form<T>(s: &mut App, f: impl FnOnce(&mut App) -> T) -> T {
+/// Finishes the form in the pane it was sent from, else one showing it, whichever pane is in use by then, and closes
+/// any other copy of it.
+fn in_form<T>(s: &mut App, sent_from: Option<super::chat_pane::Id>, f: impl FnOnce(&mut App) -> T) -> T {
+    let shows = |p: &&super::chat_pane::ChatPane| matches!(p.nav.route(), Some(agenthail_ui::nav::Route::NewSession { .. }));
     let here = s.chat().id;
-    let pane = if has_form(s.chat()) { here } else { s.chats.iter().find(|p| has_form(p)).map_or(here, |p| p.id) };
+    let sent = sent_from.and_then(|id| s.chats.get(id)).filter(|p| has_form(p));
+    let pane = sent.or(Some(s.chat()).filter(shows)).or(s.chats.iter().find(shows)).or(s.chats.iter().find(|p| has_form(p))).map_or(here, |p| p.id);
     let out = super::chat_pane::within(s, pane, f).expect("the pane is open");
     if s.new_session.is_none() {
         let rest: Vec<_> = s.chats.iter().filter(|p| p.id != pane).map(|p| p.id).collect();
@@ -572,6 +578,15 @@ fn in_form<T>(s: &mut App, f: impl FnOnce(&mut App) -> T) -> T {
         }
     }
     out
+}
+
+/// Takes the cursor out of the form, for another pane to have it.
+pub fn put_down(s: &mut App) {
+    if let Some(sheet) = s.new_session.as_mut() {
+        for field in [&mut sheet.message, &mut sheet.folder, &mut sheet.branch, &mut sheet.base] {
+            field.focused = false;
+        }
+    }
 }
 
 pub fn arrived(s: &mut App) {
@@ -604,9 +619,9 @@ fn close_hidden_forms(s: &mut App) {
 
 pub fn keep_started(s: &mut App) -> bool {
     let Some((session, error, words)) = s.new_session.as_ref().and_then(|x| Some((x.existing.clone()?, x.error.clone(), x.message.text.clone()))) else { return false };
-    s.new_session = None;
+    let from = s.new_session.take().and_then(|x| x.sent_from);
     put_in_box(s, &session, &words);
-    in_form(s, |s| {
+    in_form(s, from, |s| {
         close_hidden_forms(s);
         if showing(s) {
             crate::over::nav::send(s, agenthail_ui::nav::Event::Replace(agenthail_ui::nav::Route::session(&session)));
@@ -632,8 +647,8 @@ fn close(s: &mut App) {
     if keep_started(s) {
         return;
     }
-    s.new_session = None;
-    in_form(s, |s| {
+    let from = s.new_session.take().and_then(|x| x.sent_from);
+    in_form(s, from, |s| {
         close_hidden_forms(s);
         if showing(s) {
             go_back(s);
@@ -795,7 +810,10 @@ fn created(s: &mut App, id: u64, outcome: Outcome, words: String) {
             if !arrived {
                 put_back_in_doubt(s, &session, &words);
             }
-            super::window::within(s, super::window::MAIN, |s| in_form(s, |s| opened(s, &session, notice, arrived)))
+            super::window::within(s, super::window::MAIN, |s| {
+                let from = s.new_session.as_ref().and_then(|x| x.sent_from);
+                in_form(s, from, |s| opened(s, &session, notice, arrived))
+            })
         }
         Next::Stay => {
             let said = match (&sheet.error, &sheet.existing, &sheet.submitted) {
@@ -856,6 +874,7 @@ fn check_again(s: &mut App) {
 }
 
 fn send(s: &mut App, ask: Ask) {
+    let pane = s.chat().id;
     let (Some(client), Some(sheet)) = (s.hosts.client().cloned(), s.new_session.as_mut()) else { return };
     let (launch, id) = (sheet.request(), sheet.id);
     let before = (sheet.attempt.clone(), sheet.submitted.take(), sheet.uncertain, sheet.running);
@@ -864,6 +883,7 @@ fn send(s: &mut App, ask: Ask) {
         _ => Attempt::new(&launch, feed::composer::now_ms()),
     };
     sheet.attempt = Some(attempt.clone());
+    sheet.sent_from = Some(pane);
     (sheet.starting, sheet.uncertain, sheet.running, sheet.error, sheet.existing) = (true, false, false, None, None);
     if let Err(error) = crate::over::layout::save_now(s) {
         eprintln!("agenthail: saving a new chat before it starts: {error}");
@@ -1550,4 +1570,9 @@ mod tests {
         assert_ne!(old, current);
         assert_ne!(old, reopened.generation);
     }
+}
+
+#[cfg(test)]
+pub fn sent_from_for_test(s: &mut App, pane: super::chat_pane::Id) {
+    sheet_mut(s).sent_from = Some(pane);
 }

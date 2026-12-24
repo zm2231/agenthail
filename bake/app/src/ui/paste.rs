@@ -9,7 +9,7 @@ use agenthail_ui::theme::{self, BODY, META, ink3, line, hover};
 pub struct Editing {
     marker: String,
     pending: String,
-    edit: TextEdit,
+    pub(super) edit: TextEdit,
 }
 
 pub(crate) fn edit(draft: &str) -> TextEdit {

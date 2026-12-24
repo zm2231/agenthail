@@ -88,7 +88,7 @@ fn host_key(host: &Host) -> String {
 }
 
 fn shown(s: &App) -> bool {
-    s.panel.adding || s.route().is_some_and(|r| matches!(r, agenthail_ui::nav::Route::Apps) || r.page().is_some())
+    s.panel.adding || s.chats.iter().filter_map(|p| p.nav.route()).any(|r| matches!(r, agenthail_ui::nav::Route::Apps) || r.page().is_some())
 }
 
 fn wanted(s: &App, host: &Host) -> bool {
@@ -402,10 +402,16 @@ pub fn open(s: &mut App, entry: &Entry) {
     match &entry.approval_session {
         Some(session) => crate::over::nav::go(s, agenthail_ui::nav::Route::session(session)),
         None => {
-            if let Some(url) = &entry.url {
-                s.chat_mut().web.retry(url);
-            }
-            crate::over::nav::open_page(s, &entry.id());
+            let id = entry.id();
+            crate::over::nav::open_page(s, &id);
+            let Some(url) = &entry.url else { return };
+            crate::ui::chat_pane::each(s, |s| {
+                if s.route().and_then(agenthail_ui::nav::Route::page).is_some_and(|slot| crate::over::nav::entry_of(slot) == id)
+                    && let Some(web) = s.chat_mut().web.of(&entry.host_id)
+                {
+                    web.retry(url);
+                }
+            });
         }
     }
 }
@@ -726,4 +732,9 @@ mod tests {
         assert!(offered_icon("").is_none());
         assert!(offered_icon("puzzlepiece.extension").is_none());
     }
+}
+
+#[cfg(test)]
+pub fn current_entry_in(s: &App, pane: crate::ui::chat_pane::Id) -> Option<Entry> {
+    crate::ui::chat_pane::draw(s, pane, || current_entry(s))
 }
