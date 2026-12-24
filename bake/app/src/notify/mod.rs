@@ -277,11 +277,17 @@ pub fn tick(s: &mut App, rx: &mut Tx) -> bool {
     }
     let mut due: Vec<(Instant, Route)> = std::mem::take(&mut s.notify.waiting);
     for click in &clicks {
-        due.push((now, arrive(s, click)));
+        let route = crate::ui::window::asked(s, |s| arrive(s, click));
+        due.push((now, route));
     }
     let waited = due.len();
     for (at, route) in due {
-        act(s, route, at, rx);
+        // One that waited for the daemon is no longer what the person is doing.
+        if at == now {
+            crate::ui::window::asked(s, |s| act(s, route, at, rx));
+        } else {
+            act(s, route, at, rx);
+        }
     }
     changed |= show_asked(s);
     changed || !clicks.is_empty() || s.notify.waiting.len() != waited

@@ -484,9 +484,18 @@ pub fn holder(s: &App, holds: impl Fn(&Local) -> bool) -> Option<Id> {
 }
 
 /// Runs work that arrived by itself, such as a reply from the daemon. It may open a chat but never takes the cursor
-/// from the pane in use.
+/// from the pane in use. Everything the main window's poll does counts, except what [`asked`] lets through.
 pub fn unasked<T>(s: &mut App, f: impl FnOnce(&mut App) -> T) -> T {
-    let was = std::mem::replace(&mut s.windows.unasked, true);
+    as_asked(s, false, f)
+}
+
+/// Runs something a person just did that reaches the app through its poll, such as a click on a notification.
+pub fn asked<T>(s: &mut App, f: impl FnOnce(&mut App) -> T) -> T {
+    as_asked(s, true, f)
+}
+
+fn as_asked<T>(s: &mut App, asked: bool, f: impl FnOnce(&mut App) -> T) -> T {
+    let was = std::mem::replace(&mut s.windows.unasked, !asked);
     let out = f(s);
     s.windows.unasked = was;
     out
@@ -725,7 +734,7 @@ pub fn poll(s: &mut App, _: f64, tx: &mut rune::Tx) -> bool {
     if let Some(session) = s.windows.session(s.windows.current).map(str::to_string)
         && session_of(&s.nav) != Some(session.as_str())
     {
-        crate::over::nav::go(s, Route::session(session));
+        unasked(s, |s| crate::over::nav::go(s, Route::session(session)));
         changed = true;
     }
     changed |= crate::look::poll_seen(&mut s.windows.look, tx);

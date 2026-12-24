@@ -168,7 +168,7 @@ fn take_asked(s: &mut App) -> bool {
 }
 
 pub fn poll(s: &mut App) -> bool {
-    let mut changed = take_asked(s);
+    let mut changed = super::window::asked(s, take_asked);
     while let Ok((id, seq, history)) = s.delivery.rx.try_recv() {
         if let Some(panel) = s.delivery.panels.get_mut(&id)
             && panel.asked == Some(seq)

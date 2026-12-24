@@ -974,3 +974,45 @@ fn a_role_menu_closes_with_the_window_it_hangs_in() {
         assert!(!crate::ui::role::menu_open(s) && window::owner(s, Kind::RoleMenu).is_none());
     });
 }
+
+#[test]
+fn a_chat_asked_for_in_settings_takes_the_cursor() {
+    if !isolated("two_chats::a_chat_asked_for_in_settings_takes_the_cursor") {
+        return;
+    }
+    let dir = Dir::new("two-chats-settings");
+    let mut rt = two_chats(&dir);
+    click(&mut rt, 900.0);
+    letters(&mut rt, "right");
+    crate::ui::delivery::ask(crate::ui::delivery::Asked::ShowChat(LEFT.into()));
+    rt.update(|_, _| {});
+    settle(&mut rt);
+    letters(&mut rt, "left");
+    assert_eq!(said(&rt), ("left".into(), "right".into()));
+}
+
+#[test]
+fn a_notification_reply_that_fails_late_leaves_the_cursor_where_it_is() {
+    if !isolated("two_chats::a_notification_reply_that_fails_late_leaves_the_cursor_where_it_is") {
+        return;
+    }
+    let dir = Dir::new("two-chats-reply");
+    let mut rt = two_chats(&dir);
+    rt.update(|s, tx| {
+        s.hosts.connected(feed::catalog::Client::new("http://127.0.0.1:1", "t"));
+        s.fixtures = None;
+        crate::notify::act(s, feed::notify::Route::Reply { session: LEFT.into(), text: "from the banner".into() }, std::time::Instant::now(), tx);
+    });
+    click(&mut rt, 900.0);
+    letters(&mut rt, "ri");
+    let started = std::time::Instant::now();
+    while rt.state.unsent.list(LEFT).is_empty() {
+        assert!(started.elapsed() < WAIT, "the reply never failed");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rt.frame(DT);
+    }
+    settle(&mut rt);
+    letters(&mut rt, "ght");
+    assert_eq!(said(&rt).1, "right");
+    assert_eq!(rt.state.unsent.list(LEFT)[0].text, "from the banner");
+}

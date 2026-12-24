@@ -1584,6 +1584,10 @@ fn place_overview_timeout(s: &mut App) -> bool {
 }
 
 fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
+    ui::window::unasked(s, |s| poll_all(s, t, tx))
+}
+
+fn poll_all(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     wake::MAIN.rearm();
     wake::begin(wake::Window::Main);
     ui::attach::adopt(s);
@@ -1592,7 +1596,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     let mut arrived = false;
     let before = quiet::outside(s);
     while let Ok(message) = s.inbox.try_recv() {
-        changed |= ui::window::unasked(s, |s| arrivals::take(s, message, tx, &mut arrived));
+        changed |= arrivals::take(s, message, tx, &mut arrived);
     }
     ui::secret::follow(s);
     ledger_pace::follow(s);
@@ -1633,10 +1637,10 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     }
     if let Some(id) = voice::take_opened_session() {
         menubar::front(s);
-        over::nav::go(s, agenthail_ui::nav::Route::session(id));
+        ui::window::asked(s, |s| over::nav::go(s, agenthail_ui::nav::Route::session(id)));
         changed = true;
     }
-    changed |= ui::window::unasked(s, ui::session_menu::drain);
+    changed |= ui::session_menu::drain(s);
     changed |= over::inbox::drain(s);
     changed |= over::work::drain(s);
     changed |= over::search::drain(s);
@@ -1661,8 +1665,9 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= transcript::take_behind_moved();
     shell::keep::read(tx);
     shell::beside::settle::<App>(agenthail_ui::wake::Window::Main, tx);
-    changed |= ui::window::unasked(s, |s| over::extensions::drain(s) | over::projects::drain(s));
-    changed |= ui::window::unasked(s, ui::delivery::poll) | ui::ready::poll(s) | over::earlier::poll(s) | over::listing::poll(s) | over::worktrees::poll(s);
+    changed |= over::extensions::drain(s);
+    changed |= over::projects::drain(s);
+    changed |= ui::delivery::poll(s) | ui::ready::poll(s) | over::earlier::poll(s) | over::listing::poll(s) | over::worktrees::poll(s);
     if s.ov.live.next_tail_retry().is_some_and(wake::due) {
         fetch_tails(s);
     }
@@ -1671,7 +1676,7 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     ui::chat_pane::each(s, ui::paste::settle);
     changed |= ui::notice::poll(s);
     changed |= ui::tabs::expire(s);
-    changed |= ui::window::unasked(s, over::nav::due);
+    changed |= over::nav::due(s);
     pairing::tick(s);
     changed |= ui::connect::tick(s);
     if s.ov.live.stale() {
