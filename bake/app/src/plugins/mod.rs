@@ -38,13 +38,17 @@ const LONGEST_ASKED: usize = 2048;
 const LONGEST_LINE: usize = 500;
 /// What a plugin has none of: with these it could run whenever it liked.
 const NO_TIMERS: [&str; 7] = ["task", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "AbortSignal", "AbortController"];
-/// The most a plugin may draw in one frame. Laying it out takes the window far longer than its code took to ask.
+/// The most a plugin may newly draw in one frame. Laying it out takes the window far longer than its code took to ask. The
+/// rows a virtual list keeps from earlier frames come on top: no more than are in view, each within this when it was new.
 const MOST_DRAWN: usize = 4000;
 const TOO_MUCH: &str = "This page draws too much at once. Long lists need ui.virtualList, which draws only what's in view.";
 /// Everything in `@rune/ui` that makes something to draw.
 const DRAWS: [&str; 7] = ["row", "col", "box", "spacer", "text", "rich", "virtualList"];
 /// What a virtual list counts for besides its rows, so there can't be one for every row of something.
 const LIST: usize = 100;
+/// How deep children may be nested, as in Rune, and how many are looked at to count what they draw.
+const DEEPEST: usize = 32;
+const SEEN: usize = 4 * MOST_DRAWN;
 /// With one, moving the pointer over a page could do what a person never chose to.
 const NO_HOVER: &str = "Plugins have no onHover. To show what the pointer is over, use hover or revealOnHover.";
 
@@ -213,20 +217,18 @@ fn limit_drawing(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
         let shared = Rc::downgrade(shared);
         let counted = ctx.new_local_fn(name, move |ctx, args| {
             let mut given: Vec<Val> = (0..args.len()).map(|i| args.get(i)).collect();
-            if given.iter().any(|x| ctx.is_object(*x) && !ctx.is_array(*x) && ctx.obj_get_str(*x, "onHover").is_some_and(|f| !f.is_nullish())) {
-                return Err(JsError::runtime(NO_HOVER).to_val(ctx));
-            }
             if let Some(shared) = shared.upgrade() {
-                let first = given.first().copied().unwrap_or(Val::UNDEFINED);
                 let more = match name {
-                    "text" => given.iter().map(|x| words(ctx, *x)).sum(),
-                    "rich" => pieces(ctx, first),
+                    "text" => written(ctx, &given),
+                    "rich" => pieces(ctx, given.first().copied().unwrap_or(Val::UNDEFINED)),
                     "virtualList" => LIST,
                     _ => given.iter().map(|x| children(ctx, *x)).sum(),
                 };
                 shared.draw(ctx, 1 + more)?;
-                if name == "virtualList" {
-                    given[0] = counting_rows(ctx, first, &shared);
+                for x in &mut given {
+                    if ctx.is_object(*x) && !ctx.is_array(*x) {
+                        *x = props(ctx, *x, &shared)?;
+                    }
                 }
             }
             let draw = ctx.get_fn(draw);
@@ -243,34 +245,59 @@ fn words(ctx: &Ctx, x: Val) -> usize {
     ctx.as_str(x).map_or(0, |words| words.len() / 200)
 }
 
+/// A text with what goes in its `{1}`, `{2}`… counted for every time it could.
+fn written(ctx: &Ctx, given: &[Val]) -> usize {
+    let long = |x: &Val| ctx.as_str(*x).map_or(0, |x| x.len());
+    let Some((said, values)) = given.split_first() else { return 0 };
+    let places = ctx.as_str(*said).map_or(0, |said| said.matches('{').count());
+    (long(said) + places.saturating_mul(values.iter().map(long).max().unwrap_or(0))) / 200
+}
+
 /// Words and numbers among children are drawn without a call of their own. What was made by a call was counted there.
 fn children(ctx: &Ctx, x: Val) -> usize {
-    if ctx.as_str(x).is_some() {
-        return 1 + words(ctx, x);
+    let mut left = vec![(x, 0)];
+    let (mut seen, mut drawn) = (0, 0);
+    while let Some((x, deep)) = left.pop() {
+        seen += 1;
+        if seen > SEEN || drawn > MOST_DRAWN {
+            return MOST_DRAWN + 1;
+        }
+        if ctx.as_str(x).is_some() {
+            drawn += 1 + words(ctx, x);
+        } else if ctx.is_array(x) {
+            // Rune turns down what's deeper than this, and says so.
+            if deep < DEEPEST {
+                let n = ctx.array_len(x).unwrap_or(0).min(SEEN);
+                left.extend((0..n).filter_map(|i| ctx.array_get(x, i)).map(|x| (x, deep + 1)));
+            }
+        } else if x.as_f64().is_some() {
+            drawn += 1;
+        }
     }
-    if let Some(n) = ctx.array_len(x) {
-        return (0..n).filter_map(|i| ctx.array_get(x, i)).map(|x| children(ctx, x)).sum();
-    }
-    usize::from(x.as_f64().is_some())
+    drawn
 }
 
 fn pieces(ctx: &Ctx, x: Val) -> usize {
     let piece = |x: Val| 1 + words(ctx, x) + if ctx.is_object(x) { ctx.obj_get_str(x, "text").map_or(0, |x| words(ctx, x)) } else { 0 };
-    (0..ctx.array_len(x).unwrap_or(0)).filter_map(|i| ctx.array_get(x, i)).map(piece).sum()
+    let n = if ctx.is_array(x) { ctx.array_len(x).unwrap_or(0).min(MOST_DRAWN + 1) } else { 0 };
+    (0..n).filter_map(|i| ctx.array_get(x, i)).map(piece).sum()
 }
 
-/// A virtual list's props, with its rows counted as they're drawn.
-fn counting_rows(ctx: &mut Ctx, props: Val, shared: &Rc<Shared>) -> Val {
-    let Some(row) = ctx.obj_get_str(props, "renderRow").filter(|f| ctx.is_fn(*f)) else { return props };
-    let counted = counting(ctx, "renderRow", row, Rc::downgrade(shared));
-    let copy = ctx.new_object(8);
+/// Props as they are now, so what was looked at here is what's drawn, with a list's rows counted as they're drawn.
+fn props(ctx: &mut Ctx, given: Val, shared: &Rc<Shared>) -> Result<Val, Val> {
     let mut fields = Vec::new();
-    ctx.obj_for_each(props, |name, value| fields.push((name.to_string(), value)));
-    for (name, value) in fields {
+    ctx.obj_for_each(given, |name, value| fields.push((name.to_string(), value)));
+    let copy = ctx.new_object(fields.len());
+    for (name, mut value) in fields {
+        if name == "onHover" && !value.is_nullish() {
+            return Err(JsError::runtime(NO_HOVER).to_val(ctx));
+        }
+        if name == "renderRow" && ctx.is_fn(value) {
+            value = counting(ctx, "renderRow", value, Rc::downgrade(shared));
+        }
         ctx.obj_set_str(copy, &name, value);
     }
-    ctx.obj_set_str(copy, "renderRow", counted);
-    copy
+    Ok(copy)
 }
 
 /// `f`, with words and numbers it returns by themselves counted too.

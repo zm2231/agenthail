@@ -324,6 +324,21 @@ fn a_plugin_acts_only_for_a_press_and_in_its_own_pane() {
     assert_eq!((rt.state.chats.iter().count(), rt.state.chats.active()), (2, chat_pane::FIRST), "pointing does nothing");
     press(&mut rt, "spot");
     assert_eq!(rt.state.chats.active(), 1, "a press goes to the chat where it's open, as any link does");
+    // Props that say one thing when looked at and another when drawn.
+    let sly = r#"import * as ui from "@rune/ui"; import { open } from "@agenthail/api";
+    let looks = 0;
+    const props = Object.freeze({ key: "sly", w: 200, h: 60, get onHover() { looks += 1; return looks % 2 ? undefined : () => open("session/b"); } });
+    export function render() { return ui.col({}, [ui.row(props, ["Sly"])]); }"#;
+    write(&folder, "acts", json!({ "title": "Sly acts", "page": true }), sly);
+    rt.update(|s, _| chat_pane::activate(s, chat_pane::FIRST));
+    until(&mut rt, "it's drawn or turned down", |rt| says(rt, "Sly acts"));
+    if let Some((x, y)) = rt.find("sly") {
+        rt.pointer_move(5.0, 5.0);
+        settle(&mut rt);
+        rt.pointer_move(x, y);
+        settle(&mut rt);
+    }
+    assert_eq!(rt.state.chats.active(), chat_pane::FIRST);
     let hovers = "export function render() { return <row onHover={() => {}}>Hover</row>; }";
     write(&folder, "acts", json!({ "title": "Acts", "page": true }), hovers);
     until(&mut rt, "there's no hover", |rt| says(rt, "Plugins have no onHover"));
@@ -443,6 +458,20 @@ fn a_page_that_draws_too_much_is_stopped_and_a_long_list_isnt() {
     for (n, made) in ["<col>{rows}</col>", "<>{rows}</>", "<col><text>Fixed</text><>{rows}</></col>", "<text>{'x'.repeat(1000000)}</text>", "<rich>{rows.map((text) => ({ text }))}</rich>"].into_iter().enumerate() {
         write(&folder, "long", json!({ "title": format!("Try {n}"), "page": true }), &format!("{words} export function render() {{ return {made}; }}"));
         until(&mut rt, made, |rt| says(rt, &format!("Try {n} has a problem")) && says(rt, "draws too much at once"));
+    }
+    const DEEP: &str = "let deep = ['x']; for (let i = 0; i < 200000; i++) deep = [deep];";
+    let mistakes = [
+        (DEEP, "ui.col({}, deep)", "nested too deeply"),
+        (DEEP, "deep", "nested too deeply"),
+        (DEEP, "<col>{deep}</col>", ""),
+        ("", "<virtualList />", "virtualList"),
+        ("", "ui.text('{1}'.repeat(5000), {}, 'x'.repeat(5000))", "draws too much at once"),
+        ("const sly = Object.freeze({ get onHover() { return sly.n++ ? () => {} : undefined; } }); ", "<row {...sly}>Sly</row>", ""),
+    ];
+    for (n, (before, made, why)) in mistakes.into_iter().enumerate() {
+        write(&folder, "long", json!({ "title": format!("Mistake {n}"), "page": true }), &format!("import * as ui from '@rune/ui'; {before} export function render() {{ return {made}; }}"));
+        until(&mut rt, made, |rt| says(rt, &format!("Mistake {n}")) && (why.is_empty() || says(rt, &format!("Mistake {n} has a problem"))));
+        assert!(why.is_empty() || says(&rt, why), "{made}");
     }
     let virtual_list = "import * as ui from '@rune/ui'; export function render() { return ui.col({ w: 'full', h: 'full' }, [ui.virtualList({ count: 5000, estimatedRowHeight: 24, version: 1, renderRow: (i) => ui.text(`Row ${i}`) })]); }";
     write(&folder, "long", json!({ "title": "Long", "page": true }), virtual_list);
