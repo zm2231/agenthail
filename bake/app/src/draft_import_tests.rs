@@ -176,6 +176,15 @@ fn send_as_new_acts_on_the_message_shown() {
     assert_eq!(app.unsent.latest("a").map(|u| u.text.as_str()), Some("newer refused"));
     assert_eq!(app.drafts.get("a"), "older from the old app", "the older message comes back into the box");
     assert!(crate::offers_new_send(&app, "a"), "Send as new sends what the box shows");
+    crate::over::nav::go(&mut app, agenthail_ui::nav::Route::session("a"));
+    crate::switch_composer(&mut app);
+    let mut sent = feed::complete::History::default();
+    sent.replace(vec!["something else".into()]);
+    crate::ui::paste::recall(&mut app, sent.look().unwrap());
+    assert!(!crate::offers_new_send(&app, "a"), "while the box shows another prompt, the older message isn't sent from here");
+    crate::ui::paste::end_recall(&mut app);
+    assert!(crate::offers_new_send(&app, "a"));
+    app.chats = Default::default();
     app.confirming.insert("a".into(), (crate::Confirm::SendNew, "native-1".into()));
     assert_eq!(crate::confirm_question(&app, "a").as_deref(), Some("The message in the box may already have arrived. Send it again?"));
     app.confirming.clear();

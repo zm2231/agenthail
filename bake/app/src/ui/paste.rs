@@ -52,24 +52,35 @@ pub fn tokenized(text: &str) -> String {
     paste::shared().add(text).unwrap_or_else(|| text.to_string())
 }
 
+/// Whether this pane is showing an older prompt nobody has changed. Opening its pasted text isn't a change.
+pub fn recalling(s: &App) -> bool {
+    s.chat().recall.as_ref().is_some_and(|r| !r.edited && expand(&r.shown) == expand(&draft(s)))
+}
+
 /// What this pane's message box holds that hasn't been sent, not an older prompt it's showing.
 pub fn unsent(s: &App) -> String {
-    let shown = draft(s);
     match &s.chat().recall {
-        Some(r) if r.shown == shown => r.unsent.clone(),
-        _ => shown,
+        Some(r) if recalling(s) => r.unsent.clone(),
+        _ => draft(s),
     }
 }
 
 /// Shows an older prompt without saving it over the unsent words.
-pub fn recall(s: &mut App, prompt: &str) {
-    finish(s);
+pub fn recall(s: &mut App, look: feed::complete::Look) {
     let unsent = unsent(s);
     set_composer(s, &unsent);
     let focused = s.chat().composer.focused;
-    s.chat_mut().composer = edit(prompt);
+    s.chat_mut().composer = edit(look.prompt());
     s.chat_mut().composer.focused = focused;
-    s.chat_mut().recall = Some(super::chat_pane::Recall { shown: draft(s), unsent });
+    s.chat_mut().recall = Some(super::chat_pane::Recall { look, shown: draft(s), unsent, edited: false });
+}
+
+/// Puts the unsent words back in place of an older prompt.
+pub fn end_recall(s: &mut App) {
+    if s.chat().recall.is_some() {
+        let unsent = unsent(s);
+        set_composer(s, &unsent);
+    }
 }
 
 /// Replaces the message box and saves it at once, so only typing can leave it ahead of the saved draft.

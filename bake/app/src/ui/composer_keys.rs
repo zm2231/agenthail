@@ -159,7 +159,11 @@ fn stash(s: &mut App, id: &str) -> bool {
     if empty && !held(s, id) {
         return false;
     }
-    let back = s.complete.keys.stash.remove(id).unwrap_or_default();
+    let mut back = s.complete.keys.stash.remove(id).unwrap_or_default();
+    if super::paste::recalling(s) {
+        let unsent = super::paste::unsent(s);
+        back = if back.is_empty() { unsent } else { feed::composer::put_back(&unsent, &back) };
+    }
     if !s.chat().composer.text.is_empty() {
         s.complete.keys.stash.insert(id.to_string(), super::paste::draft(s));
     }

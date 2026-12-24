@@ -500,3 +500,80 @@ fn words_for_a_new_lead_join_the_unsent_words_not_the_recalled_prompt() {
     assert!(saved.contains("unsent") && saved.contains("for the lead") && !saved.contains("old prompt"), "{saved:?}");
     assert_eq!(boxes(&rt)[0], saved);
 }
+
+#[test]
+fn a_recalled_prompt_changed_and_changed_back_is_the_draft() {
+    if !isolated("two_chats::a_recalled_prompt_changed_and_changed_back_is_the_draft") {
+        return;
+    }
+    let dir = Dir::new("recall-edit-back");
+    let mut rt = recalling(&dir, "an old prompt", "unsent");
+    letters(&mut rt, "!");
+    settle(&mut rt);
+    key(&mut rt, Key::Backspace);
+    settle(&mut rt);
+    assert_eq!((boxes(&rt)[0].as_str(), rt.state.drafts.get(LEFT)), ("an old prompt", "an old prompt"));
+}
+
+#[test]
+fn opening_the_pasted_text_of_a_recalled_prompt_does_not_make_it_the_draft() {
+    if !isolated("two_chats::opening_the_pasted_text_of_a_recalled_prompt_does_not_make_it_the_draft") {
+        return;
+    }
+    let dir = Dir::new("recall-pill");
+    let marker = feed::paste::shared().add(&"line\n".repeat(20)).unwrap();
+    let mut rt = recalling(&dir, &marker, "unsent");
+    rt.update(|s, tx| assert!(crate::ui::paste::open(s, &marker, tx)));
+    settle(&mut rt);
+    assert!(rt.state.chat().paste.is_some());
+    assert_eq!(rt.state.drafts.get(LEFT), "unsent");
+    send(&rt, Bg::QueueDone(LEFT.into(), ("local".into(), 7), feed::queue::Done::TakenBack("taken back".into())));
+    settle(&mut rt);
+    assert_eq!((boxes(&rt)[0].as_str(), rt.state.drafts.get(LEFT)), ("taken back\n\nunsent", "taken back\n\nunsent"));
+}
+
+#[test]
+fn each_copy_of_a_chat_keeps_its_own_place_in_the_history() {
+    if !isolated("two_chats::each_copy_of_a_chat_keeps_its_own_place_in_the_history") {
+        return;
+    }
+    let dir = Dir::new("recall-places");
+    let mut rt = two_chats(&dir);
+    for prompt in ["first", "second", "third"] {
+        rt.update(|s, _| crate::ui::complete::delivered(s, LEFT, prompt));
+    }
+    both_on_the_left_chat(&mut rt);
+    let press = |rt: &mut Runtime<App>, k: Key| {
+        key(rt, k);
+        settle(rt);
+    };
+    click(&mut rt, 300.0);
+    letters(&mut rt, "unsent");
+    press(&mut rt, Key::Up);
+    press(&mut rt, Key::Up);
+    assert_eq!(boxes(&rt), ["second", "unsent"]);
+    click(&mut rt, 900.0);
+    press(&mut rt, Key::Up);
+    assert_eq!(boxes(&rt), ["second", "third"]);
+    rt.update(|s, _| crate::ui::complete::delivered(s, LEFT, "sent meanwhile"));
+    click(&mut rt, 300.0);
+    press(&mut rt, Key::Down);
+    assert_eq!(boxes(&rt), ["third", "third"], "the next newer from where this copy was");
+    press(&mut rt, Key::Down);
+    assert_eq!(boxes(&rt), ["unsent", "third"]);
+}
+
+#[test]
+fn putting_a_recalled_prompt_aside_brings_the_unsent_words_back() {
+    if !isolated("two_chats::putting_a_recalled_prompt_aside_brings_the_unsent_words_back") {
+        return;
+    }
+    let dir = Dir::new("recall-stash");
+    let mut rt = recalling(&dir, "an old prompt", "unsent");
+    let toggle = |rt: &mut Runtime<App>| {
+        rt.key(KeyEvent { key: Key::Text("s".into()), mods: Mods { ctrl: true, ..Mods::default() } });
+        settle(rt);
+        boxes(rt)[0].clone()
+    };
+    assert_eq!([toggle(&mut rt), toggle(&mut rt), toggle(&mut rt)], ["unsent", "an old prompt", "unsent"]);
+}

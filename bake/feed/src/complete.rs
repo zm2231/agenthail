@@ -364,30 +364,16 @@ pub fn distinct(prompts: Vec<Prompt>) -> Vec<Prompt> {
     prompts.into_iter().filter(|p| seen.insert(p.text.clone())).collect()
 }
 
+/// What was sent or cleared in a chat, newest first.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct History {
     entries: Vec<String>,
     sent: Vec<String>,
     cleared: Vec<String>,
-    position: Option<usize>,
-    draft: String,
-    waiting: Option<Vec<String>>,
 }
 
 impl History {
-    pub fn browsing(&self) -> bool {
-        self.position.is_some()
-    }
-
-    pub fn origin(&self) -> Option<&str> {
-        self.position.map(|_| self.draft.as_str())
-    }
-
     pub fn replace(&mut self, texts: Vec<String>) {
-        if self.browsing() {
-            self.waiting = Some(texts);
-            return;
-        }
         self.sent = texts;
         self.rebuild();
     }
@@ -398,7 +384,6 @@ impl History {
         }
         self.cleared.retain(|t| t != text);
         self.cleared.insert(0, text.to_string());
-        self.stop();
         self.rebuild();
         true
     }
@@ -410,46 +395,34 @@ impl History {
     fn rebuild(&mut self) {
         let mut seen = std::collections::HashSet::new();
         self.entries = self.cleared.iter().chain(&self.sent).filter(|t| !t.trim().is_empty() && seen.insert(t.as_str())).cloned().collect();
-        if self.position.is_some_and(|p| p >= self.entries.len()) {
-            self.position = self.entries.len().checked_sub(1);
-        }
     }
 
-    pub fn older(&mut self, current: &str) -> Option<String> {
-        let next = self.position.map_or(0, |p| p + 1);
-        let entry = self.entries.get(next)?.clone();
-        if self.position.is_none() {
-            self.draft = current.to_string();
-        }
-        self.position = Some(next);
-        Some(entry)
+    /// Starts looking back, at the newest entry.
+    pub fn look(&self) -> Option<Look> {
+        (!self.entries.is_empty()).then(|| Look { entries: self.entries.clone(), at: 0 })
+    }
+}
+
+/// One look back through a chat's history. It keeps its place and its list whatever is sent meanwhile.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Look {
+    entries: Vec<String>,
+    at: usize,
+}
+
+impl Look {
+    pub fn prompt(&self) -> &str {
+        &self.entries[self.at]
     }
 
-    pub fn newer(&mut self) -> Option<String> {
-        let p = self.position?;
-        if p == 0 {
-            self.stop();
-            return Some(std::mem::take(&mut self.draft));
-        }
-        self.position = Some(p - 1);
-        self.entries.get(p - 1).cloned()
+    /// The next older entry, None at the oldest.
+    pub fn older(&self) -> Option<Look> {
+        (self.at + 1 < self.entries.len()).then(|| Look { at: self.at + 1, ..self.clone() })
     }
 
-    pub fn leave(&mut self) -> Option<String> {
-        self.position?;
-        self.stop();
-        Some(std::mem::take(&mut self.draft))
-    }
-
-    pub fn current(&self) -> Option<&str> {
-        self.entries.get(self.position?).map(String::as_str)
-    }
-
-    pub fn stop(&mut self) {
-        self.position = None;
-        if let Some(texts) = self.waiting.take() {
-            self.replace(texts);
-        }
+    /// The next newer entry, None at the newest.
+    pub fn newer(&self) -> Option<Look> {
+        self.at.checked_sub(1).map(|at| Look { at, ..self.clone() })
     }
 }
 
@@ -755,46 +728,33 @@ mod tests {
         Prompt { session_id: "s1".into(), item_id: text.into(), turn_id: turn.map(String::from), ts: String::new(), text: text.into() }
     }
 
+    fn back_through(h: &History) -> Vec<String> {
+        std::iter::successors(h.look(), Look::older).map(|l| l.prompt().to_string()).collect()
+    }
+
     #[test]
     fn history_steps_back_and_returns_to_the_draft() {
         let mut h = History::default();
-        assert_eq!(h.older("draft"), None);
+        assert_eq!(h.look(), None);
         h.replace(sent_texts(&[("just sent".into(), OffsetDateTime::now_utc())], &[prompt("second", Some("t2")), prompt("first", None), prompt("second", None), prompt(" ", None)]));
-        assert_eq!(h.origin(), None);
-        assert_eq!(h.older("half typed").as_deref(), Some("just sent"));
-        assert!(h.browsing());
-        assert_eq!(h.origin(), Some("half typed"));
-        assert_eq!(h.older("ignored").as_deref(), Some("second"));
-        assert_eq!(h.older("ignored").as_deref(), Some("first"));
-        assert_eq!(h.older("ignored"), None);
-        assert_eq!(h.newer().as_deref(), Some("second"));
-        assert_eq!(h.newer().as_deref(), Some("just sent"));
-        assert_eq!(h.newer().as_deref(), Some("half typed"));
-        assert!(!h.browsing());
-        assert_eq!(h.newer(), None);
-        h.older("x");
-        h.older("x");
+        assert_eq!(back_through(&h), ["just sent", "second", "first"]);
+        let oldest = h.look().unwrap().older().unwrap().older().unwrap();
+        assert_eq!(oldest.older(), None);
         h.replace(vec!["only".into()]);
-        assert_eq!(h.newer().as_deref(), Some("just sent"), "a refresh waits while the person is browsing");
-        assert_eq!(h.newer().as_deref(), Some("x"));
-        assert_eq!(h.older("y").as_deref(), Some("only"), "and applies once they're back at their draft");
-        h.older("y");
-        h.stop();
-        assert!(!h.browsing());
-        h.older("my draft");
-        assert_eq!(h.leave().as_deref(), Some("my draft"), "leaving mid-browse hands back the draft");
-        assert_eq!(h.leave(), None);
+        let second = oldest.newer().unwrap();
+        assert_eq!(second.prompt(), "second", "a refresh doesn't move a look back that's under way");
+        let newest = second.newer().unwrap();
+        assert_eq!((newest.prompt(), newest.newer()), ("just sent", None));
+        assert_eq!(back_through(&h), ["only"], "the next look sees the refresh");
         let at = |ts: &str| crate::catalog::parse_time(ts).unwrap();
         let stamped = |text: &str, ts: &str| Prompt { ts: ts.into(), ..prompt(text, None) };
         let recorded = [stamped("b", "2026-11-26T10:02:00Z"), stamped("a", "2026-11-26T10:01:00Z")];
         let mut again = History::default();
         again.replace(sent_texts(&[("a".into(), at("2026-11-26T10:03:00Z"))], &recorded));
-        assert_eq!(again.older("").as_deref(), Some("a"), "sending an older prompt again makes it the newest");
-        assert_eq!(again.older("").as_deref(), Some("b"));
-        assert_eq!(again.older(""), None);
+        assert_eq!(back_through(&again), ["a", "b"], "sending an older prompt again makes it the newest");
         let mut later = History::default();
         later.replace(sent_texts(&[("a".into(), at("2026-11-26T10:00:00Z"))], &recorded));
-        assert_eq!(later.older("").as_deref(), Some("b"), "a prompt recorded since comes first");
+        assert_eq!(back_through(&later)[0], "b", "a prompt recorded since comes first");
         assert_eq!(distinct(vec![prompt("a", None), prompt("a", Some("t")), prompt("b", None)]).len(), 2);
         assert!(forkable(&prompt("a", Some("t1"))) && !forkable(&prompt("a", Some(""))) && !forkable(&prompt("a", None)));
     }
@@ -804,24 +764,14 @@ mod tests {
         let mut h = History::default();
         h.replace(vec!["sent".into()]);
         assert!(!h.clear("  "), "nothing to clear");
-        h.older("");
         assert!(h.clear("half a thought"));
-        assert!(!h.browsing(), "clearing leaves the history");
         h.replace(vec!["newer sent".into(), "sent".into()]);
-        assert_eq!(h.older("").as_deref(), Some("half a thought"));
-        assert_eq!(h.older("").as_deref(), Some("newer sent"));
-        assert_eq!(h.older("").as_deref(), Some("sent"));
-        h.stop();
+        assert_eq!(back_through(&h), ["half a thought", "newer sent", "sent"]);
         h.clear("sent");
-        assert_eq!(h.older("").as_deref(), Some("sent"), "the same text isn't listed twice");
-        assert_eq!(h.older("").as_deref(), Some("half a thought"));
-        assert_eq!(h.older("").as_deref(), Some("newer sent"));
-        assert_eq!(h.older(""), None);
-        h.stop();
+        assert_eq!(back_through(&h), ["sent", "half a thought", "newer sent"], "the same text isn't listed twice");
         h.sent_again("sent");
         h.replace(vec!["sent".into(), "newer sent".into()]);
-        assert_eq!(h.older("").as_deref(), Some("half a thought"), "a cleared draft stays ahead of what was sent, as in the Mac app");
-        assert_eq!(h.older("").as_deref(), Some("sent"), "sending a cleared draft takes it out of the cleared list");
+        assert_eq!(back_through(&h), ["half a thought", "sent", "newer sent"], "a cleared draft stays ahead of what was sent, as in the Mac app; sending it takes it out of the cleared list");
     }
 
     #[test]

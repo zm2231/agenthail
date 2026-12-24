@@ -201,6 +201,11 @@ pub fn keep_drafts(s: &mut App) {
     for pane in &panes {
         super::chat_pane::within(s, *pane, |s| {
             let Some(id) = s.chat().composer_for.clone() else { return };
+            if !super::paste::recalling(s)
+                && let Some(r) = &mut s.chat_mut().recall
+            {
+                r.edited = true;
+            }
             let draft = super::paste::unsent(s);
             if draft != s.chat().agreed && !written.contains(&id) {
                 s.drafts.set(&id, &draft);
@@ -465,12 +470,6 @@ pub fn rekeyed(s: &mut App, old: &str, new: &str) {
         let _ = agenthail_ui::nav::step(&mut l.nav, &facts, Event::Rekeyed { from: old.to_string(), to: new.to_string() });
         l.chats.rekeyed(old, new);
     }
-}
-
-/// Whether any message box in any window is for `chat`.
-pub fn writing_to(s: &App, chat: &str) -> bool {
-    let stashed = s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current).map(|(_, l)| &l.chats);
-    std::iter::once(&s.chats).chain(stashed).flat_map(|c| c.iter()).any(|p| p.composer_for.as_deref() == Some(chat))
 }
 
 pub fn holder(s: &App, holds: impl Fn(&Local) -> bool) -> Option<Id> {

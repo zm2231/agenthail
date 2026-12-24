@@ -9,8 +9,11 @@ pub type Id = u32;
 pub const FIRST: Id = 0;
 
 pub struct Recall {
+    pub look: feed::complete::Look,
     pub shown: String,
     pub unsent: String,
+    /// Changed since, so the box holds a draft again even if it reads the same as `shown`.
+    pub edited: bool,
 }
 
 /// What one chat on screen owns. Two panes never share any of it.
@@ -223,6 +226,15 @@ pub fn hand_back(s: &mut App, chat: &str, words: &str, focus: bool) {
     if !fill(s, chat, &merged, focus) {
         s.drafts.set(chat, &merged);
     }
+}
+
+/// Ends the look back in every pane on `chat` that is showing `text`, once it has gone out.
+pub fn end_recall_of(s: &mut App, chat: &str, text: &str) {
+    each(s, |s| {
+        if s.chat().composer_for.as_deref() == Some(chat) && super::paste::recalling(s) && super::paste::expand(&super::paste::draft(s)).trim() == text {
+            super::paste::end_recall(s);
+        }
+    });
 }
 
 /// Puts the cursor in this pane's message box if this is the active pane.

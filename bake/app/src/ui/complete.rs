@@ -242,32 +242,28 @@ pub fn key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if !bare || ev.mods.shift || s.chat().composer.anchor != s.chat().composer.focus {
         return false;
     }
-    let id = x.id.clone();
-    let draft = super::paste::draft(s);
-    if let Some(h) = s.complete.history.get_mut(&id).filter(|h| h.browsing() && h.current() != Some(draft.as_str())) {
-        h.stop();
-        if s.chat().recall.as_ref().is_none_or(|r| r.shown != draft) {
+    let look = match &s.chat().recall {
+        Some(_) if !super::paste::recalling(s) => {
+            s.chat_mut().recall = None;
             return false;
         }
-    }
+        recall => recall.as_ref().map(|r| r.look.clone()),
+    };
     match ev.key {
         Key::Up if line_start(&s.chat().composer.text, s.chat().composer.focus) => {
-            let current = super::paste::unsent(s);
-            let history = s.complete.history.entry(id).or_default();
-            match history.older(&current) {
-                Some(text) => {
-                    super::paste::recall(s, &text);
-                    true
-                }
-                None => history.browsing(),
-            }
+            let next = match &look {
+                Some(look) => look.older(),
+                None => s.complete.history.get(&x.id).and_then(History::look),
+            };
+            let Some(next) = next else { return look.is_some() };
+            super::paste::recall(s, next);
+            true
         }
         Key::Down if line_end(&s.chat().composer.text, s.chat().composer.focus) => {
-            let newer = s.complete.history.get_mut(&id).filter(|h| h.browsing()).and_then(|h| h.newer().filter(|_| h.browsing()));
-            match newer {
-                Some(text) => super::paste::recall(s, &text),
-                None if s.chat().recall.is_some() => end_recall(s),
-                None => return false,
+            let Some(look) = look else { return false };
+            match look.newer() {
+                Some(next) => super::paste::recall(s, next),
+                None => super::paste::end_recall(s),
             }
             true
         }
@@ -332,16 +328,11 @@ pub fn pump(s: &mut App) -> bool {
         super::chat_pane::take_cursor(s);
     }
     let Some(id) = s.chat().composer_for.clone() else {
-        if let Some(left) = s.chat_mut().popup.session.take() {
-            leave_history(s, &left);
-        }
+        s.chat_mut().popup.session = None;
         return false;
     };
     let mut changed = false;
     if s.chat().popup.session.as_deref() != Some(id.as_str()) {
-        if let Some(left) = s.chat().popup.session.clone() {
-            leave_history(s, &left);
-        }
         s.chat_mut().popup.session = Some(id.clone());
         s.chat_mut().popup.highlighted = 0;
         s.chat_mut().popup.dismissed = None;
@@ -401,28 +392,6 @@ pub fn pump(s: &mut App) -> bool {
     changed
 }
 
-fn leave_history(s: &mut App, left: &str) {
-    if !super::window::writing_to(s, left)
-        && let Some(h) = s.complete.history.get_mut(left)
-    {
-        h.leave();
-    }
-}
-
-pub fn leave_all_history(s: &mut App) {
-    super::chat_pane::each(s, end_recall);
-    for h in s.complete.history.values_mut() {
-        h.leave();
-    }
-}
-
-fn end_recall(s: &mut App) {
-    if s.chat().recall.is_some() {
-        let unsent = super::paste::unsent(s);
-        super::paste::set_composer(s, &unsent);
-    }
-}
-
 pub fn refresh(s: &mut App, id: &str) {
     s.complete.seq += 1;
     let (seq, asked) = (s.complete.seq, id.to_string());
@@ -445,7 +414,6 @@ fn rebuild(s: &mut App, id: &str) {
 pub fn sending(s: &mut App, id: &str) {
     super::notice::message_settled(s, id);
     s.chat_mut().popup.dismissed = None;
-    s.complete.history.entry(id.to_string()).or_default().stop();
     super::composer_keys::restore_after_send(s, id);
 }
 
@@ -636,11 +604,7 @@ pub fn done(s: &mut App, done: Done) {
             }
             if result.as_ref().is_ok_and(|d| *d != feed::composer::Delivered::Unconfirmed) && !super::attach::has(s, &id) {
                 let typed = super::paste::expand(&typed).trim().to_string();
-                super::chat_pane::each(s, |s| {
-                    if s.chat().composer_for.as_deref() == Some(id.as_str()) && super::paste::expand(&super::paste::draft(s)).trim() == typed {
-                        end_recall(s);
-                    }
-                });
+                super::chat_pane::end_recall_of(s, &id, &typed);
                 let same = super::paste::expand(&crate::unsent_text(s, &id)).trim() == typed;
                 if same && !super::chat_pane::fill(s, &id, "", false) {
                     s.drafts.set(&id, "");
@@ -809,9 +773,6 @@ fn close_search(s: &mut App) {
 
 fn use_prompt(s: &mut App, text: &str) {
     close_search(s);
-    if let Some(id) = s.chat().composer_for.clone() {
-        s.complete.history.entry(id).or_default().stop();
-    }
     replace_composer(s, text);
 }
 

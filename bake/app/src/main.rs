@@ -994,6 +994,7 @@ fn waiting_earlier(s: &App, id: &str) -> bool {
 }
 
 fn clear_sent(s: &mut App, id: &str, unsent: &Unsent) {
+    ui::chat_pane::end_recall_of(s, id, &unsent.text);
     let chips = s.attach.tray.chips(id).len();
     let same = ui::attach::adding(s, id) == 0 && ui::paste::expand(&unsent_text(s, id)).trim() == unsent.text && chips == unsent.attachments.len() && s.attach.tray.ready(id).is_ok_and(|now| unsent.same(&unsent.text, &now));
     if !same {
@@ -1161,7 +1162,7 @@ pub fn unsent_held(s: &App, id: &str) -> bool {
 
 fn shows(s: &App, id: &str, unsent: &Unsent) -> bool {
     let attached = s.attach.tray.ready(id).unwrap_or_default();
-    ui::paste::expand(&unsent_text(s, id)).trim() == unsent.text && unsent.attachments.iter().all(|a| attached.iter().any(|b| b.id == a.id))
+    ui::paste::expand(&shown_text(s, id)).trim() == unsent.text && unsent.attachments.iter().all(|a| attached.iter().any(|b| b.id == a.id))
 }
 
 pub fn offers_new_send(s: &App, id: &str) -> bool {
@@ -1176,7 +1177,7 @@ fn new_send_target(s: &App, id: &str) -> Option<Unsent> {
 }
 
 fn boxed(s: &App, id: &str, unsent: &Unsent) -> bool {
-    ui::attach::adding(s, id) == 0 && ui::attach::ready(s, id).is_ok_and(|now| unsent.same(ui::paste::expand(&unsent_text(s, id)).trim(), &now))
+    ui::attach::adding(s, id) == 0 && ui::attach::ready(s, id).is_ok_and(|now| unsent.same(ui::paste::expand(&shown_text(s, id)).trim(), &now))
 }
 
 pub fn send_as_new(s: &mut App, id: &str, tx: &mut Tx) {
@@ -1498,7 +1499,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
     }
     over::layout::touched();
     let before = std::mem::replace(&mut s.rekeyed, rekeyed);
-    ui::complete::leave_all_history(s);
+    ui::chat_pane::each(s, ui::paste::end_recall);
     ui::window::keep_drafts(s);
     let now = feed::composer::now_ms();
     let mut restored: Vec<(String, String)> = s.unsent.iter().filter(|(id, u)| !u.redelivering(now) && ui::paste::expand(s.drafts.get(id)).trim() == u.text).map(|(id, u)| (id.clone(), ui::paste::unsent_draft(u))).collect();
