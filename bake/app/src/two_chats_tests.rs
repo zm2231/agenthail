@@ -17,7 +17,7 @@ fn side_by_side(s: &App, cx: &mut Cx<App>) -> El {
             col().key(format!("half-{}", pane.id)).w(600.0).child(crate::ui::session::composer(s, crate::session(s, id).unwrap(), &k))
         })
     };
-    row().w_full().h_full().children(s.chats.iter().map(half)).on_paste_content(crate::ui::paste::unfocused)
+    row().w_full().h_full().items_end().children(s.chats.iter().map(half)).on_paste_content(crate::ui::paste::unfocused)
 }
 
 fn two_chats(dir: &Dir) -> Runtime<App> {
@@ -173,4 +173,128 @@ fn sending_for_a_chat_takes_its_own_words_whichever_pane_is_active() {
     let sent = super::steer_now::heard(&mut rt, &log, "send");
     assert_eq!((sent["sessionId"].as_str(), sent["message"].as_str()), (Some(RIGHT), Some("for the right")));
     assert_eq!(crate::shown_text(&rt.state, LEFT), "still writing", "the active pane keeps its words");
+}
+
+/// A press and a key that reach the app before it draws again.
+fn press_at(rt: &mut Runtime<App>, x: f32) {
+    let y = rt.presented("composer").expect("a message box is drawn").0;
+    let y = y[1] + y[3] / 2.0;
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+}
+
+fn key(rt: &mut Runtime<App>, key: Key) {
+    rt.key(KeyEvent { key, mods: Mods::default() });
+}
+
+fn boxes(rt: &Runtime<App>) -> Vec<String> {
+    rt.state.chats.iter().map(|p| p.composer.text.clone()).collect()
+}
+
+fn both_on_the_left_chat(rt: &mut Runtime<App>) {
+    rt.update(|s, _| {
+        for pane in s.chats.iter_mut().filter(|p| p.id != chat_pane::FIRST) {
+            pane.chat = Some(LEFT.into());
+        }
+    });
+    settle(rt);
+}
+
+#[test]
+fn a_letter_typed_just_before_clicking_the_other_copy_is_kept_once() {
+    if !isolated("two_chats::a_letter_typed_just_before_clicking_the_other_copy_is_kept_once") {
+        return;
+    }
+    let dir = Dir::new("two-chats-handoff");
+    let mut rt = two_chats(&dir);
+    both_on_the_left_chat(&mut rt);
+    click(&mut rt, 300.0);
+    letters(&mut rt, "one");
+    settle(&mut rt);
+    key(&mut rt, Key::Text("!".into()));
+    press_at(&mut rt, 900.0);
+    settle(&mut rt);
+    assert_eq!(boxes(&rt), ["one!", "one!"]);
+    assert_eq!(rt.state.drafts.get(LEFT), "one!");
+}
+
+#[test]
+fn leaving_one_copy_while_an_old_prompt_is_recalled_keeps_the_unsent_words() {
+    if !isolated("two_chats::leaving_one_copy_while_an_old_prompt_is_recalled_keeps_the_unsent_words") {
+        return;
+    }
+    let dir = Dir::new("two-chats-recall");
+    let mut rt = two_chats(&dir);
+    rt.update(|s, _| crate::ui::complete::delivered(s, LEFT, "an old prompt"));
+    both_on_the_left_chat(&mut rt);
+    click(&mut rt, 900.0);
+    letters(&mut rt, "unsent");
+    key(&mut rt, Key::Up);
+    settle(&mut rt);
+    assert_eq!(boxes(&rt), ["an old prompt", "an old prompt"]);
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session(RIGHT)));
+    settle(&mut rt);
+    assert_eq!(boxes(&rt), ["", "an old prompt"], "the other copy goes on browsing");
+    key(&mut rt, Key::Down);
+    settle(&mut rt);
+    assert_eq!(boxes(&rt), ["", "unsent"]);
+    assert_eq!(rt.state.drafts.get(LEFT), "unsent");
+}
+
+#[test]
+fn edit_puts_a_message_back_in_the_pane_it_was_pressed_in() {
+    if !isolated("two_chats::edit_puts_a_message_back_in_the_pane_it_was_pressed_in") {
+        return;
+    }
+    let dir = Dir::new("two-chats-edit");
+    let mut rt = two_chats(&dir);
+    click(&mut rt, 900.0);
+    letters(&mut rt, "right");
+    rt.update(|s, tx| crate::history::edit(chat_pane::FIRST, "from the left".into())(s, tx));
+    settle(&mut rt);
+    assert_eq!(said(&rt), ("from the left".into(), "right".into()));
+}
+
+#[test]
+fn a_queued_message_handed_back_leaves_the_cursor_in_the_other_panes_search() {
+    if !isolated("two_chats::a_queued_message_handed_back_leaves_the_cursor_in_the_other_panes_search") {
+        return;
+    }
+    let dir = Dir::new("two-chats-search");
+    let mut rt = two_chats(&dir);
+    rt.update(|s, _| {
+        chat_pane::within(s, chat_pane::FIRST, |s| crate::ui::complete::open_search(s, LEFT));
+    });
+    settle(&mut rt);
+    click(&mut rt, 900.0);
+    let (x, y) = rt.find("prompt-search").expect("the search is drawn");
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(DT);
+    send(&rt, Bg::QueueDone(RIGHT.into(), ("local".into(), 7), feed::queue::Done::TakenBack("taken back".into())));
+    settle(&mut rt);
+    letters(&mut rt, "find");
+    assert_eq!(said(&rt), (String::new(), "taken back".into()));
+    let left = rt.state.chats.get(chat_pane::FIRST).unwrap();
+    assert_eq!(left.popup.search.as_ref().map(|q| q.query.text.as_str()), Some("find"));
+}
+
+#[test]
+fn letters_typed_in_both_copies_before_a_redraw_are_all_kept() {
+    if !isolated("two_chats::letters_typed_in_both_copies_before_a_redraw_are_all_kept") {
+        return;
+    }
+    let dir = Dir::new("two-chats-both");
+    let mut rt = two_chats(&dir);
+    both_on_the_left_chat(&mut rt);
+    click(&mut rt, 300.0);
+    key(&mut rt, Key::Text("x".into()));
+    press_at(&mut rt, 900.0);
+    key(&mut rt, Key::Text("y".into()));
+    settle(&mut rt);
+    let shown = boxes(&rt);
+    assert_eq!(shown[0], shown[1]);
+    assert!(shown[0].len() == 2 && shown[0].contains('x') && shown[0].contains('y'), "{shown:?}");
 }

@@ -168,7 +168,8 @@ pub fn editor(s: &App, k: &Kit) -> Option<El> {
         .border(1.0, line())
         .color(theme::ink())
         .on_edit(move |s: &mut App| s.chats.edit(pane, |p| p.paste.as_mut().map(|e| &mut e.edit)))
-        .on_input_key(super::chat_pane::keyed(pane, key));
+        .on_input_key(super::chat_pane::keyed(pane, key))
+        .chain_on_focus_change(super::chat_pane::focused(pane));
     let done = Button::new("Done").variant(ButtonVariant::Contrast).build(k).key("paste-done").on_press(super::chat_pane::act(pane, done));
     Some(
         col()

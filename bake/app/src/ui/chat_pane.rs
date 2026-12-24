@@ -15,6 +15,8 @@ pub struct ChatPane {
     pub chat: Option<String>,
     pub composer: TextEdit,
     pub composer_for: Option<String>,
+    /// The draft this pane and the saved one last agreed on. Anything else in the box was put there since.
+    pub agreed: String,
     pub paste: Option<super::paste::Editing>,
     pub cover: Cover,
     pub popup: super::complete::Popup,
@@ -30,6 +32,7 @@ impl ChatPane {
             chat,
             composer: TextEdit::new(""),
             composer_for: None,
+            agreed: String::new(),
             paste: None,
             cover: Cover::default(),
             popup: Default::default(),
@@ -157,6 +160,7 @@ pub fn activate(s: &mut App, id: Id) {
     if s.chats.get(id).is_none() || s.chats.active == id {
         return;
     }
+    super::window::keep_drafts(s);
     for p in s.chats.iter_mut().filter(|p| p.id != id) {
         p.composer.focused = false;
     }
@@ -198,11 +202,18 @@ pub fn fill(s: &mut App, chat: &str, draft: &str, focus: bool) -> bool {
         }
         any = true;
         super::paste::set_composer(s, draft);
-        if focus && s.chats.active == s.chat().id {
-            s.chat_mut().composer.focused = true;
+        if focus && s.chat().popup.search.is_none() {
+            take_cursor(s);
         }
     });
     any
+}
+
+/// Puts the cursor in this pane's message box if this is the active pane.
+pub fn take_cursor(s: &mut App) {
+    if s.chats.active == s.chat().id {
+        s.chat_mut().composer.focused = true;
+    }
 }
 
 pub fn act(id: Id, f: impl Fn(&mut App, &mut Tx) + 'static) -> impl Fn(&mut App, &mut Tx) + 'static {

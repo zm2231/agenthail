@@ -1457,13 +1457,17 @@ pub fn switch_composer(s: &mut App) {
     ui::paste::finish(s);
     let carried = match s.chat_mut().composer_for.take() {
         Some(old) => {
-            s.drafts.set(&old, &ui::paste::draft(s));
+            let draft = ui::paste::draft(s);
+            if draft != s.chat().agreed {
+                s.drafts.set(&old, &draft);
+            }
             String::new()
         }
         None => ui::paste::draft(s).trim().to_string(),
     };
     let draft = target.as_deref().map(|id| s.drafts.get(id).to_string()).unwrap_or_default();
     ui::paste::set_composer(s, &if carried.is_empty() { draft } else { feed::composer::put_back(&draft, &carried) });
+    s.chat_mut().agreed = target.as_deref().map(|id| s.drafts.get(id).to_string()).unwrap_or_default();
     s.chat_mut().composer_for = target;
 }
 
@@ -1547,7 +1551,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         s.queue_fetching.remove(&old);
         ui::queue::invalidate(s, &new);
     }
-    ui::window::take_drafts(s);
+    ui::window::keep_drafts(s);
     true
 }
 

@@ -6,6 +6,7 @@ use rune_kit::{Kit, Placement};
 
 use agenthail_ui::icons;
 
+use super::chat_pane::within;
 use crate::App;
 
 pub fn row(s: &App, x: &Session, k: &Kit) -> Option<El> {
@@ -24,6 +25,7 @@ pub fn row(s: &App, x: &Session, k: &Kit) -> Option<El> {
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
+    let pane = s.chat().id;
     let Some(x) = s.chat().holder_menu.as_deref().and_then(|id| crate::session(s, id)) else { return };
     let shared = x.shared_holders();
     if shared.is_empty() {
@@ -31,12 +33,18 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     }
     let picked = pins().picked(x).map(|h| h.pid);
     let id = x.id.clone();
-    let mut m = Menu::new("holder-picker").open(true).min_width(220.0).placement(Placement::BottomStart).on_close(|s: &mut App| s.chat_mut().holder_menu = None).group_label("Terminal");
+    let mut m = Menu::new("holder-picker").open(true).min_width(220.0).placement(Placement::BottomStart).on_close(move |s: &mut App| {
+        within(s, pane, |s| s.chat_mut().holder_menu = None);
+    }).group_label("Terminal");
     let none = id.clone();
-    m = m.item(MenuItem::new("Choose a terminal").checked(picked.is_none()).on_select(move |s: &mut App| pick(s, &none, None)));
+    m = m.item(MenuItem::new("Choose a terminal").checked(picked.is_none()).on_select(move |s: &mut App| {
+        within(s, pane, |s| pick(s, &none, None));
+    }));
     for h in shared {
         let (id, pin) = (id.clone(), h.pin());
-        m = m.item(MenuItem::new(h.label()).checked(picked == Some(h.pid)).on_select(move |s: &mut App| pick(s, &id, Some(pin))));
+        m = m.item(MenuItem::new(h.label()).checked(picked == Some(h.pid)).on_select(move |s: &mut App| {
+            within(s, pane, |s| pick(s, &id, Some(pin)));
+        }));
     }
     m.build(k, layer);
 }

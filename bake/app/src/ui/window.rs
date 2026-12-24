@@ -193,33 +193,32 @@ fn swap_in(s: &mut App, l: &mut Local) {
     swap(&mut s.windows.look, &mut l.look);
 }
 
-/// Saves every message box of this window. The active pane's words win where two show one chat.
+/// Brings every message box of this window and the saved drafts into line. A box someone wrote in wins over the
+/// saved draft, which wins over an untouched box.
 pub fn keep_drafts(s: &mut App) {
-    let mut kept: Vec<String> = Vec::new();
-    for pane in s.chats.active_first() {
-        super::chat_pane::within(s, pane, |s| {
+    let panes = s.chats.active_first();
+    let mut written: Vec<String> = Vec::new();
+    for pane in &panes {
+        super::chat_pane::within(s, *pane, |s| {
             let Some(id) = s.chat().composer_for.clone() else { return };
             let draft = super::paste::draft(s);
-            if !kept.contains(&id) {
+            if draft != s.chat().agreed && !written.contains(&id) {
                 s.drafts.set(&id, &draft);
-                kept.push(id);
-            } else if s.drafts.get(&id) != draft {
-                let shared = s.drafts.get(&id).to_string();
-                super::paste::set_composer(s, &shared);
+                s.chat_mut().agreed = draft;
+                written.push(id);
             }
         });
     }
-}
-
-pub fn take_drafts(s: &mut App) {
-    super::chat_pane::each(s, |s| {
-        let Some(id) = s.chat().composer_for.clone() else { return };
-        let saved = s.drafts.get(&id).to_string();
-        if saved != super::paste::draft(s) {
-            super::paste::finish(s);
-            super::paste::set_composer(s, &saved);
-        }
-    });
+    for pane in panes {
+        super::chat_pane::within(s, pane, |s| {
+            let Some(id) = s.chat().composer_for.clone() else { return };
+            let (saved, draft) = (s.drafts.get(&id).to_string(), super::paste::draft(s));
+            if saved != draft && !(saved.is_empty() && draft.trim().is_empty()) {
+                super::paste::set_composer(s, &saved);
+                s.chat_mut().agreed = saved;
+            }
+        });
+    }
 }
 
 pub fn enter(s: &mut App, w: Id) {
@@ -232,7 +231,7 @@ pub fn enter(s: &mut App, w: Id) {
     let left = s.windows.current;
     s.windows.stash.insert(left, next);
     s.windows.current = w;
-    take_drafts(s);
+    keep_drafts(s);
 }
 
 pub fn main_nav(s: &App) -> &Nav {
@@ -467,6 +466,12 @@ pub fn rekeyed(s: &mut App, old: &str, new: &str) {
         let _ = agenthail_ui::nav::step(&mut l.nav, &facts, Event::Rekeyed { from: old.to_string(), to: new.to_string() });
         l.chats.rekeyed(old, new);
     }
+}
+
+/// Whether any message box in any window is for `chat`.
+pub fn writing_to(s: &App, chat: &str) -> bool {
+    let stashed = s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current).map(|(_, l)| &l.chats);
+    std::iter::once(&s.chats).chain(stashed).flat_map(|c| c.iter()).any(|p| p.composer_for.as_deref() == Some(chat))
 }
 
 pub fn holder(s: &App, holds: impl Fn(&Local) -> bool) -> Option<Id> {

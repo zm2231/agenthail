@@ -703,7 +703,7 @@ pub fn image_el(s: &App, session: &str, a: &Attachment, yours: bool, k: &Kit) ->
                 .label("Image")
                 .help("Double-click to open")
                 .on_double_press(move |s: &mut App, tx: &mut Tx| open_picture(s, &from, &open, Then::Open, tx))
-                .on_secondary_press(menu_at(target))
+                .on_secondary_press(menu_at(s.chat().id, target))
         }
         Some(Picture::Failed(_)) => {
             let id = a.id.clone();
@@ -749,7 +749,7 @@ pub fn file_el(s: &App, session: &str, item: &Item, k: &Kit) -> El {
         card = card.child(rune_kit::Loader::new().size(k.text_size(12.0)).color(ink3()).build(k));
     }
     let target = Target::File { session: session.to_string(), item: Box::new(item.clone()) };
-    card = card.on_secondary_press(menu_at(target));
+    card = card.on_secondary_press(menu_at(s.chat().id, target));
     if reason.is_none() {
         let (session, item) = (session.to_string(), item.clone());
         card = card.hover(agenthail_ui::theme::tone(0.08)).help(format!("Preview {name}")).on_press(move |s: &mut App, tx: &mut Tx| fetch_sent(s, &session, &item, Then::Look, tx));
@@ -785,10 +785,11 @@ pub fn files_el(s: &App, block: &str, files: &[AttachedFile], k: &Kit) -> El {
         if !label.is_empty() {
             chip = chip.child(text(label).font(k.text(META)).color(ink3()));
         }
+        let pane = s.chat().id;
         let (menu_key, menu_path) = (key.clone(), file.path.clone());
-        chip = chip.on_secondary_press(move |s: &mut App, at, _: &mut Tx| {
+        chip = chip.on_secondary_press(move |s: &mut App, at, tx: &mut Tx| {
             let reason = attach::local_reason(&menu_path);
-            s.chat_mut().attach_menu = Some(Open { target: Target::Path { key: menu_key.clone(), path: menu_path.clone(), reason }, at });
+            menu_at(pane, Target::Path { key: menu_key.clone(), path: menu_path.clone(), reason })(s, at, tx);
         });
         if !file.path.is_empty() {
             let path = file.path.clone();

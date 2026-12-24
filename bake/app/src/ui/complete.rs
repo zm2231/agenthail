@@ -329,7 +329,7 @@ pub fn pump(s: &mut App) -> bool {
     }
     if s.chat().popup.search.as_ref().is_some_and(|q| s.chat().composer_for.as_deref() != Some(q.session.as_str())) {
         s.chat_mut().popup.search = None;
-        s.chat_mut().composer.focused = true;
+        super::chat_pane::take_cursor(s);
     }
     let Some(id) = s.chat().composer_for.clone() else {
         if let Some(left) = s.chat_mut().popup.session.take() {
@@ -402,6 +402,9 @@ pub fn pump(s: &mut App) -> bool {
 }
 
 fn leave_history(s: &mut App, left: &str) {
+    if super::window::writing_to(s, left) {
+        return;
+    }
     let Some(h) = s.complete.history.get_mut(left) else { return };
     let recalled = h.current().map(super::paste::expand);
     if let Some(draft) = h.leave()
@@ -788,7 +791,7 @@ fn models_note(s: &App, id: &str) -> String {
     }
 }
 
-pub(super) fn open_search(s: &mut App, id: &str) {
+pub(crate) fn open_search(s: &mut App, id: &str) {
     let mut query = TextEdit::new("");
     query.focused = true;
     s.chat_mut().composer.focused = false;
@@ -1056,7 +1059,8 @@ pub fn search(s: &App, x: &Session, k: &Kit) -> Option<El> {
         .color(theme::ink())
         .placeholder("Search what you sent".to_string(), ink3())
         .on_edit(move |s: &mut App| s.chats.edit(pane, |p| p.popup.search.as_mut().map(|q| &mut q.query)))
-        .on_input_key(super::chat_pane::keyed(pane, search_key));
+        .on_input_key(super::chat_pane::keyed(pane, search_key))
+        .chain_on_focus_change(super::chat_pane::focused(pane));
     let scope = |label: &'static str, all: bool| {
         let on = search.all == all;
         row()
