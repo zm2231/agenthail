@@ -523,7 +523,7 @@ fn more_button(key: &WorkKey, k: &Kit) -> El {
 }
 
 fn menu_acts(s: &App) -> Option<(WorkKey, Vec<Move>)> {
-    let key = s.ov.work.menu.as_ref().filter(|key| form::touch() && matches!(s.route(), Some(Route::Work { key: shown }) if shown == *key))?;
+    let key = s.ov.work.menu.as_ref().filter(|key| form::touch() && s.route().and_then(|at| at.work_key()).as_ref() == Some(*key))?;
     let more = Acts::of(s.ov.d.work.get(key)?).more;
     (!more.is_empty()).then(|| (key.clone(), more))
 }

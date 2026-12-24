@@ -102,7 +102,7 @@ fn head(s: &App, d: &Decision, id: &str, switcher: Option<El>, k: &Kit) -> El {
     let host = s.ov.d.shown_host(d);
     let who = feed::derive::on_host(&crate::over::ui::short_title(&who(&s.ov.d, d), 28), &host);
     let (who, project, whole_age) = if agenthail_ui::form::compact() {
-        let here = matches!(s.route(), Some(agenthail_ui::nav::Route::Project { view: agenthail_ui::nav::ProjectView::Decisions, .. }));
+        let here = s.route().and_then(|at| at.view()) == Some(agenthail_ui::nav::ProjectView::Decisions);
         let named = [who, project].into_iter().filter(|p| !p.is_empty()).take(if here { 1 } else { 2 }).collect::<Vec<_>>();
         (named.join(" · "), String::new(), true)
     } else {
@@ -131,7 +131,7 @@ fn work_link(d: &Decision, k: &Kit) -> Option<El> {
     let said = work_line(d)?;
     let key = WorkKey::new(&d.ledger_key, &d.work_item);
     let line = text(said).font(k.text(META)).color(agenthail_ui::theme::ink2()).truncate();
-    Some(if d.ledger_key.is_empty() || d.work_item.is_empty() { line } else { line.on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: key.clone() })) })
+    Some(if d.ledger_key.is_empty() || d.work_item.is_empty() { line } else { line.on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::work(key.clone()))) })
 }
 
 fn covers(d: &Decision, k: &Kit) -> Option<El> {
@@ -284,7 +284,7 @@ pub fn menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
         let key = WorkKey::new(&d.ledger_key, &d.work_item);
         m = m.item(MenuItem::new("Open work item").key("decision-open-work").on_select(move |s: &mut App| {
             s.ov.inbox.menu = None;
-            crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: key.clone() });
+            crate::over::nav::go(s, agenthail_ui::nav::Route::work(key.clone()));
         }));
     }
     if let Some(pr) = d.is_review().then(|| s.ov.d.review_pr(d)).flatten() {

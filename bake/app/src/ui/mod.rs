@@ -68,7 +68,7 @@ pub fn view(s: &App, cx: &mut Cx<App>) -> El {
     agenthail_ui::rows::built::viewed();
     crate::voice::touch::with_way_back(cx, |cx| {
         crate::shell::narrow::measure(cx, agenthail_ui::wake::Window::Main);
-        let in_session = s.selected().is_some() || matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. }));
+        let in_session = s.selected().is_some() || s.route().is_some_and(|r| r.is(agenthail_ui::nav::NEW));
         crate::look::frame(cx, in_session, true, |cx, themes| window(s, cx, &themes.chrome, in_session, true))
     })
 }

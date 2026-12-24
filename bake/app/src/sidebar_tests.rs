@@ -126,9 +126,9 @@ fn projects_start_closed_and_the_chevron_opens_one_without_leaving_the_page() {
     }
     let dir = Dir::new("sidebar-chevron");
     let mut rt = crowded(&dir);
-    assert!(rt.state.route() == Some(&Route::Home) && !shown(&rt, "asks") && !shown(&rt, "busy-1"), "a project starts closed even with chats working and waiting on you");
+    assert!(rt.state.route() == Some(&Route::home()) && !shown(&rt, "asks") && !shown(&rt, "busy-1"), "a project starts closed even with chats working and waiting on you");
     press(&mut rt, "chevron");
-    assert_eq!(rt.state.route(), Some(&Route::Home), "the chevron never navigates");
+    assert_eq!(rt.state.route(), Some(&Route::home()), "the chevron never navigates");
     assert!(shown(&rt, "asks") && shown(&rt, "busy-1"), "it opens the group");
     assert!(crate::over::layout::encode(&rt.state).contains(r#""sidebarGroups":{"p1":true}"#), "and a group you opened stays open next time");
     press(&mut rt, "chevron");
@@ -148,7 +148,7 @@ fn the_plus_on_a_project_starts_a_chat_in_that_project() {
     let dir = Dir::new("sidebar-new-chat");
     let mut rt = crowded(&dir);
     press(&mut rt, "new-chat");
-    assert!(matches!(rt.state.route(), Some(Route::NewSession { .. })), "+ opens a new chat");
+    assert!(rt.state.route().is_some_and(|r| r.is(agenthail_ui::nav::NEW)), "+ opens a new chat");
     assert_eq!(crate::ui::new_session::folder_for_test(&rt.state), Some("/w/alpha"), "in the project's folder");
 }
 

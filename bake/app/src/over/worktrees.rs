@@ -27,10 +27,7 @@ impl Default for Worktrees {
 }
 
 fn wanted(s: &App) -> Option<String> {
-    match s.route() {
-        Some(agenthail_ui::nav::Route::Project { key, .. }) => Some(key.clone()),
-        _ => None,
-    }
+    s.route()?.project_key().map(str::to_string)
 }
 
 fn read(s: &mut App) {
@@ -115,7 +112,7 @@ mod tests {
         settle(&mut s);
         assert!(error(&s, "p").is_some_and(|e| !e.is_empty()));
         assert!(error(&s, "q").is_none());
-        s.chat_mut().nav = agenthail_ui::nav::Nav::new(agenthail_ui::nav::Route::Home);
+        s.chat_mut().nav = agenthail_ui::nav::Nav::new(agenthail_ui::nav::Route::home());
         poll(&mut s);
         assert!(error(&s, "p").is_none() && s.worktrees.asked.is_none());
     }

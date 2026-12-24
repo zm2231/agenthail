@@ -1,13 +1,6 @@
 //! Every kind of page a pane can show, each defined once in its own file. Tabs, panes, the sidebar and navigation ask a
-//! page these questions and never which kind it is.
-mod app_page;
-mod apps;
-mod chat;
-mod chats;
-mod home;
-mod new_chat;
-mod project;
-mod work;
+//! page these questions and never which kind it is. To add one, put a file here with a `KIND`: the build finds it.
+include!(concat!(env!("OUT_DIR"), "/kinds.rs"));
 
 use agenthail_ui::nav::Route;
 use rune::{Cx, El, Icon, KeyEvent, Tx};
@@ -52,6 +45,14 @@ pub struct Drawing<'a> {
 
 /// One kind of page. `at` is always an address of this kind.
 pub trait Kind: Sync {
+    /// What its addresses and links start with. Saved tabs hold it, so it can't change.
+    fn name(&self) -> &'static str;
+
+    /// Whether an address read from a link or a saved tab names one of these pages.
+    fn opens(&self, at: &Route) -> bool {
+        at.parts().is_empty()
+    }
+
     fn title(&self, s: &App, at: &Route) -> String;
     fn mark(&self, s: &App, at: &Route) -> Mark;
     fn draw(&self, s: &App, cx: &mut Cx<App>, at: &Route, d: &mut Drawing) -> El;
@@ -108,21 +109,40 @@ pub trait Kind: Sync {
     }
 }
 
-pub fn of(at: &Route) -> &'static dyn Kind {
-    match at {
-        Route::Home => &home::Home,
-        Route::Project { .. } => &project::Project,
-        Route::Session { .. } => &chat::Chat,
-        Route::Work { .. } => &work::Work,
-        Route::Sessions { .. } => &chats::Chats,
-        Route::Apps => &apps::Apps,
-        Route::Page { .. } => &app_page::AppPage,
-        Route::NewSession { .. } => &new_chat::NewChat,
-    }
+pub fn all() -> &'static [&'static dyn Kind] {
+    KINDS
 }
 
-pub fn all() -> [&'static dyn Kind; 8] {
-    [&home::Home, &project::Project, &chat::Chat, &work::Work, &chats::Chats, &apps::Apps, &app_page::AppPage, &new_chat::NewChat]
+pub fn of(at: &Route) -> &'static dyn Kind {
+    KINDS.iter().find(|k| at.is(k.name())).copied().unwrap_or(&Missing)
+}
+
+pub fn opens(at: &Route) -> bool {
+    KINDS.iter().any(|k| at.is(k.name()) && k.opens(at))
+}
+
+/// Stands in for a page whose kind isn't in this build.
+struct Missing;
+
+impl Kind for Missing {
+    fn name(&self) -> &'static str {
+        ""
+    }
+
+    fn title(&self, _: &App, at: &Route) -> String {
+        at.kind().to_string()
+    }
+
+    fn mark(&self, _: &App, _: &Route) -> Mark {
+        app_page::MARK
+    }
+
+    fn draw(&self, _: &App, cx: &mut Cx<App>, _: &Route, d: &mut Drawing) -> El {
+        rune_kit::KitCx::with_kit(cx, d.chrome, |cx| {
+            let k = rune_kit::KitCx::kit(cx);
+            rune::col().grow(1.0).w_full().center().child(rune::text("Agenthail can't open this page.").font(k.text(agenthail_ui::theme::BODY)).color(agenthail_ui::theme::ink2()))
+        })
+    }
 }
 
 /// The project the page in this pane is about.

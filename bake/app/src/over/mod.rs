@@ -201,17 +201,16 @@ impl Over {
     }
 
     pub fn looked_at(&self, route: Option<&Route>) -> Option<&str> {
-        match route {
-            Some(Route::Home) => self.looked_now.as_deref(),
-            Some(Route::Project { key, .. }) => self.looked.get(key).map(String::as_str),
-            _ => None,
+        match route?.project_key() {
+            Some(key) => self.looked.get(key).map(String::as_str),
+            None => self.looked_now.as_deref().filter(|_| route == Some(&Route::home())),
         }
     }
 }
 
 pub fn open_decisions(s: &mut App) -> bool {
     let Some(key) = crate::kinds::project_of(s).filter(|key| s.ov.d.project(key).is_some()) else { return false };
-    nav::go(s, Route::Project { key, view: ProjectView::Decisions });
+    nav::go(s, Route::project_view(key, ProjectView::Decisions));
     true
 }
 
@@ -257,14 +256,14 @@ pub fn dismiss_window_notice(s: &mut App, session: &str) {
 }
 
 pub fn composer_target(s: &App) -> Option<String> {
-    let target = s.route()?.composer_target(&nav::facts(s))?;
+    let target = nav::facts(s).composer(s.route()?)?;
     Some(feed::composer::current(&s.rekeyed, &target).to_string())
 }
 
 pub fn target_route(t: &Target) -> Route {
     match t {
         Target::Session(id) => Route::session(id.clone()),
-        Target::Work(key) => Route::Work { key: key.clone() },
+        Target::Work(key) => Route::work(key.clone()),
         Target::Project(key) => Route::project(key.clone()),
     }
 }
@@ -373,10 +372,7 @@ pub fn requested_needs(s: &mut App, focused: Option<Target>) {
 }
 
 fn current_session(s: &App) -> Option<&str> {
-    match s.route() {
-        Some(Route::Session { id }) => Some(id),
-        _ => None,
-    }
+    s.route()?.session_id()
 }
 
 pub fn needs_count(s: &App) -> Option<usize> {
@@ -386,13 +382,13 @@ pub fn needs_count(s: &App) -> Option<usize> {
 pub fn next_need(s: &mut App, tx: &mut Tx) {
     if s.ov.needs.is_empty() {
         if needs_count(s).is_some_and(|n| n > 0) {
-            nav::go(s, Route::Home);
+            nav::go(s, Route::home());
         }
         return;
     }
-    let current = match (s.route(), current_session(s)) {
+    let current = match (s.route().and_then(|at| at.work_key()), current_session(s)) {
         (_, Some(id)) => s.ov.needs.iter().position(|n| matches!(&n.target, Target::Session(t) if feed::composer::current(&s.rekeyed, t) == id)),
-        (Some(Route::Work { key }), _) => s.ov.needs.iter().position(|n| matches!(&n.target, Target::Work(k) if k == key)),
+        (Some(key), _) => s.ov.needs.iter().position(|n| matches!(&n.target, Target::Work(k) if *k == key)),
         _ => None,
     };
     let ix = current.map(|i| (i + 1) % s.ov.needs.len()).unwrap_or(0);
@@ -460,7 +456,7 @@ pub fn pages_covered(s: &App) -> bool {
         || s.accounts.planning.is_some()
         || !s.limits.warnings.is_empty()
         || s.limits.picking.is_some()
-        || (matches!(s.route(), Some(Route::Sessions { .. })) && (s.ov.list.status_open || s.ov.list.surface_open || s.ov.sessions_project_open))
+        || (s.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS)) && (s.ov.list.status_open || s.ov.list.surface_open || s.ov.sessions_project_open))
 }
 
 pub fn note_open(s: &App) -> bool {
@@ -596,7 +592,7 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         return true;
     }
     if ev.is_command('n') && ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl {
-        nav::go(s, Route::Home);
+        nav::go(s, Route::home());
         return true;
     }
     if let Some(slot) = project_slot(ev) {

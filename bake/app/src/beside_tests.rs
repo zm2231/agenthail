@@ -162,7 +162,7 @@ fn a_finger_beside_the_clock_scrolls_an_apps_page_and_a_tap_there_does_nothing()
                 go(&mut rt, Route::session("a"));
                 rt.update(move |s, _| crate::ui::panel::select(s, &format!("ext:{app}")));
             } else {
-                go(&mut rt, Route::Page { slot: nav::slot_of(app).unwrap() });
+                go(&mut rt, Route::app_page(nav::slot_of(app).unwrap()));
             }
             for _ in 0..400 {
                 if web(&rt.state, in_panel) {

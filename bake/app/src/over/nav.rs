@@ -20,7 +20,7 @@ pub fn session_of(nav: &agenthail_ui::nav::Nav) -> Option<&str> {
 
 fn session_in(tab: &State) -> Option<&str> {
     match tab {
-        State::Showing { route: Route::Session { id }, .. } | State::Gone { route: Route::Session { id }, why: GoneWhy::SessionRemoved, .. } => Some(id),
+        State::Showing { route, .. } | State::Gone { route, why: GoneWhy::SessionRemoved, .. } => route.session_id(),
         _ => None,
     }
 }
@@ -31,7 +31,7 @@ pub fn open_sessions(nav: &agenthail_ui::nav::Nav) -> impl Iterator<Item = &str>
 
 pub fn open_page(s: &mut App, entry: &str) {
     if let Some(slot) = slot_of(entry) {
-        go(s, Route::Page { slot });
+        go(s, Route::app_page(slot));
     }
 }
 
@@ -46,9 +46,9 @@ pub fn entry_of(slot: &SlotId) -> String {
 }
 
 fn current(s: &App, route: Route) -> Route {
-    match route {
-        Route::Session { id } => Route::session(feed::composer::current(&s.rekeyed, &id)),
-        route => route,
+    match route.session_id() {
+        Some(id) => Route::session(feed::composer::current(&s.rekeyed, id)),
+        None => route,
     }
 }
 
@@ -90,7 +90,9 @@ pub fn keep_listed(s: &mut App, id: &str) {
 
 pub fn send(s: &mut App, ev: Event) {
     let (was, back) = (s.route().cloned(), matches!(ev, Event::Back));
-    if let Event::Go(Route::Session { id }) | Event::Replace(Route::Session { id }) | Event::NewTab(Route::Session { id }) | Event::OpenBehind(Route::Session { id }) = &ev {
+    if let Event::Go(at) | Event::Replace(at) | Event::NewTab(at) | Event::OpenBehind(at) = &ev
+        && let Some(id) = at.session_id()
+    {
         keep_listed(s, id);
     }
     let tabbed = crate::ui::tabs::strip_on(s);
@@ -124,7 +126,7 @@ pub fn send(s: &mut App, ev: Event) {
             Some(route) if has_tab(s, &route) => {
                 let panel = matches!(link, Link::Session { panel: Some(Panel::Decisions), .. });
                 send(s, Event::Go(route.clone()));
-                if let (true, Route::Session { id }) = (panel, &route) {
+                if let (true, Some(id)) = (panel, route.session_id()) {
                     decisions_for(s, id);
                 }
                 return;
@@ -399,9 +401,9 @@ fn gone_words(route: &Route, why: GoneWhy) -> String {
         GoneWhy::SessionRemoved => "This chat was removed.".into(),
         GoneWhy::SlotMissing => "This app isn't installed anymore.".into(),
         GoneWhy::NoLead => "This project has no lead.".into(),
-        GoneWhy::NotFound => match route {
-            Route::Session { id } => format!("Agenthail couldn't find the chat {id}."),
-            _ => "Agenthail couldn't find what this link names.".into(),
+        GoneWhy::NotFound => match route.session_id() {
+            Some(id) => format!("Agenthail couldn't find the chat {id}."),
+            None => "Agenthail couldn't find what this link names.".into(),
         },
     }
 }
@@ -428,7 +430,7 @@ pub fn elsewhere(s: &App, cx: &mut rune::Cx<App>, main_kit: &Kit) -> El {
         .justify_center()
         .gap(12.0)
         .child(text(said).font(k.text(BODY_STRONG)).color(ink2()).wrap())
-        .child(Button::new("Go to Home").variant(ButtonVariant::Ghost).build(&k).key("gone-now").on_press(|s: &mut App| go(s, Route::Home)))
+        .child(Button::new("Go to Home").variant(ButtonVariant::Ghost).build(&k).key("gone-now").on_press(|s: &mut App| go(s, Route::home())))
         .child(el().h(80.0));
     let sidebar = crate::shell::sidebar::sidebar(s, None, None, &k);
     let page = agenthail_ui::page::Page::new(body).title(title(s, &k, super::ui::crumb(&[("Agenthail", true)], &k)));

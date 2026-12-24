@@ -421,7 +421,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 if settled {
                     s.ov.live.touch();
                 }
-                if let Some(key) = back.as_ref().filter(|key| !decided.is_empty() && s.route() == Some(&agenthail_ui::nav::Route::Work { key: (*key).clone() })) {
+                if let Some(key) = back.as_ref().filter(|key| !decided.is_empty() && s.route() == Some(&agenthail_ui::nav::Route::work((*key).clone()))) {
                     let who = s.ov.d.work.get(key).and_then(|w| w.assignee.clone()).map(|a| s.ov.d.name_of(&a));
                     let said = who.map_or_else(|| outcome.clone(), |who| format!("{outcome} for {who}"));
                     crate::over::advance(s, &decided, said);
@@ -943,6 +943,6 @@ pub fn ask_brief(s: &mut crate::App, project: &str) {
 }
 
 fn shown_review(s: &crate::App) -> Option<WorkKey> {
-    let Some(agenthail_ui::nav::Route::Work { key }) = s.route() else { return None };
+    let Some(key) = &s.route().and_then(|at| at.work_key()) else { return None };
     crate::over::listed_review(s, key).map(|_| key.clone())
 }

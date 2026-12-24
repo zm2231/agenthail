@@ -52,7 +52,7 @@ impl Default for Opened {
 }
 
 pub fn navigated(s: &mut App, back: bool) {
-    if !back && s.route() == Some(&Route::Home) {
+    if !back && s.route() == Some(&Route::home()) {
         s.ov.home = Opened::default();
     }
 }

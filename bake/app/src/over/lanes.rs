@@ -27,15 +27,15 @@ pub struct Lanes {
 }
 
 pub fn shown(s: &App) -> Option<Lanes> {
-    match s.route()? {
-        Route::Project { key, view: ProjectView::Work } => Some(Lanes { project: key.clone(), lane: s.ov.lanes.get(key).copied().flatten().filter(|lane| *lane > 0 || !agenthail_ui::form::touch()) }),
+    match s.route()?.view()? {
+        ProjectView::Work => s.route()?.project_key().map(|key| Lanes { project: key.to_string(), lane: s.ov.lanes.get(key).copied().flatten().filter(|lane| *lane > 0 || !agenthail_ui::form::touch()) }),
         _ => None,
     }
 }
 
 pub fn open(s: &mut App, project: &str, lane: Option<usize>) {
     s.ov.lanes.insert(project.to_string(), lane);
-    crate::over::nav::go(s, Route::Project { key: project.to_string(), view: ProjectView::Work });
+    crate::over::nav::go(s, Route::project_view(project.to_string(), ProjectView::Work));
 }
 
 pub fn pick(s: &mut App, lane: Option<usize>) {

@@ -108,6 +108,8 @@ mod polish;
 mod composer_fit;
 #[path = "diff_colours_tests.rs"]
 mod diff_colours;
+#[path = "kinds_tests.rs"]
+mod kinds;
 #[path = "split_tests.rs"]
 mod split;
 #[path = "two_chats_tests.rs"]
@@ -1198,10 +1200,10 @@ fn previous_and_next_session_from_now_walk_needs_you_from_its_first_session() {
     let cmd = |key: rune::Key| rune::KeyEvent { key, mods: rune::Mods { cmd: true, ..rune::Mods::default() } };
     rt.update(|s, _| {
         s.ov.needs = vec![need(Target::Work(zk("p1", "p1-W1")), "Approve the plan"), need(Target::Session("c".into()), "First question"), need(Target::Session("a".into()), "Second question")];
-        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::home());
     });
     rt.frame(DT);
-    let on = |rt: &Runtime<App>| ((rt.state.route() == Some(&agenthail_ui::nav::Route::Home)), crate::over::search::selected(&rt.state));
+    let on = |rt: &Runtime<App>| ((rt.state.route() == Some(&agenthail_ui::nav::Route::home())), crate::over::search::selected(&rt.state));
 
     rt.key(cmd(rune::Key::Down));
     rt.frame(DT);
@@ -1213,7 +1215,7 @@ fn previous_and_next_session_from_now_walk_needs_you_from_its_first_session() {
     rt.frame(DT);
     assert_eq!(on(&rt), (false, Some("c".into())), "previous walks back up");
 
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::home()));
     rt.frame(DT);
     rt.key(cmd(rune::Key::Up));
     rt.frame(DT);
@@ -1224,7 +1226,7 @@ fn previous_and_next_session_from_now_walk_needs_you_from_its_first_session() {
 
     rt.update(|s, _| {
         s.ov.needs = (2..=5).map(|i| need(Target::Work(zk("p1", &format!("p1-W{i}"))), "Approve the plan")).chain([need(Target::Session("b".into()), "A later question")]).collect();
-        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::home());
     });
     rt.frame(DT);
     rt.key(cmd(rune::Key::Down));
@@ -1233,7 +1235,7 @@ fn previous_and_next_session_from_now_walk_needs_you_from_its_first_session() {
 
     rt.update(|s, _| {
         s.ov.needs.clear();
-        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::home());
     });
     rt.frame(DT);
     rt.key(cmd(rune::Key::Down));
@@ -2276,7 +2278,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
 
     let item = "/api/v1/ledger?projectKey=shared%3Az&view=item&id=z-W9";
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W9"));
-    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: zk("shared:z", "z-W9") })));
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::work(zk("shared:z", "z-W9")))));
     assert!(rt.state.ov.jump.is_none());
     assert_eq!(crate::over::worksearch::note(&rt.state, &zk("shared:z", "z-W9")).as_deref(), Some("Loading this work item…"));
     until(&mut rt, |s| s.ov.d.work.contains_key(&zk("shared:z", "z-W9")));
@@ -2322,7 +2324,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
 
     let (mine, other) = (zk("shared:z", "z-W9"), zk("shared:q", "z-W9"));
     crate::over::worksearch::open(&mut rt.state, &other);
-    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: other.clone() })) && rt.state.ov.notice.is_none());
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::work(other.clone()))) && rt.state.ov.notice.is_none());
     until(&mut rt, |s| s.ov.d.work.contains_key(&other));
     assert_eq!(asked(&paths), ["/api/v1/ledger?projectKey=shared%3Aq&view=item&id=z-W9"], "the same id in another ledger is read from that ledger");
     let w = &rt.state.ov.d.work[&mine];
@@ -2335,7 +2337,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     assert_eq!((posted["projectKey"].as_str(), posted["itemId"].as_str(), posted["action"].as_str()), (Some("shared:q"), Some("z-W9"), Some("claim")), "a move on one of them goes to its own ledger");
     assert_eq!(claimed[1], "/api/v1/ledger?projectKey=shared%3Aq&view=item&id=z-W9", "and only that one is read again");
     assert_eq!(rt.state.ov.d.work[&mine].state, "in_progress", "the other is untouched");
-    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::Work { key: mine.clone() });
+    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::work(mine.clone()));
     quiet(&mut rt);
     assert!(asked(&paths).is_empty(), "the loaded one still opens without a read");
     crate::over::work::start(&mut rt.state, &mine, feed::ledger::Move::Comment);
@@ -2379,12 +2381,12 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     send(&rt, Bg::LedgersReopened);
     rt.frame(DT);
     assert_eq!(asked_n(&mut rt, &paths, 1).len(), 1, "so does a reconnect that may have missed changes");
-    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::Home);
+    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::home());
     send(&rt, Bg::LedgerChanged("shared:z".into(), std::time::Instant::now()));
     rt.frame(DT);
     quiet(&mut rt);
     assert!(asked(&paths).is_empty(), "a found item that isn't on screen isn't reread on every change");
-    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::Work { key: zk("shared:z", "z-W8") });
+    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::work(zk("shared:z", "z-W8")));
     assert_eq!(asked_n(&mut rt, &paths, 1).len(), 1, "coming back to a found item rereads it");
 
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W7"));
@@ -2398,8 +2400,8 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
 
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W6"));
     until(&mut rt, |s| crate::over::worksearch::note(s, &zk("shared:z", "z-W6")).is_some_and(|n| n.starts_with("Couldn't open")));
-    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::Home);
-    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::Work { key: zk("shared:z", "z-W6") });
+    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::home());
+    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::work(zk("shared:z", "z-W6")));
     quiet(&mut rt);
     send(&rt, Bg::LedgerChanged("shared:z".into(), std::time::Instant::now()));
     rt.frame(DT);
@@ -2458,7 +2460,7 @@ fn showing_one_surface_opens_every_session_of_it_with_the_search_cleared() {
     s.ov.list.status = Some("idle".into());
     crate::over::sessions::show_surface(&mut s, "codex");
     let want = crate::over::listing::request(&s);
-    assert!(matches!(s.route(), Some(agenthail_ui::nav::Route::Sessions { .. })));
+    assert!(s.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS)));
     assert_eq!((want.scope.as_str(), want.surface.as_deref(), want.query.as_str(), want.status.as_deref()), ("all", Some("codex"), "", Some("idle")), "like the Mac app, the status filter stays");
 }
 

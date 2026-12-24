@@ -122,13 +122,13 @@ fn heads<'a>(s: &'a App, k: &'a Kit) -> Vec<Part<'a>> {
     let working = s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None));
     let mut out = vec![
         head_part(Head { id: "jump", words: "Jump to", glyph: &icons::MAGNIFYING_GLASS, hint: (!form::touch()).then(|| "⌘K".into()), working: false, on: false, pick: go::jump, route: None }, k),
-        head_part(Head { id: "home", words: "Home", glyph: &agenthail_ui::icons::HOME, hint: home_keys(), working: false, on: s.route() == Some(&Route::Home), pick: go::home, route: Some(Route::Home) }, k),
-        head_part(Head { id: "chats", words: "Chats", glyph: &agenthail_ui::icons::MESSAGE, hint: if working > 0 { Some(format!("{working} working")) } else { (!form::touch()).then(|| "⇧⌘S".into()) }, working: working > 0, on: matches!(s.route(), Some(Route::Sessions { .. })), pick: go::chats, route: Some(crate::over::sessions::route()) }, k),
-        head_part(Head { id: "apps", words: "Apps", glyph: &icons::EXTENSIONS, hint: None, working: false, on: s.route() == Some(&Route::Apps), pick: go::apps, route: Some(Route::Apps) }, k),
+        head_part(Head { id: "home", words: "Home", glyph: &agenthail_ui::icons::HOME, hint: home_keys(), working: false, on: s.route() == Some(&Route::home()), pick: go::home, route: Some(Route::home()) }, k),
+        head_part(Head { id: "chats", words: "Chats", glyph: &agenthail_ui::icons::MESSAGE, hint: if working > 0 { Some(format!("{working} working")) } else { (!form::touch()).then(|| "⇧⌘S".into()) }, working: working > 0, on: s.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS)), pick: go::chats, route: Some(crate::over::sessions::route()) }, k),
+        head_part(Head { id: "apps", words: "Apps", glyph: &icons::EXTENSIONS, hint: None, working: false, on: s.route() == Some(&Route::apps()), pick: go::apps, route: Some(Route::apps()) }, k),
     ];
     for entry in crate::over::extensions::pinned(s) {
         let id = format!("pin-{}", entry.id());
-        let on = s.route().and_then(Route::page).is_some_and(|slot| crate::over::nav::entry_of(slot) == entry.id());
+        let on = s.route().and_then(|at| at.page()).is_some_and(|slot| crate::over::nav::entry_of(&slot) == entry.id());
         out.push(Part::row(id.clone(), (format!("{entry:?}"), on), move || {
             let mut r = line(id.clone(), HEAD_H, CHILD, on, k).gap(k.text_size(space::S8)).label(entry.label.clone()).child(leading(crate::over::extensions::entry_icon(&entry), on, k)).child(label(&entry.label, on, k));
             if let Some(b) = entry.badge.clone() {

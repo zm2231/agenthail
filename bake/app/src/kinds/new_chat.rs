@@ -3,7 +3,13 @@ use crate::ui::new_session;
 
 pub struct NewChat;
 
+pub const KIND: &dyn Kind = &NewChat;
+
 impl Kind for NewChat {
+    fn name(&self) -> &'static str {
+        agenthail_ui::nav::NEW
+    }
+
     fn title(&self, _: &App, _: &Route) -> String {
         "New Chat".into()
     }

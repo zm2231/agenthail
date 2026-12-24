@@ -370,7 +370,7 @@ fn apps_come_from_every_computer_and_open_with_that_computers_own_key() {
     until(&mut rt, "the question", |rt| shown(rt).contains("Add h-a?"));
     press(&mut rt, "pairing-accept");
     until(&mut rt, "both", |rt| live(rt, "h-a") && computers::with(|k| k.get("h-b").is_some()) == Some(true));
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Apps));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::apps()));
     until(&mut rt, "both apps", |rt| shown(rt).contains("Notes on h-a") && shown(rt).contains("Notes on h-b"));
     let page = crate::over::extensions::pages(&rt.state).into_iter().find(|e| e.host_id == "h-b").unwrap();
     assert!(page.url.is_some(), "{page:?}");

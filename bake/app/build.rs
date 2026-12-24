@@ -7,7 +7,27 @@ fn git(args: &[&str]) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// Every page in src/kinds is part of the app for being there.
+fn kinds() {
+    let dir = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("src/kinds");
+    let mut found: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| {
+            let path = e.unwrap().path();
+            let name = path.file_stem()?.to_str()?.to_string();
+            let file = if path.is_dir() { path.join("mod.rs") } else { path };
+            (name != "mod" && !name.starts_with('.') && file.extension().is_some_and(|x| x == "rs") && file.is_file()).then_some((name, file))
+        })
+        .collect();
+    found.sort();
+    let mut out: String = found.iter().map(|(name, file)| format!("#[path = {file:?}]\npub mod {name};\n")).collect();
+    let pages: Vec<String> = found.iter().map(|(name, _)| format!("{name}::KIND")).collect();
+    out += &format!("static KINDS: &[&dyn Kind] = &[{}];\n", pages.join(", "));
+    std::fs::write(std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("kinds.rs"), out).unwrap();
+}
+
 fn main() {
+    kinds();
     for name in ["AGENTHAIL_VERSION", "AGENTHAIL_REVISION", "AGENTHAIL_MODIFIED", "AGENTHAIL_RELEASE"] {
         println!("cargo:rerun-if-env-changed={name}");
     }

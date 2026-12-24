@@ -56,9 +56,9 @@ fn letters(rt: &mut Runtime<App>, words: &str) {
 }
 
 fn shown(rt: &Runtime<App>) -> Vec<Vec<String>> {
-    let name = |t: &agenthail_ui::nav::State| match t.route() {
-        Some(Route::Session { id }) => id.clone(),
-        other => format!("{other:?}"),
+    let name = |t: &agenthail_ui::nav::State| match t.route().and_then(|at| at.session_id()) {
+        Some(id) => id.to_string(),
+        None => format!("{:?}", t.route()),
     };
     let order: Vec<_> = rt.state.chats.layout.panes().into_iter().copied().collect();
     order.into_iter().map(|id| rt.state.chats.get(id).unwrap().nav.tabs().iter().map(name).collect()).collect()
@@ -106,7 +106,7 @@ fn any_page_draws_in_a_pane_and_a_press_in_it_makes_it_the_one_in_use() {
     let mut rt = opened(&dir);
     press(&mut rt, Key::Command('d'), CMD);
     let mut camera = super::steer_now::Camera::new();
-    for route in [Route::Home, Route::project("p1"), crate::over::sessions::route(), Route::Apps, Route::NewSession { project: None }] {
+    for route in [Route::home(), Route::project("p1"), crate::over::sessions::route(), Route::apps(), Route::new_chat(None)] {
         let to = route.clone();
         rt.update(|s, _| {
             chat_pane::within(s, 1, |s| crate::over::nav::go(s, to));
@@ -355,7 +355,7 @@ fn a_new_chat_opens_in_the_pane_its_form_was_in() {
     let dir = Dir::new("split-new-chat");
     let mut rt = two(&dir);
     rt.update(|s, _| {
-        chat_pane::within(s, FIRST, |s| crate::over::nav::go(s, Route::NewSession { project: None }));
+        chat_pane::within(s, FIRST, |s| crate::over::nav::go(s, Route::new_chat(None)));
         crate::ui::new_session::touch_for_test(s);
     });
     settle(&mut rt);
@@ -375,10 +375,10 @@ fn a_second_copy_of_a_finished_form_closes() {
     }
     let dir = Dir::new("split-two-forms");
     let mut rt = opened(&dir);
-    rt.update(|s, _| crate::over::nav::go(s, Route::NewSession { project: None }));
+    rt.update(|s, _| crate::over::nav::go(s, Route::new_chat(None)));
     settle(&mut rt);
     rt.update(|s, _| {
-        splits::open_beside(s, agenthail_ui::nav::Nav::new(Route::NewSession { project: None }), DockEdge::Right);
+        splits::open_beside(s, agenthail_ui::nav::Nav::new(Route::new_chat(None)), DockEdge::Right);
     });
     settle(&mut rt);
     assert_eq!(rt.state.chats.iter().count(), 2);
@@ -554,10 +554,10 @@ fn the_form_that_was_sent_becomes_the_chat_not_a_hidden_copy() {
     }
     let dir = Dir::new("split-hidden-form");
     let mut rt = opened(&dir);
-    rt.update(|s, _| crate::over::nav::go(s, Route::NewSession { project: None }));
+    rt.update(|s, _| crate::over::nav::go(s, Route::new_chat(None)));
     settle(&mut rt);
     rt.update(|s, _| {
-        splits::open_beside(s, agenthail_ui::nav::Nav::new(Route::NewSession { project: None }), DockEdge::Right);
+        splits::open_beside(s, agenthail_ui::nav::Nav::new(Route::new_chat(None)), DockEdge::Right);
     });
     settle(&mut rt);
     rt.update(|s, _| {
@@ -611,11 +611,11 @@ fn splitting_beside_the_new_chat_form_does_not_copy_it() {
     }
     let dir = Dir::new("split-one-form");
     let mut rt = opened(&dir);
-    rt.update(|s, _| crate::over::nav::go(s, Route::NewSession { project: None }));
+    rt.update(|s, _| crate::over::nav::go(s, Route::new_chat(None)));
     settle(&mut rt);
     press(&mut rt, Key::Command('d'), CMD);
-    assert_eq!((rt.state.chats.active(), rt.state.route()), (1, Some(&Route::Home)));
-    assert_eq!(rt.state.chats.get(FIRST).unwrap().nav.route(), Some(&Route::NewSession { project: None }));
+    assert_eq!((rt.state.chats.active(), rt.state.route()), (1, Some(&Route::home())));
+    assert_eq!(rt.state.chats.get(FIRST).unwrap().nav.route(), Some(&Route::new_chat(None)));
 }
 
 #[test]
@@ -647,7 +647,7 @@ fn splitting_takes_the_cursor_from_every_field_of_the_form() {
         let dir = Dir::new("split-form-fields");
         let mut rt = opened(&dir);
         rt.update(|s, _| {
-            crate::over::nav::go(s, Route::NewSession { project: None });
+            crate::over::nav::go(s, Route::new_chat(None));
             crate::ui::new_session::focus_for_test(s, field);
         });
         settle(&mut rt);

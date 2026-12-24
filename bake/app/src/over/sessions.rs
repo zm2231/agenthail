@@ -339,7 +339,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
 }
 
 pub fn route() -> agenthail_ui::nav::Route {
-    agenthail_ui::nav::Route::Sessions { filter: Default::default(), project: None }
+    agenthail_ui::nav::Route::chats()
 }
 
 pub fn show_surface(s: &mut App, surface: &str) {

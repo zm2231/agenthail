@@ -70,7 +70,7 @@ pub fn work_row(s: &App, w: &Work, meter: bool, k: &Kit) -> El {
             .radius(if meter { radius::CONTROL } else { radius::CARD })
             .fill(theme::raised())
             .hover(theme::hover())
-            .on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: open.clone() }))
+            .on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::work(open.clone())))
             .child(ui::fitted(&fit, &title, width, BODY, theme::ink(), lines, k).a11y_hidden())
             .children(second.then(|| {
                 row()

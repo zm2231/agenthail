@@ -55,7 +55,7 @@ pub fn depth(s: &App) -> usize {
 
 pub fn launched(s: &mut App) {
     if form::follows_width() {
-        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::home());
         s.ov.drawer = Drawer { open: false, floor: depth(s) };
     }
 }

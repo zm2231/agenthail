@@ -2,14 +2,21 @@ use super::*;
 
 pub struct Chat;
 
+pub const KIND: &dyn Kind = &Chat;
+
 fn id(at: &Route) -> &str {
-    match at {
-        Route::Session { id } => id,
-        _ => "",
-    }
+    at.session_id().unwrap_or_default()
 }
 
 impl Kind for Chat {
+    fn name(&self) -> &'static str {
+        agenthail_ui::nav::SESSION
+    }
+
+    fn opens(&self, at: &Route) -> bool {
+        at.parts().len() == 1
+    }
+
     fn title(&self, s: &App, at: &Route) -> String {
         crate::ui::tabs::session_title(s, id(at))
     }

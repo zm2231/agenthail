@@ -42,7 +42,7 @@ fn go(rt: &mut Runtime<App>, route: Route) {
 }
 
 fn decisions(key: &str) -> Route {
-    Route::Project { key: key.into(), view: ProjectView::Decisions }
+    Route::project_view(key, ProjectView::Decisions)
 }
 
 #[test]
@@ -54,12 +54,12 @@ fn back_and_forward_walk_every_page_and_a_fresh_move_clears_forward() {
     let mut rt = runtime(app(sessions(&["a", "b"]), &dir), (1440.0, 900.0));
     assert_eq!(arrows(&rt), (false, false), "nothing to go back or forward to yet");
     press(&mut rt, "nav-back");
-    assert_eq!(here(&rt), Some(Route::Home), "a disabled Back does nothing");
+    assert_eq!(here(&rt), Some(Route::home()), "a disabled Back does nothing");
 
     go(&mut rt, Route::session("a"));
     go(&mut rt, Route::project("p1"));
     go(&mut rt, Route::project("p1"));
-    assert_eq!(rt.state.chat().nav.state().back(), [Route::Home, Route::session("a")], "going to the page already shown adds nothing");
+    assert_eq!(rt.state.chat().nav.state().back(), [Route::home(), Route::session("a")], "going to the page already shown adds nothing");
     go(&mut rt, crate::over::sessions::route());
     assert_eq!(arrows(&rt), (true, false));
 
@@ -69,7 +69,7 @@ fn back_and_forward_walk_every_page_and_a_fresh_move_clears_forward() {
     settle(&mut rt);
     assert_eq!(here(&rt), Some(Route::session("a")), "⌘[ goes back");
     mouse(&mut rt, PointerButton::Back);
-    assert_eq!(here(&rt), Some(Route::Home), "the mouse's back button goes back");
+    assert_eq!(here(&rt), Some(Route::home()), "the mouse's back button goes back");
     assert_eq!(arrows(&rt), (false, true));
 
     rt.key(cmd(']'));
@@ -82,7 +82,7 @@ fn back_and_forward_walk_every_page_and_a_fresh_move_clears_forward() {
     assert_eq!(arrows(&rt), (true, false), "a fresh move clears forward");
     press(&mut rt, "nav-forward");
     assert_eq!(here(&rt), Some(Route::session("b")), "a disabled Forward does nothing");
-    assert_eq!(rt.state.chat().nav.state().back(), [Route::Home, Route::session("a"), Route::project("p1")]);
+    assert_eq!(rt.state.chat().nav.state().back(), [Route::home(), Route::session("a"), Route::project("p1")]);
 }
 
 #[test]
@@ -110,7 +110,7 @@ fn back_after_a_new_session_starts_skips_the_form() {
     let dir = Dir::new("nav-new-session");
     let mut rt = runtime(app(sessions(&["a", "b"]), &dir), (1440.0, 900.0));
     go(&mut rt, Route::session("a"));
-    go(&mut rt, Route::NewSession { project: None });
+    go(&mut rt, Route::new_chat(None));
     assert_eq!(arrows(&rt), (true, false));
     assert!(rt.state.new_session.is_some(), "arriving at New Chat opens the form");
     rt.update(|s, _| nav::send(s, Event::Replace(Route::session("b"))));
@@ -131,7 +131,7 @@ fn back_steps_over_a_project_that_is_gone_and_keeps_forward() {
     assert!(matches!(rt.state.chat().nav.state(), State::Gone { .. }), "a project that isn't listed shows as gone");
     assert!(rt.find("nav-gone").is_some());
     go(&mut rt, crate::over::sessions::route());
-    go(&mut rt, Route::Home);
+    go(&mut rt, Route::home());
     press(&mut rt, "nav-back");
     assert_eq!(here(&rt), Some(crate::over::sessions::route()));
     press(&mut rt, "nav-back");
@@ -151,7 +151,7 @@ fn each_tab_keeps_its_own_history() {
     go(&mut rt, Route::session("a"));
     rt.key(cmd('t'));
     settle(&mut rt);
-    assert_eq!((rt.state.chat().nav.tabs().len(), here(&rt)), (2, Some(Route::Home)), "⌘T opens a tab on Now");
+    assert_eq!((rt.state.chat().nav.tabs().len(), here(&rt)), (2, Some(Route::home())), "⌘T opens a tab on Now");
     assert_eq!(arrows(&rt), (false, false), "a new tab starts with no history");
     go(&mut rt, Route::project("p1"));
     go(&mut rt, Route::session("b"));
@@ -159,7 +159,7 @@ fn each_tab_keeps_its_own_history() {
     settle(&mut rt);
     assert_eq!(here(&rt), Some(Route::session("a")));
     press(&mut rt, "nav-back");
-    assert_eq!(here(&rt), Some(Route::Home), "the first tab walks back through its own pages");
+    assert_eq!(here(&rt), Some(Route::home()), "the first tab walks back through its own pages");
     rt.update(|s, _| nav::send(s, Event::ActivateTab(1)));
     settle(&mut rt);
     press(&mut rt, "nav-back");
@@ -230,8 +230,8 @@ fn a_work_page_still_loading_keeps_the_arrows() {
     }
     let dir = Dir::new("nav-work-loading");
     let mut rt = runtime(app(sessions(&["a"]), &dir), (1440.0, 900.0));
-    go(&mut rt, Route::Work { key: crate::over::WorkKey::new("project:p1", "p1-W404") });
+    go(&mut rt, Route::work(crate::over::WorkKey::new("project:p1", "p1-W404")));
     assert!(rt.find("nav-back").is_some() && rt.find("sidebar-toggle").is_some(), "the page not read yet keeps the toolbar");
     press(&mut rt, "nav-back");
-    assert_eq!(here(&rt), Some(Route::Home));
+    assert_eq!(here(&rt), Some(Route::home()));
 }

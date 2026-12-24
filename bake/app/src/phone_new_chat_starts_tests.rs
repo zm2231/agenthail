@@ -2,7 +2,6 @@ use std::collections::VecDeque;
 use std::io::{BufRead, Read, Write};
 use std::sync::{Arc, Mutex};
 
-use agenthail_ui::nav::Route;
 use rune::{Key, KeyEvent};
 
 use super::new_chat::{Form, keyboard_up, on, read, tap};
@@ -494,7 +493,7 @@ fn see_chats_and_back_keep_an_unconfirmed_draft() {
     tap(&mut rt, "new-session-start");
     until(&mut rt, "it can't tell", |rt| there(rt, "new-session-chats"));
     tap(&mut rt, "new-session-chats");
-    assert!(matches!(rt.state.route(), Some(Route::Sessions { .. })));
+    assert!(rt.state.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS)));
     from_project(&mut rt, "", "/work/customer-portal");
     assert_eq!(message(&rt), "Fix the build");
     assert!(there(&rt, "new-session-check"), "what happened to the first one is shown before anything else");
@@ -545,7 +544,7 @@ fn discarding_asks_before_words_are_lost() {
     tap(&mut rt, "new-session-more");
     tap(&mut rt, "new-session-discard");
     tap(&mut rt, "new-session-discard-ask-act");
-    assert!(rt.state.new_session.is_none() && !matches!(rt.state.route(), Some(Route::NewSession { .. })));
+    assert!(rt.state.new_session.is_none() && !rt.state.route().is_some_and(|r| r.is(agenthail_ui::nav::NEW)));
 }
 
 #[test]

@@ -232,7 +232,7 @@ pub fn enter(s: &mut App, w: Id) {
         return;
     }
     keep_drafts(s);
-    let mut next = s.windows.stash.remove(&w).unwrap_or_else(|| Local::blank(w, Nav::new(Route::Home)));
+    let mut next = s.windows.stash.remove(&w).unwrap_or_else(|| Local::blank(w, Nav::new(Route::home())));
     swap_in(s, &mut next);
     let left = s.windows.current;
     s.windows.stash.insert(left, next);

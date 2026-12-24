@@ -496,7 +496,7 @@ fn init() -> App {
         over::nav::send(&mut app, agenthail_ui::nav::Event::ProjectRow(project));
     }
     if let Some(project) = arg("--decisions") {
-        over::nav::go(&mut app, agenthail_ui::nav::Route::Project { key: project, view: agenthail_ui::nav::ProjectView::Decisions });
+        over::nav::go(&mut app, agenthail_ui::nav::Route::project_view(project, agenthail_ui::nav::ProjectView::Decisions));
     }
     if let Some(id) = arg("--select") {
         over::nav::go(&mut app, agenthail_ui::nav::Route::session(id));
@@ -705,7 +705,7 @@ fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) -> bool {
 }
 
 fn lead_requests_changed(s: &mut App, touched: Option<&[String]>) {
-    let Some(lead) = over::composer_target(s).filter(|_| matches!(s.route(), Some(agenthail_ui::nav::Route::Project { .. }))) else { return };
+    let Some(lead) = over::composer_target(s).filter(|_| s.route().is_some_and(|r| r.is(agenthail_ui::nav::PROJECT))) else { return };
     if touched.is_none_or(|t| t.iter().any(|id| feed::composer::current(&s.rekeyed, id) == lead)) {
         fetch_requests(s, &lead);
     }

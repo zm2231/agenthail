@@ -24,7 +24,7 @@ fn one_changed_need_on_a_home_with_a_hundred_needs() {
     let all: Vec<Session> = (0..ROWS).map(|i| session(&format!("s{i}"), (i % 60) as u64, json!({"name": format!("Session {i}"), "status": if i % 10 == 0 { "busy" } else { "idle" }}))).collect();
     let mut rt = runtime(app(all, &dir), (1440.0, 900.0));
     rt.update(|s, _| {
-        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::home());
         s.ov.needs = (0..ROWS).map(need).collect();
     });
     for _ in 0..10 {

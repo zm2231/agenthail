@@ -10,19 +10,19 @@ const KEYBOARD: f32 = 340.0;
 
 fn pages() -> Vec<(&'static str, &'static str, Route)> {
     vec![
-        ("home", "home-page", Route::Home),
+        ("home", "home-page", Route::home()),
         ("project", "board", Route::project("p1")),
-        ("decisions", "decisions-page", Route::Project { key: "p1".into(), view: ProjectView::Decisions }),
-        ("work", "lanes", Route::Project { key: "p1".into(), view: ProjectView::Work }),
-        ("chats", "sessions", Route::Sessions { filter: Default::default(), project: None }),
-        ("apps", "extensions", Route::Apps),
-        ("new-chat", "new-session", Route::NewSession { project: None }),
+        ("decisions", "decisions-page", Route::project_view("p1", ProjectView::Decisions)),
+        ("work", "lanes", Route::project_view("p1", ProjectView::Work)),
+        ("chats", "sessions", Route::chats()),
+        ("apps", "extensions", Route::apps()),
+        ("new-chat", "new-session", Route::new_chat(None)),
         ("chat", "transcript-a", Route::session("a")),
     ]
 }
 
 fn go(rt: &mut Runtime<App>, route: Route) {
-    if let Route::NewSession { .. } = route {
+    if route.is(agenthail_ui::nav::NEW) {
         rt.update(|s, tx| crate::ui::new_session::open(s, Default::default(), tx));
     } else {
         rt.update(move |s, _| nav::go(s, route));
@@ -82,7 +82,7 @@ fn shoot_pages(test: &str, screen: Screen) {
             let mut rt = with_a_panel(&dir, screen, dark, tab);
             shots.take(&mut rt, screen.size(), &format!("frame-panel-{name}-{}-{look}", screen.name()));
         }
-        let mut rt = at(&dir, screen, Data::Busy, dark, Route::Home);
+        let mut rt = at(&dir, screen, Data::Busy, dark, Route::home());
         rt.update(|s, _| s.ov.drawer.open = true);
         frames(&mut rt);
         shots.take(&mut rt, screen.size(), &format!("frame-sidebar-{}-{look}", screen.name()));
@@ -201,7 +201,7 @@ fn shot_connection() {
                 shots.take(&mut rt, screen.size(), &format!("link-first-open{size}-{}-{look}", screen.name()));
                 let mut rt = kept_from_before(&dir, screen, dark);
                 shots.take(&mut rt, screen.size(), &format!("link-older-data-connecting{size}-{}-{look}", screen.name()));
-                let mut rt = at(&dir, screen, Data::Busy, dark, Route::Home);
+                let mut rt = at(&dir, screen, Data::Busy, dark, Route::home());
                 cut_off(&mut rt, true, away());
                 let again = rt.presented("connect-retry").unwrap().0;
                 tap(&mut rt, again);
@@ -214,13 +214,13 @@ fn shot_connection() {
                 frames(&mut rt);
                 shots.take(&mut rt, screen.size(), &format!("link-several-page{size}-{}-{look}", screen.name()));
                 for (name, answers) in [("moved", false), ("back", true)] {
-                    let mut rt = at(&dir, screen, Data::Busy, dark, Route::Home);
+                    let mut rt = at(&dir, screen, Data::Busy, dark, Route::home());
                     moved(&mut rt, answers);
                     shots.take(&mut rt, screen.size(), &format!("link-{name}{size}-{}-{look}", screen.name()));
                 }
                 paired_with(Some("Studio"));
                 for (name, data, why) in &states {
-                    let mut rt = at(&dir, screen, Data::Busy, dark, Route::Home);
+                    let mut rt = at(&dir, screen, Data::Busy, dark, Route::home());
                     cut_off(&mut rt, *data, why.clone());
                     shots.take(&mut rt, screen.size(), &format!("link-{name}{size}-{}-{look}", screen.name()));
                 }
@@ -238,12 +238,12 @@ fn shot_pairing() {
             for (size, scale) in TEXTS {
                 crate::look::hold_text_scale(Some(scale));
                 paired_with(None);
-                let mut rt = at(&dir, screen, Data::Busy, dark, Route::Home);
+                let mut rt = at(&dir, screen, Data::Busy, dark, Route::home());
                 shots.take(&mut rt, screen.size(), &format!("pairing-first{size}-{}-{look}", screen.name()));
                 rt.update(|s, _| crate::pairing::offered(s, "agenthail://pair?endpoint=https%3A%2F%2Fstudio.example.ts.net&secret=not-a-real-pairing-code&host=h1&name=Studio"));
                 shots.take(&mut rt, screen.size(), &format!("pairing-confirm{size}-{}-{look}", screen.name()));
                 paired_with(Some("Studio"));
-                let mut rt = at(&dir, screen, Data::Busy, dark, Route::Home);
+                let mut rt = at(&dir, screen, Data::Busy, dark, Route::home());
                 rt.update(|s, _| {
                     let studio = feed::computers::current().unwrap();
                     crate::pairing::take(s, crate::pairing::Done::Checked(vec![(studio, feed::computers::Standing::Removed)]));
@@ -315,7 +315,7 @@ fn shot_ended() {
     let dir = Dir::new("shot-ended");
     for (look, dark) in LOOKS {
         for screen in SHAPES {
-            let mut rt = at(&dir, screen, Data::Busy, dark, Route::Home);
+            let mut rt = at(&dir, screen, Data::Busy, dark, Route::home());
             let row: Session = serde_json::from_value(json!({"id": "old", "surface": "claude", "name": "Release notes", "status": "idle", "archived": true})).unwrap();
             let exchange = |i: usize| feed::gone::Exchange { from: "You".into(), user: format!("Question {i}: check the release notes and say which of them still need a picture"), assistant: "Three of them do. The rest already have one from the last release, taken on the folded cover and on the open phone.".into() };
             let gone = feed::gone::Gone { row: row.clone(), why: feed::gone::Why::Archived, fix: Some(feed::gone::Fix::Unarchive), exchanges: (0..12).map(exchange).collect(), read_error: None, history: Default::default(), incomplete: false };
@@ -359,7 +359,7 @@ fn three_computers() {
 
 fn kept_from_before(dir: &Dir, screen: Screen, dark: bool) -> Runtime<App> {
     let mut rt = opened_from(dir, screen.size(), |rt| screen.shape(rt), Data::Busy, dark, true);
-    go(&mut rt, Route::Home);
+    go(&mut rt, Route::home());
     rt.update(|s, _| s.fixtures = None);
     polled(&mut rt);
     rt
@@ -371,7 +371,7 @@ fn sidebar_at(dir: &Dir, screen: Screen, scale: f32) -> Runtime<App> {
 
 fn sidebar_at_in(dir: &Dir, screen: Screen, scale: f32, dark: bool) -> Runtime<App> {
     crate::look::hold_text_scale(Some(scale));
-    let mut rt = at(dir, screen, Data::Busy, dark, Route::Home);
+    let mut rt = at(dir, screen, Data::Busy, dark, Route::home());
     rt.update(move |s, _| {
         crate::shell::go::toggle(s, "p1", false);
         s.ov.drawer.open = screen != Screen::Sideways;
@@ -416,7 +416,7 @@ fn every_project_and_chat_in_the_sidebar_has_a_button_for_its_actions_that_never
                 for at in [b.rect[0] + 2.0, b.rect[0] + b.rect[2] - 2.0] {
                     tap(&mut rt, [at, b.rect[1], 0.0, b.rect[3]]);
                     assert!(rt.presented(menu).is_some(), "{when}: {key} opens {menu} from {at}");
-                    assert_eq!(rt.state.route(), Some(&Route::Home), "{when}: {key} left the page alone");
+                    assert_eq!(rt.state.route(), Some(&Route::home()), "{when}: {key} left the page alone");
                     rt.key(rune::KeyEvent { key: rune::Key::Escape, mods: rune::Mods::default() });
                     frames(&mut rt);
                 }
@@ -496,7 +496,7 @@ fn a_page_with_nothing_to_go_back_to_offers_the_sidebar_and_no_arrow() {
         assert_eq!(sidebar(&rt), screen == Screen::Upright, "{}", screen.name());
         let back = rt.presented(arrow).unwrap().0;
         tap(&mut rt, back);
-        assert_eq!(rt.state.route(), Some(&Route::Home), "{}", screen.name());
+        assert_eq!(rt.state.route(), Some(&Route::home()), "{}", screen.name());
     }
 }
 
@@ -660,7 +660,7 @@ fn the_connection_line_sits_under_the_page_bar_and_keeps_its_words_and_button_wh
         for screen in SHAPES {
             for (_, scale) in TEXTS {
                 crate::look::hold_text_scale(Some(scale));
-                let mut rt = at(&dir, screen, Data::Busy, false, Route::Home);
+                let mut rt = at(&dir, screen, Data::Busy, false, Route::home());
                 cut_off(&mut rt, true, away());
                 let when = format!("{name}, {} at {scale}", screen.name());
                 let (link, body) = (rt.presented("page-link").unwrap_or_else(|| panic!("{when}: the line shows")).0, rt.presented("page-body").unwrap().0);
@@ -693,7 +693,7 @@ fn the_way_back_to_a_computer_is_whole_on_every_shape() {
     for screen in SHAPES {
         for (_, scale) in TEXTS {
             crate::look::hold_text_scale(Some(scale));
-            let mut rt = at(&dir, screen, Data::Busy, false, Route::Home);
+            let mut rt = at(&dir, screen, Data::Busy, false, Route::home());
             moved(&mut rt, true);
             let when = format!("{} at {scale}", screen.name());
             let (link, words, button) = (rt.presented("page-link").unwrap().0, rt.presented("connect-line").unwrap().0, rt.presented("connect-switch").unwrap().0);
@@ -715,7 +715,7 @@ fn nothing_a_page_starts_with_is_behind_the_connection_line() {
     for screen in SHAPES {
         for (_, scale) in TEXTS {
             crate::look::hold_text_scale(Some(scale));
-            let mut rt = at(&dir, screen, Data::Busy, false, Route::Home);
+            let mut rt = at(&dir, screen, Data::Busy, false, Route::home());
             cut_off(&mut rt, true, away());
             for (page, list, route) in pages() {
                 go(&mut rt, route);
@@ -775,7 +775,7 @@ fn everything_on_the_pairing_page_can_be_scrolled_into_view() {
         for (_, scale) in TEXTS {
             crate::look::hold_text_scale(Some(scale));
             paired_with(None);
-            let mut rt = at(&dir, screen, Data::Busy, false, Route::Home);
+            let mut rt = at(&dir, screen, Data::Busy, false, Route::home());
             let when = format!("{} at {scale}", screen.name());
             let title = rt.elements().into_iter().find(|e| e.text.as_deref() == Some("Connect to your computer")).unwrap_or_else(|| panic!("{when}: the page has its title")).rect;
             assert!(title[1] >= form::clock_bottom(), "{when}: {title:?} starts below the clock");
@@ -805,7 +805,7 @@ fn rows(rt: &Runtime<App>, list: &str) -> Vec<(String, String, [f32; 4])> {
 
 fn lists(dir: &Dir) -> Vec<(&'static str, Runtime<App>)> {
     let mut all: Vec<_> = pages().into_iter().filter(|p| p.0 != "chat").map(|(_, list, route)| (list, at(dir, Screen::Cover, Data::Busy, false, route))).collect();
-    let mut sidebar = at(dir, Screen::Cover, Data::Busy, false, Route::Home);
+    let mut sidebar = at(dir, Screen::Cover, Data::Busy, false, Route::home());
     sidebar.update(|s, _| s.ov.drawer.open = true);
     frames(&mut sidebar);
     all.push(("sidebar-scroll", sidebar));
@@ -876,7 +876,7 @@ fn a_field_being_typed_in_stays_above_the_keyboard_and_below_the_clock_on_every_
     form::follow_width();
     let dir = Dir::new("frame-typing");
     for (screen, keyboard) in [(Screen::Cover, 300.0), (Screen::Cover, KEYBOARD), (Screen::Cover, 400.0), (Screen::Phone, 335.0), (Screen::Upright, 380.0), (Screen::Sideways, 335.0)] {
-        let mut rt = at(&dir, screen, Data::Busy, false, Route::NewSession { project: None });
+        let mut rt = at(&dir, screen, Data::Busy, false, Route::new_chat(None));
         rt.set_keyboard_inset(keyboard);
         shown(&mut rt);
         for lines in [1, 30] {
@@ -909,7 +909,7 @@ fn a_page_scrolled_away_from_the_field_being_typed_in_stays_there_until_the_next
     form::follow_width();
     let dir = Dir::new("frame-scrolled-away");
     for screen in [Screen::Cover, Screen::Phone, Screen::Sideways] {
-        let mut rt = at(&dir, screen, Data::Busy, false, Route::NewSession { project: None });
+        let mut rt = at(&dir, screen, Data::Busy, false, Route::new_chat(None));
         rt.set_keyboard_inset(KEYBOARD.min(screen.size().1 / 2.0));
         rt.update(|_, tx| tx.focus("new-session-message", false));
         shown(&mut rt);
@@ -944,7 +944,7 @@ fn what_a_page_scrolls_to_on_purpose_lands_below_the_clock() {
     }
     form::follow_width();
     let dir = Dir::new("frame-landing");
-    let mut rt = at(&dir, Screen::Cover, Data::Busy, false, Route::Project { key: "p1".into(), view: ProjectView::Work });
+    let mut rt = at(&dir, Screen::Cover, Data::Busy, false, Route::project_view("p1", ProjectView::Work));
     rt.update(|s, _| {
         s.ov.lanes.insert("p1".into(), Some(2));
     });
@@ -973,7 +973,7 @@ fn folding_part_way_down_a_page_keeps_the_same_row_at_its_top() {
     let dir = Dir::new("frame-fold");
     for (list, view) in [("lanes", ProjectView::Work), ("board", ProjectView::Overview)] {
         for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright), (Screen::Phone, Screen::Cover)] {
-            let mut rt = at(&dir, from, Data::Busy, false, Route::Project { key: "p1".into(), view: view.clone() });
+            let mut rt = at(&dir, from, Data::Busy, false, Route::project_view("p1", view.clone()));
             let top = |rt: &Runtime<App>, row: &str| rows(rt, list).into_iter().find(|r| r.0 == row).map(|r| r.2[1] - rt.presented(list).unwrap().0[1]);
             rt.update(move |_, tx| tx.scroll_to_y(list, 420.0));
             frames(&mut rt);
@@ -996,7 +996,7 @@ fn a_tap_beside_the_clock_reaches_nothing_and_a_drag_there_scrolls_the_page() {
     }
     form::follow_width();
     let dir = Dir::new("frame-tap");
-    let mut rt = at(&dir, Screen::Cover, Data::Busy, false, Route::Project { key: "p1".into(), view: ProjectView::Work });
+    let mut rt = at(&dir, Screen::Cover, Data::Busy, false, Route::project_view("p1", ProjectView::Work));
     let row = |rt: &Runtime<App>| rows(rt, "lanes").into_iter().map(|r| r.2).find(|r| r[0] + r[2] > CLOCK_LEFT + 20.0 && r[1] > 60.0 && r[1] + r[3] < form::clock_bottom());
     let mut under = None;
     for y in (0..1200).step_by(20) {
@@ -1018,7 +1018,7 @@ fn a_tap_beside_the_clock_reaches_nothing_and_a_drag_there_scrolls_the_page() {
     rt.touch(4, rune::TouchPhase::Ended, 100.0, y, 2.05);
     frames(&mut rt);
     assert_ne!(rt.state.route().cloned(), route, "the part of the row in sight opens it");
-    go(&mut rt, Route::Project { key: "p1".into(), view: ProjectView::Work });
+    go(&mut rt, Route::project_view("p1", ProjectView::Work));
     let was = rt.scroll_offset_f64("lanes").unwrap().1;
     rt.touch(5, rune::TouchPhase::Started, x, 150.0, 3.0);
     for i in 1..=10 {

@@ -253,7 +253,7 @@ fn decisions(s: &App, key: &str, band: Option<f32>, k: &Kit, main_kit: &Kit) -> 
     if capped.hidden > 0 {
         let label = if s.ov.needs_in(key).is_some() { format!("All {total} decisions →") } else { "All decisions →".to_string() };
         let key = key.to_string();
-        c = c.child(parts::text_button(&label, "decisions-all".into(), k).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Project { key: key.clone(), view: agenthail_ui::nav::ProjectView::Decisions })));
+        c = c.child(parts::text_button(&label, "decisions-all".into(), k).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::project_view(key.clone(), agenthail_ui::nav::ProjectView::Decisions))));
     }
     Some(c)
 }

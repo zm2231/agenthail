@@ -57,7 +57,7 @@ impl Seen {
     }
 
     fn agrees(&mut self, count: Option<usize>, what: &str) {
-        self.go(agenthail_ui::nav::Route::Home);
+        self.go(agenthail_ui::nav::Route::home());
         assert_eq!(crate::over::needs_count(&self.rt.state), count, "{what}: the badge and the menu bar");
         assert!(self.says("Your move") || count == Some(0), "{what}: the heading");
         let heading = self.rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("home-move-count")).and_then(|e| e.text);
@@ -67,7 +67,7 @@ impl Seen {
         assert_eq!(counts(self), said.clone().into_iter().collect::<Vec<_>>(), "{what}: the sentence");
         self.go(agenthail_ui::nav::Route::session("quiet"));
         assert_eq!(counts(self), said.into_iter().collect::<Vec<_>>(), "{what}: the toolbar");
-        self.go(agenthail_ui::nav::Route::Home);
+        self.go(agenthail_ui::nav::Route::home());
     }
 }
 
@@ -140,7 +140,7 @@ fn a_decision_without_a_chat_is_counted_and_reached() {
     seen.agrees(Some(1), "parked work no chat holds");
     seen.go(agenthail_ui::nav::Route::session("quiet"));
     seen.rt.update(|s, tx| crate::over::next_need(s, tx));
-    assert_eq!(seen.rt.state.route(), Some(&agenthail_ui::nav::Route::Home));
+    assert_eq!(seen.rt.state.route(), Some(&agenthail_ui::nav::Route::home()));
 }
 
 #[test]

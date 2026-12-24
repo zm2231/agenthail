@@ -161,7 +161,7 @@ fn item_open(dir: &Dir, screen: Screen, dark: bool, which: Item) -> Runtime<App>
 
 fn item_at(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>), dark: bool, which: Item) -> Runtime<App> {
     let mut rt = started(dir, size, shape, dark, which, Some(listed(which, 8)));
-    rt.update(|s, _| crate::over::nav::go(s, Route::Work { key: WorkKey::new(LEDGER, REVIEW) }));
+    rt.update(|s, _| crate::over::nav::go(s, Route::work(WorkKey::new(LEDGER, REVIEW))));
     frames(&mut rt);
     rt
 }
@@ -170,7 +170,7 @@ fn page_open(dir: &Dir, size: (f32, f32), shape: impl FnOnce(&mut Runtime<App>),
     let mut rt = started(dir, size, shape, dark, Item::Review, work);
     rt.update(move |s, _| crate::over::lanes::open(s, "p1", lane));
     frames(&mut rt);
-    assert!(matches!(rt.state.route(), Some(Route::Project { view: ProjectView::Work, .. })));
+    assert!(rt.state.route().and_then(|at| at.view()) == Some(ProjectView::Work));
     rt
 }
 
@@ -208,7 +208,7 @@ fn unread_item(dir: &Dir, screen: Screen, dark: bool, found: bool) -> (Runtime<A
         None => not_found(),
     };
     rt.update(move |s, _| s.hosts.connected(client));
-    rt.update(|s, _| crate::over::nav::go(s, Route::Work { key: WorkKey::new(LEDGER, "p1-W404") }));
+    rt.update(|s, _| crate::over::nav::go(s, Route::work(WorkKey::new(LEDGER, "p1-W404"))));
     for _ in 0..60 {
         std::thread::sleep(std::time::Duration::from_millis(5));
         rt.frame(DT);

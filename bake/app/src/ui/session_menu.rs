@@ -502,7 +502,7 @@ fn leave_archived(s: &mut App, id: &str) {
     let order: Vec<String> = order.iter().map(|x| feed::composer::current(&s.rekeyed, x).to_string()).collect();
     let shown = super::window::shown_sessions(s);
     let next = feed::gone::next_after(&order, &now, |x| !shown.iter().any(|id| id == x) && session(s, x).is_some_and(|x| !x.archived));
-    let to = next.map_or(agenthail_ui::nav::Route::Home, agenthail_ui::nav::Route::session);
+    let to = next.map_or(agenthail_ui::nav::Route::home(), agenthail_ui::nav::Route::session);
     super::chat_pane::each_showing(s, &now, |s| crate::over::nav::go_here(s, to.clone()));
 }
 

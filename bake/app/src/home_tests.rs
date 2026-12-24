@@ -112,7 +112,7 @@ fn opened_with(dir: &Dir, size: (f32, f32), dark: bool, ov: Overview, decisions:
     };
     let mut rt = rune::App::new(spec).init(move || app).headless_runtime(size, Env { system_dark: dark, scale: 1.0 });
     rt.frame(DT);
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::home()));
     rt.settle_all();
     for _ in 0..4 {
         rt.frame(DT);
@@ -271,7 +271,7 @@ fn the_working_count_opens_the_working_chats() {
     let mut rt = opened(&dir, SIZE, true, busy());
     assert!(says(&rt, "4 working"));
     press(&mut rt, "home-count-working");
-    assert!(matches!(rt.state.route(), Some(agenthail_ui::nav::Route::Sessions { .. })), "the count opens the chat list");
+    assert!(rt.state.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS)), "the count opens the chat list");
     assert_eq!(rt.state.ov.list.status.as_deref(), Some("working"), "filtered to the working ones");
 }
 
@@ -311,7 +311,7 @@ fn a_digest_line_on_a_project_row_opens_what_it_names() {
         .and_then(|e| e.key)
         .unwrap_or_else(|| panic!("p1's digest names what shipped as a link: {:?}", texts(&rt)));
     press(&mut rt, &link);
-    assert!(matches!(rt.state.route(), Some(agenthail_ui::nav::Route::Work { key }) if key.id == "W1"), "the line opens the item it names, not the project: {:?}", rt.state.route());
+    assert!(rt.state.route().and_then(|at| at.work_key()).is_some_and(|key| key.id == "W1"), "the line opens the item it names, not the project: {:?}", rt.state.route());
 }
 
 #[test]
@@ -345,7 +345,7 @@ fn a_chat_stopped_by_an_api_error_shows_a_plain_reason_with_the_full_text_on_hov
         let mut sessions = crew();
         sessions.push(stopped.clone());
         let mut rt = opened(&dir, SIZE, true, Scene { sessions, decisions: Some(decisions), ..busy() });
-        rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
+        rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::home()));
         rt.settle_all();
         rt.frame(DT);
         let shown = rt.elements().into_iter().filter(|e| !e.exiting).collect::<Vec<_>>();

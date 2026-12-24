@@ -284,7 +284,7 @@ pub fn poll(s: &mut App) -> bool {
         take(s, read, request, got);
         changed |= loading || shown(&s.ov.list) != before;
     }
-    let visible = matches!(s.route(), Some(agenthail_ui::nav::Route::Sessions { .. }));
+    let visible = s.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS));
     s.ov.list.visible = visible;
     if !visible || s.hosts.client().is_none() {
         return changed;

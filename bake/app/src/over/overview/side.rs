@@ -50,7 +50,7 @@ fn held(s: &App, p: &Project, lead: &str, k: &Kit) -> Option<El> {
                 .py(space::S4)
                 .radius(radius::CONTROL)
                 .hover(theme::hover())
-                .on_press(move |s: &mut App| go(s, Route::Work { key: key.clone() }))
+                .on_press(move |s: &mut App| go(s, Route::work(key.clone())))
                 .child(parts::words(crate::over::plain(&w.text), META, theme::ink(), k).truncate().grow(1.0).min_w(0.0))
                 .child(parts::words(crate::over::ui::mini_shown(w).1, CAPTION, theme::ink3(), k)),
         );

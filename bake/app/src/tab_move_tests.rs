@@ -31,7 +31,7 @@ fn opened(dir: &Dir) -> Runtime<App> {
         for id in ["b", "c"] {
             crate::over::nav::send(s, Event::NewTab(Route::session(id)));
         }
-        crate::over::nav::send(s, Event::NewTab(Route::NewSession { project: None }));
+        crate::over::nav::send(s, Event::NewTab(Route::new_chat(None)));
         let first = s.chat().nav.ids()[0];
         crate::ui::tabs::close(s, first);
     });
@@ -50,7 +50,7 @@ fn deliver(rt: &mut Runtime<App>, steps: Vec<Bg>) {
 }
 
 fn form() -> Route {
-    Route::NewSession { project: None }
+    Route::new_chat(None)
 }
 
 #[test]

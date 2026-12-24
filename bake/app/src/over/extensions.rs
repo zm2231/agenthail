@@ -88,7 +88,7 @@ fn host_key(host: &Host) -> String {
 }
 
 fn shown(s: &App) -> bool {
-    s.panel.adding || s.chats.iter().filter_map(|p| p.nav.route()).any(|r| matches!(r, agenthail_ui::nav::Route::Apps) || r.page().is_some())
+    s.panel.adding || s.chats.iter().filter_map(|p| p.nav.route()).any(|r| r.is(agenthail_ui::nav::APPS) || r.page().is_some())
 }
 
 fn wanted(s: &App, host: &Host) -> bool {
@@ -303,7 +303,7 @@ pub fn slots(s: &App) -> Option<std::collections::HashSet<agenthail_ui::nav::Slo
 }
 
 pub fn current_entry(s: &App) -> Option<Entry> {
-    let id = &crate::over::nav::entry_of(s.route().and_then(agenthail_ui::nav::Route::page)?);
+    let id = &crate::over::nav::entry_of(&s.route().and_then(|at| at.page())?);
     find(s, id)
 }
 
@@ -406,7 +406,7 @@ pub fn open(s: &mut App, entry: &Entry) {
             crate::over::nav::open_page(s, &id);
             let Some(url) = &entry.url else { return };
             crate::ui::chat_pane::each(s, |s| {
-                if s.route().and_then(agenthail_ui::nav::Route::page).is_some_and(|slot| crate::over::nav::entry_of(slot) == id)
+                if s.route().and_then(|at| at.page()).is_some_and(|slot| crate::over::nav::entry_of(&slot) == id)
                     && let Some(web) = s.chat_mut().web.of(&entry.host_id)
                 {
                     web.retry(url);

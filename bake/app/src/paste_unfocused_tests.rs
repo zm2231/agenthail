@@ -83,7 +83,7 @@ fn a_paste_with_nothing_focused_off_a_session_page_does_nothing() {
     let dir = Dir::new("paste-unfocused-now");
     let a = session("a", 0, json!({"capabilities": {"send": true, "attach": true}}));
     let mut rt = runtime(app(vec![a], &dir), (1440.0, 900.0));
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::home()));
     settle(&mut rt);
     rt.paste_content(rune::ClipboardContent::new("short words"));
     settle(&mut rt);

@@ -41,7 +41,7 @@ fn a_click_moves_the_active_tab_and_adds_none() {
     go(&mut s, Route::session("b"));
     go(&mut s, Route::project("p1"));
     assert_eq!(routes(&s), [Route::project("p1")]);
-    assert_eq!(s.chat().nav.state().back(), [Route::Home, Route::session("a"), Route::session("b")]);
+    assert_eq!(s.chat().nav.state().back(), [Route::home(), Route::session("a"), Route::session("b")]);
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn a_click_on_what_another_tab_shows_switches_to_that_tab() {
     tabs_of(&mut s, &["a", "b"]);
     go(&mut s, Route::session("a"));
     assert_eq!((routes(&s), s.chat().nav.active()), (sessions(&["a", "b"]), 0));
-    assert_eq!(s.chat().nav.state().back(), [Route::Home], "switching tabs adds nothing to the tab's history");
+    assert_eq!(s.chat().nav.state().back(), [Route::home()], "switching tabs adds nothing to the tab's history");
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn closing_the_shown_tab_shows_its_neighbour_and_the_last_one_leaves_now() {
     close(&mut s, tab);
     assert_eq!(s.selected(), Some("c"), "closing a tab that isn't shown leaves the chat shown");
     close_active(&mut s);
-    assert_eq!(routes(&s), [Route::Home]);
+    assert_eq!(routes(&s), [Route::home()]);
     assert!(!closes_tab(&s), "the last Now tab is the window, so ⌘W closes the window");
 }
 
@@ -123,12 +123,12 @@ fn every_kind_of_tab_saves_and_loads_without_its_history() {
     let mut s = app();
     let slot = SlotId { host: "local".into(), ext: "atlas".into(), name: "mount/map".into() };
     let all = vec![
-        Route::Home,
-        Route::Project { key: "repo:github.com/acme/site".into(), view: ProjectView::Decisions },
-        Route::Work { key: crate::over::WorkKey::new("project:p1", "p1-W4") },
+        Route::home(),
+        Route::project_view("repo:github.com/acme/site", ProjectView::Decisions),
+        Route::work(crate::over::WorkKey::new("project:p1", "p1-W4")),
         crate::over::sessions::route(),
-        Route::Page { slot },
-        Route::NewSession { project: None },
+        Route::app_page(slot),
+        Route::new_chat(None),
         Route::session("hb::s1"),
     ];
     go(&mut s, all[0].clone());

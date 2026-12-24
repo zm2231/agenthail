@@ -373,7 +373,7 @@ fn also_held(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
                 .py(space::S4)
                 .radius(radius::CONTROL)
                 .hover(theme::hover())
-                .on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: open.clone() }))
+                .on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::work(open.clone())))
                 .child(text(plain(&o.text)).font(k.text(BODY)).color(theme::ink()).truncate().grow(1.0).min_w(0.0))
                 .child(text(ui::mini_shown(o).1).font(k.text(META)).color(theme::ink3())),
         );

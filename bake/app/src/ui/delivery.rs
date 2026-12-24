@@ -118,7 +118,7 @@ pub fn answer(s: &mut App, session: &str, ask: &str) {
     let decision = s.ov.inbox.inbox.as_ref().and_then(|i| i.decisions.iter().find(|d| d.requests.iter().any(|r| r.id == ask))).map(|d| d.id());
     match decision {
         Some(id) => {
-            crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+            crate::over::nav::go(s, agenthail_ui::nav::Route::home());
             s.ov.inbox.open = Some(id);
         }
         None => crate::over::nav::go(s, agenthail_ui::nav::Route::session(session)),

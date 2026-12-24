@@ -236,7 +236,7 @@ fn failed_view(message: &str, k: &Kit) -> El {
         .gap(12.0)
         .px(agenthail_ui::form::gutter(24.0))
         .child(text(message.to_string()).font(k.text(BODY_STRONG)).color(ink2()).wrap())
-        .child(Button::new("Go to Home").variant(ButtonVariant::Ghost).build(k).key("gone-now").on_press(|s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Home)))
+        .child(Button::new("Go to Home").variant(ButtonVariant::Ghost).build(k).key("gone-now").on_press(|s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::home())))
         .child(el().h(80.0))
 }
 

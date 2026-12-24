@@ -107,7 +107,7 @@ fn close(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn close_window(s: &mut App, tx: &mut Tx) {
-    if matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. })) && s.new_session.is_some() {
+    if s.route().is_some_and(|r| r.is(agenthail_ui::nav::NEW)) && s.new_session.is_some() {
         super::new_session::cancel(s);
     } else {
         tx.close_window();
@@ -180,7 +180,7 @@ pub fn run(s: &mut App, act: Act, tx: &mut Tx) {
         Act::TextBigger => super::text_size::step(s, Some(1)),
         Act::TextSmaller => super::text_size::step(s, Some(-1)),
         Act::TextActual => super::text_size::step(s, None),
-        Act::NewTab if super::tabs::strip_on(s) => over::nav::send(s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::Home)),
+        Act::NewTab if super::tabs::strip_on(s) => over::nav::send(s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::home())),
         Act::NewTab => search::run(s, Command::NewSession, tx),
         Act::CloseTab => {
             if !close_tab(s) {
@@ -234,8 +234,7 @@ pub fn stepped<'a>(order: &'a [String], current: Option<&str>, by: isize) -> Opt
 fn current_project(s: &App) -> Option<String> {
     match (s.route(), search::selected(s)) {
         (_, Some(id)) => crate::ui::gone::shown(s, &id).and_then(|x| over::ui::project_for(s, x)),
-        (Some(agenthail_ui::nav::Route::Project { key, .. }), None) => Some(key.clone()),
-        (Some(agenthail_ui::nav::Route::Work { key }), None) => s.ov.d.work.get(key).map(|w| w.project.clone()),
+        (Some(at), None) => crate::kinds::of(at).project(s, at),
         _ => None,
     }
 }

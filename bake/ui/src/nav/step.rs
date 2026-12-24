@@ -39,23 +39,23 @@ fn switch(from: Option<&Route>, to: Option<&Route>, facts: &Facts, fx: &mut Effe
     if let Some(r) = from {
         fx.push(Effect::Leave(r.clone()));
         if let Some(slot) = r.page() {
-            fx.push(Effect::UnmountPage(slot.clone()));
+            fx.push(Effect::UnmountPage(slot));
         }
     }
-    let (was, now) = (from.and_then(|r| r.composer_target(facts)), to.and_then(|r| r.composer_target(facts)));
+    let (was, now) = (from.and_then(|r| facts.composer(r)), to.and_then(|r| facts.composer(r)));
     if was != now {
         fx.push(Effect::SwitchComposer { from: was, to: now });
     }
     if let Some(r) = to {
         if let Some(slot) = r.page() {
-            fx.push(Effect::MountPage(slot.clone()));
+            fx.push(Effect::MountPage(slot));
         }
         fx.push(Effect::Arrive(r.clone()));
     }
 }
 
 fn take(tab: &mut State) -> (Option<Route>, Vec<Route>, Vec<Route>) {
-    match std::mem::replace(tab, State::showing(Route::Home)) {
+    match std::mem::replace(tab, State::showing(Route::home())) {
         State::Showing { route, back, fwd } | State::Gone { route, back, fwd, .. } => (Some(route), back, fwd),
         State::Resolving { back, fwd, .. } => (None, back, fwd),
     }
@@ -162,7 +162,7 @@ fn close_tab(nav: &mut Nav, facts: &Facts, i: usize, fx: &mut Effects<Effect>) {
     }
     let before = nav.route().cloned();
     if nav.tabs.len() == 1 {
-        nav.tabs[0] = State::showing(Route::Home);
+        nav.tabs[0] = State::showing(Route::home());
         nav.ids[0] = nav.push_id();
     } else {
         nav.tabs.remove(i);
@@ -243,8 +243,8 @@ fn follow(nav: &mut Nav, facts: &Facts, link: Link, now: f64, fx: &mut Effects<E
 }
 
 fn select_panel(want: &Want, route: &Route, fx: &mut Effects<Effect>) {
-    if let (Want::Session { panel: Some(panel), .. }, Route::Session { id }) = (want, route) {
-        fx.push(Effect::SelectPanel { session: id.clone(), panel: *panel });
+    if let (Want::Session { panel: Some(panel), .. }, Some(id)) = (want, route.session_id()) {
+        fx.push(Effect::SelectPanel { session: id.to_string(), panel: *panel });
     }
 }
 
@@ -332,7 +332,7 @@ fn due(nav: &mut Nav, attempt: Attempt, now: f64, fx: &mut Effects<Effect>) {
     let Some(tab) = nav.tabs.iter_mut().find(|t| matches!(t, State::Resolving { attempt: a, due, .. } if *a == attempt && now >= *due)) else {
         return;
     };
-    let State::Resolving { want, back, .. } = std::mem::replace(tab, State::showing(Route::Home)) else { unreachable!() };
+    let State::Resolving { want, back, .. } = std::mem::replace(tab, State::showing(Route::home())) else { unreachable!() };
     *tab = State::Gone { route: want.route(), why: GoneWhy::NotFound, back, fwd: Vec::new() };
     fx.push(Effect::Persist);
 }
@@ -341,7 +341,7 @@ fn abandon(nav: &mut Nav, facts: &Facts, attempt: Attempt, fx: &mut Effects<Effe
     let waiting = |t: &State| matches!(t, State::Resolving { attempt: mine, .. } if *mine == attempt);
     let Some(i) = nav.tabs.iter().position(waiting) else { return };
     let (_, mut back, fwd) = take(&mut nav.tabs[i]);
-    let route = back.pop().unwrap_or(Route::Home);
+    let route = back.pop().unwrap_or(Route::home());
     nav.tabs[i] = arrive_at(route, back, fwd, facts);
     if i == nav.active {
         switch(None, nav.tabs[i].route(), facts, fx);

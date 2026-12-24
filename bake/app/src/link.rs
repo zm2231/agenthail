@@ -14,11 +14,16 @@ pub struct Found {
     result: Result<feed::catalog::Session, String>,
 }
 
+/// Reads a link to any page the app has.
+pub fn parse(url: &str) -> Option<Link> {
+    Link::parse_with(url, SCHEME, crate::kinds::opens)
+}
+
 pub fn on_open_url(s: &mut App, url: &str, tx: &mut Tx) {
     if crate::pairing::on() && feed::computers::is_invite(url) {
         return crate::pairing::offered(s, url);
     }
-    let Some(link) = Link::parse(url, SCHEME) else {
+    let Some(link) = parse(url) else {
         eprintln!("agenthail: ignored a link it doesn't handle");
         return;
     };
@@ -28,11 +33,13 @@ pub fn on_open_url(s: &mut App, url: &str, tx: &mut Tx) {
 
 fn follow(s: &mut App, link: Link, tx: &mut Tx) {
     match link {
-        Link::Route(Route::NewSession { project: None }) => crate::over::search::run(s, Command::NewSession, tx),
-        Link::Route(Route::NewSession { project: Some(key) }) => {
-            let prefill = crate::ui::new_session::project_prefill(s, &key);
-            crate::ui::new_session::open(s, prefill, tx);
-        }
+        Link::Route(at) if at.is(agenthail_ui::nav::NEW) => match at.new_chat_project() {
+            None => crate::over::search::run(s, Command::NewSession, tx),
+            Some(key) => {
+                let prefill = crate::ui::new_session::project_prefill(s, key);
+                crate::ui::new_session::open(s, prefill, tx);
+            }
+        },
         link => {
             let now = s.clock;
             crate::over::nav::send(s, Event::Link { link, now });

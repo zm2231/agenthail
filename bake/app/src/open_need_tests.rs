@@ -189,7 +189,7 @@ fn home_answers_a_form_in_its_decision_card_and_shows_it_once() {
     let id = waiting.id();
     rt.update(|s, _| {
         s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![waiting], ..Default::default() });
-        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::home());
     });
     settle(&mut rt);
     assert_eq!(rt.state.ov.needs.iter().map(|n| n.target.clone()).collect::<Vec<_>>(), [crate::over::Target::Session("c".into())]);
@@ -317,7 +317,7 @@ fn home_lists_each_decision_once_with_the_computers_notes() {
     let ids = [charlie.id(), alice.id(), loose.id()];
     rt.update(|s, _| {
         s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![charlie, alice, loose], read: vec![String::new()], decided: vec![String::new()], ..Default::default() });
-        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::home());
     });
     crate::rebuild(&mut rt.state);
     settle(&mut rt);
@@ -359,7 +359,7 @@ fn a_need_acts_on_the_decision_it_shows_and_names_what_a_group_covers() {
     let ids = [parked.id(), ask.id()];
     rt.update(|s, _| {
         s.ov.inbox.inbox = Some(feed::decisions::Inbox { decisions: vec![parked, ask], read: vec![String::new()], decided: vec![String::new()], ..Default::default() });
-        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::home());
     });
     crate::rebuild(&mut rt.state);
     settle(&mut rt);

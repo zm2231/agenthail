@@ -82,7 +82,7 @@ fn an_overview_lane_head_opens_the_work_page_on_that_lane_and_back_returns_to_th
         return;
     }
     let dir = Dir::new("lanes-nav");
-    let work = Route::Project { key: "p1".into(), view: ProjectView::Work };
+    let work = Route::project_view("p1", ProjectView::Work);
     let mut rt = opened(&dir, (1440.0, 900.0), |s| nav::go(s, Route::project("p1")));
     press(&mut rt, "board-lane-2");
     assert_eq!((rt.state.route(), crate::over::lanes::shown(&rt.state).and_then(|l| l.lane)), (Some(&work), Some(2)));
@@ -158,7 +158,7 @@ fn an_item_that_left_review_says_where_it_stands_instead_of_asking_for_a_verdict
                 if approved_here {
                     s.ov.inbox.reviewed.insert(key.clone(), crate::over::inbox::Sent { outcome: feed::review::Verdict::Approve.outcome().to_string(), submitted, project });
                 }
-                nav::go(s, Route::Work { key });
+                nav::go(s, Route::work(key));
             });
             let texts: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect();
             assert!(texts.iter().any(|t| t == said), "a {state} item says so (approved here earlier: {approved_here}): {texts:?}");
@@ -204,7 +204,7 @@ fn shot() {
     let dir = Dir::new("lanes-shot");
     let item = |s: &mut App| {
         let key = s.ov.d.work.keys().find(|k| k.id == "p1-W7").cloned().expect("p1-W7 is recorded");
-        nav::go(s, Route::Work { key });
+        nav::go(s, Route::work(key));
     };
     for (name, dark) in [("dark", true), ("light", false)] {
         for size in [(1440.0, 900.0), (1100.0, 800.0)] {

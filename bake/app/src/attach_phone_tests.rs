@@ -112,7 +112,7 @@ fn a_photo_taken_attaches_to_its_chat_and_a_refused_camera_says_so() {
     let mut rt = chat(&dir, (1440.0, 900.0));
     let taken = picture();
     rt.update(move |s, _| {
-        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::home());
         crate::ui::attach::took(s, "a", Ok(Box::new(move || Some(taken))));
     });
     attached(&mut rt, 1);

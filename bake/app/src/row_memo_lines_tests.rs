@@ -83,7 +83,7 @@ fn shown(rt: &Runtime<App>, key: &str) {
 }
 
 pub(super) fn home(rt: &mut Runtime<App>) {
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::home()));
     settle(rt);
 }
 
@@ -345,7 +345,7 @@ fn a_review_with_no_submit_number_cant_be_decided_even_with_its_item_loaded() {
     assert!(rt.state.ov.inbox.notes.get(&review.id()).is_some_and(|(_, n)| n != "Fixture mode: not sent") && rt.state.ov.inbox.note.is_none(), "nothing is approved or sent back without a submit number");
     let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
     assert_eq!(said.iter().filter(|t| **t == feed::review::needs_newer_note()).count(), 1, "Home says to update, over an older error: {said:?}");
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: key.clone() }));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::work(key.clone())));
     settle(&mut rt);
     let said: Vec<String> = rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).collect();
     assert!(said.iter().any(|t| *t == feed::review::needs_newer_note()), "the Work page says it too: {said:?}");

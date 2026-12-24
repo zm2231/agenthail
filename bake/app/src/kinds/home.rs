@@ -2,7 +2,13 @@ use super::*;
 
 pub struct Home;
 
+pub const KIND: &dyn Kind = &Home;
+
 impl Kind for Home {
+    fn name(&self) -> &'static str {
+        agenthail_ui::nav::HOME
+    }
+
     fn title(&self, _: &App, _: &Route) -> String {
         "Home".into()
     }

@@ -421,11 +421,12 @@ impl Sheet {
 }
 
 pub fn prefill_for(s: &App) -> Prefill {
-    match s.route() {
-        Some(agenthail_ui::nav::Route::Project { key, .. } | agenthail_ui::nav::Route::NewSession { project: Some(key) }) => Prefill { from_project: false, ..project_prefill(s, key) },
-        Some(agenthail_ui::nav::Route::Session { id }) => session(s, id).map(|x| Prefill { host: host_of(x), folder: x.checkout_path().unwrap_or_default(), from_project: false }).unwrap_or_default(),
-        _ => Prefill::default(),
+    let Some(at) = s.route() else { return Prefill::default() };
+    if let Some(key) = at.project_key().or(at.new_chat_project()) {
+        return Prefill { from_project: false, ..project_prefill(s, key) };
     }
+    let here = at.session_id().and_then(|id| session(s, id));
+    here.map(|x| Prefill { host: host_of(x), folder: x.checkout_path().unwrap_or_default(), from_project: false }).unwrap_or_default()
 }
 
 fn host_of(x: &feed::catalog::Session) -> String {
@@ -465,7 +466,7 @@ fn show_with(s: &mut App, prefill: Prefill) {
         }
         Some(_) => {}
     }
-    crate::over::nav::go(s, agenthail_ui::nav::Route::NewSession { project: None });
+    crate::over::nav::go(s, agenthail_ui::nav::Route::new_chat(None));
 }
 
 fn start_form(s: &mut App, prefill: Prefill) {
@@ -543,26 +544,26 @@ pub fn cancel(s: &mut App) {
 
 fn go_back(s: &mut App) {
     if !crate::over::nav::back(s) {
-        crate::over::nav::send(s, agenthail_ui::nav::Event::Replace(agenthail_ui::nav::Route::Home));
+        crate::over::nav::send(s, agenthail_ui::nav::Event::Replace(agenthail_ui::nav::Route::home()));
     }
 }
 
 fn showing(s: &App) -> bool {
-    matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. }))
+    s.route().is_some_and(|r| r.is(agenthail_ui::nav::NEW))
 }
 
 fn form_tabs(s: &App) -> Vec<agenthail_ui::nav::TabId> {
-    s.chat().nav.tabs().iter().zip(s.chat().nav.ids()).filter(|(t, _)| matches!(t.route(), Some(agenthail_ui::nav::Route::NewSession { .. }))).map(|(_, id)| *id).collect()
+    s.chat().nav.tabs().iter().zip(s.chat().nav.ids()).filter(|(t, _)| t.route().is_some_and(|r| r.is(agenthail_ui::nav::NEW))).map(|(_, id)| *id).collect()
 }
 
 fn has_form(p: &super::chat_pane::ChatPane) -> bool {
-    p.nav.tabs().iter().any(|t| matches!(t.route(), Some(agenthail_ui::nav::Route::NewSession { .. })))
+    p.nav.tabs().iter().any(|t| t.route().is_some_and(|r| r.is(agenthail_ui::nav::NEW)))
 }
 
 /// Finishes the form in the pane it was sent from, else one showing it, whichever pane is in use by then, and closes
 /// any other copy of it.
 fn in_form<T>(s: &mut App, sent_from: Option<super::chat_pane::Id>, f: impl FnOnce(&mut App) -> T) -> T {
-    let shows = |p: &&super::chat_pane::ChatPane| matches!(p.nav.route(), Some(agenthail_ui::nav::Route::NewSession { .. }));
+    let shows = |p: &&super::chat_pane::ChatPane| p.nav.route().is_some_and(|r| r.is(agenthail_ui::nav::NEW));
     let here = s.chat().id;
     let sent = sent_from.and_then(|id| s.chats.get(id)).filter(|p| has_form(p));
     let pane = sent.or(Some(s.chat()).filter(shows)).or(s.chats.iter().find(shows)).or(s.chats.iter().find(|p| has_form(p))).map_or(here, |p| p.id);
@@ -823,7 +824,7 @@ fn created(s: &mut App, id: u64, outcome: Outcome, words: String) {
                 _ => None,
             };
             super::window::within(s, super::window::MAIN, |s| {
-                if !s.chats.iter().any(|p| matches!(p.nav.route(), Some(agenthail_ui::nav::Route::NewSession { .. }))) {
+                if !s.chats.iter().any(|p| p.nav.route().is_some_and(|r| r.is(agenthail_ui::nav::NEW))) {
                     let more = if super::tabs::on() { "The New Chat tab has the details." } else { "New Chat still has the details." };
                     s.ov.notice = said.map(|said| format!("{}. {more}", said.trim_end_matches('.')));
                 }
@@ -993,7 +994,7 @@ fn sheet_mut(s: &mut App) -> &mut Sheet {
 }
 
 pub fn on_key(s: &mut App, ev: &KeyEvent) -> bool {
-    if !matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. })) || s.new_session.is_none() || super::window::open_in(s, s.windows.current()) {
+    if !s.route().is_some_and(|r| r.is(agenthail_ui::nav::NEW)) || s.new_session.is_none() || super::window::open_in(s, s.windows.current()) {
         return false;
     }
     match &ev.key {
@@ -1329,7 +1330,7 @@ mod tests {
     }
 
     fn form() -> Route {
-        Route::NewSession { project: None }
+        Route::new_chat(None)
     }
 
     fn routes(s: &App) -> Vec<Route> {

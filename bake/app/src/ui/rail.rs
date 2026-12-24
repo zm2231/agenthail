@@ -72,7 +72,7 @@ fn on_this_work(s: &App, x: &Session, work: &feed::catalog::HeldWork, yours: boo
         meta = meta.child(link_text(format!("work-pr-{}", p.number), format!("PR #{}", p.number), k).help(p.title.clone()).on_press(move |_: &mut App| open_link(&url)));
     }
     let open = key.clone();
-    meta = meta.child(spacer()).child(link_text("open-work-page".into(), "Open work page".into(), k).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: open.clone() })));
+    meta = meta.child(spacer()).child(link_text("open-work-page".into(), "Open work page".into(), k).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::work(open.clone()))));
     let mut body = col().w_full().gap(space::S12).child(text(work.text.clone()).font(k.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink()).wrap_anywhere().max_lines(3)).child(phase_stepper(phase, &state, &steps, &crate::over::ui::Step { yours, working: x.state(s.ov.d.shown) == State::Working, shipped: state == "done" }, k)).child(meta);
     if let Some(i) = item.filter(|i| !i.acceptance.is_empty()) {
         body = body.child(note("Expected", i.acceptance.clone(), k));

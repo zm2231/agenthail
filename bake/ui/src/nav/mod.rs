@@ -1,10 +1,12 @@
 mod facts;
 mod link;
+mod route;
 mod step;
 
 pub use facts::{Facts, ProjectFacts};
 pub use feed::derive::WorkKey;
 pub use link::Link;
+pub use route::{APPS, CHATS, HOME, NEW, PAGE, PROJECT, ProjectView, Route, SESSION, WORK};
 pub use rune::machine::{Attempt, Effects, Seq};
 pub use step::{LINK_WAIT, step};
 
@@ -12,80 +14,12 @@ pub type ProjectKey = String;
 /// A session id as the catalog lists it, host-qualified for a session on a paired computer.
 pub type SessionRef = String;
 
+/// An app's page: the computer it runs on, the app and the page's name.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SlotId {
     pub host: String,
     pub ext: String,
     pub name: String,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Filter {
-    pub status: Option<String>,
-    pub surface: Option<String>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Route {
-    Home,
-    Project { key: ProjectKey, view: ProjectView },
-    Session { id: SessionRef },
-    Work { key: WorkKey },
-    Sessions { filter: Filter, project: Option<ProjectKey> },
-    Apps,
-    Page { slot: SlotId },
-    NewSession { project: Option<ProjectKey> },
-}
-
-/// The pages of a project. Its lead's chat is not one of them: that is `Route::Session` for the lead.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum ProjectView {
-    Overview,
-    Decisions,
-    Work,
-    Page(SlotId),
-}
-
-impl Route {
-    pub fn project(key: impl Into<ProjectKey>) -> Route {
-        Route::Project { key: key.into(), view: ProjectView::Overview }
-    }
-
-    pub fn session(id: impl Into<SessionRef>) -> Route {
-        Route::Session { id: id.into() }
-    }
-
-    /// The chat the route's composer writes to: the session itself, or on a project's Overview its live lead.
-    pub fn composer_target(&self, facts: &Facts) -> Option<SessionRef> {
-        match self {
-            Route::Session { id } => Some(id.clone()),
-            Route::Project { key, view: ProjectView::Overview } => facts.lead(key).cloned(),
-            _ => None,
-        }
-    }
-
-    pub fn page(&self) -> Option<&SlotId> {
-        match self {
-            Route::Page { slot } | Route::Project { view: ProjectView::Page(slot), .. } => Some(slot),
-            _ => None,
-        }
-    }
-
-    fn rekey(&mut self, from: &str, to: &str) {
-        if let Route::Session { id } = self
-            && id == from
-        {
-            *id = to.to_string();
-        }
-    }
-
-    fn move_ledger(&mut self, from: &str, to: &str) {
-        if let Route::Work { key } = self
-            && key.ledger == from
-        {
-            *key = WorkKey::new(to, &key.id);
-        }
-    }
 }
 
 /// A session panel tab a link can open with its chat.
@@ -200,7 +134,7 @@ impl Nav {
     pub fn restore(routes: Vec<Route>, active: usize) -> Nav {
         let mut routes = routes;
         if routes.is_empty() {
-            routes.push(Route::Home);
+            routes.push(Route::home());
         }
         let n = routes.len() as TabId;
         Nav { active: active.min(routes.len() - 1), tabs: routes.into_iter().map(State::showing).collect(), ids: (0..n).collect(), next_id: n, seq: Seq::new() }
@@ -229,7 +163,7 @@ impl Nav {
         self.ids.remove(i);
         let taken = self.tabs.remove(i);
         if self.tabs.is_empty() {
-            self.tabs.push(State::showing(Route::Home));
+            self.tabs.push(State::showing(Route::home()));
             let id = self.push_id();
             self.ids.push(id);
         }

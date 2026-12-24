@@ -71,11 +71,11 @@ fn ready(s: &mut App, from: &Route) {
 }
 
 fn lands(spec: &str) -> (Route, Route) {
-    let home = Route::Home;
+    let home = Route::home();
     let second = Route::session(chat(2));
     match spec {
         "shift+mod+s" => (home, crate::over::sessions::route()),
-        "shift+mod+e" => (second, Route::Project { key: project(2), view: ProjectView::Decisions }),
+        "shift+mod+e" => (second, Route::project_view(project(2), ProjectView::Decisions)),
         "mod+j" => (home, Route::session(chat(7))),
         "ctrl+tab" => (second, Route::session(chat(3))),
         "ctrl+shift+tab" => (second, Route::session(chat(1))),

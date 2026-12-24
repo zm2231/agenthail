@@ -49,14 +49,17 @@ impl Facts {
 
     /// Why the route's subject is gone, if the catalog says it is.
     pub fn gone(&self, route: &Route) -> Option<GoneWhy> {
-        match route {
-            Route::Session { id } => self.removed.contains(id).then_some(GoneWhy::SessionRemoved),
-            Route::Project { key, view } => self.project_gone(key).or_else(|| match view {
-                ProjectView::Page(slot) => self.slot_gone(slot),
-                _ => None,
-            }),
-            Route::Page { slot } => self.slot_gone(slot),
-            Route::Home | Route::Work { .. } | Route::Sessions { .. } | Route::Apps | Route::NewSession { .. } => None,
+        if let Some(id) = route.session_id() {
+            return self.removed.contains(id).then_some(GoneWhy::SessionRemoved);
+        }
+        route.project_key().and_then(|key| self.project_gone(key)).or_else(|| self.slot_gone(&route.page()?))
+    }
+
+    /// The chat the route's composer writes to: the session itself, or on a project's Overview its live lead.
+    pub fn composer(&self, route: &Route) -> Option<SessionRef> {
+        match route.view() {
+            Some(ProjectView::Overview) => self.lead(route.project_key()?).cloned(),
+            _ => route.session_id().map(str::to_string),
         }
     }
 

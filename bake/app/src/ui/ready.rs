@@ -42,10 +42,9 @@ pub fn led_by<'a>(s: &'a App, session: &str) -> Option<&'a crate::over::Project>
 }
 
 fn wanted(s: &App) -> Option<String> {
-    let lead = match s.route() {
-        Some(agenthail_ui::nav::Route::Session { id }) => id.clone(),
-        Some(agenthail_ui::nav::Route::Project { key, .. }) => s.ov.d.project(key)?.lead.clone()?,
-        _ => return None,
+    let lead = match s.route()?.project_key() {
+        Some(key) => s.ov.d.project(key)?.lead.clone()?,
+        None => s.route()?.session_id()?.to_string(),
     };
     led_by(s, &lead).map(|p| p.key.clone())
 }

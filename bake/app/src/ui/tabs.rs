@@ -171,7 +171,8 @@ struct Shown {
 }
 
 fn look(s: &App, tab: &Tab) -> Mark {
-    let route = shown_route(tab).unwrap_or(&Route::Home);
+    let home = Route::home();
+    let route = shown_route(tab).unwrap_or(&home);
     kinds::of(route).mark(s, route)
 }
 
@@ -374,7 +375,7 @@ fn shut(s: &mut App, id: TabId) -> Option<(Route, String)> {
     let i = s.chat().nav.index_of(id)?;
     let route = saved_route(&s.chat().nav.tabs()[i]);
     let title = route_title(s, &route);
-    let form = matches!(route, Route::NewSession { .. });
+    let form = !kinds::of(&route).copies();
     let alone = s.chat().nav.tabs().len() == 1;
     if alone && crate::shell::splits::on(s) {
         if form {
@@ -388,7 +389,7 @@ fn shut(s: &mut App, id: TabId) -> Option<(Route, String)> {
     if form {
         super::new_session::left(s);
     }
-    (!form && !(alone && route == Route::Home)).then_some((route, title))
+    (!form && !(alone && route == Route::home())).then_some((route, title))
 }
 
 fn offer_back(s: &mut App, mut shut: Vec<(Route, String)>) {
@@ -430,13 +431,13 @@ pub fn reopen(s: &mut App) {
 }
 
 pub fn to_window(s: &mut App, id: TabId) {
-    let Some(Route::Session { id: session }) = s.chat().nav.index_of(id).and_then(|i| shown_route(&s.chat().nav.tabs()[i]).cloned()) else { return };
+    let Some(session) = s.chat().nav.index_of(id).and_then(|i| shown_route(&s.chat().nav.tabs()[i])?.session_id().map(str::to_string)) else { return };
     let _ = shut(s, id);
     window::show(s, &session);
 }
 
 pub fn closes_tab(s: &App) -> bool {
-    strip_on(s) && (s.chat().nav.tabs().len() > 1 || s.route() != Some(&Route::Home) || crate::shell::splits::on(s))
+    strip_on(s) && (s.chat().nav.tabs().len() > 1 || s.route() != Some(&Route::home()) || crate::shell::splits::on(s))
 }
 
 pub fn close_active(s: &mut App) {
@@ -461,7 +462,7 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let Some((id, at)) = s.chat().strip.menu.clone().filter(|_| in_main(s)) else { return };
     let Some(i) = s.chat().nav.index_of(id) else { return };
     let many = s.chat().nav.tabs().len() > 1;
-    let session = matches!(shown_route(&s.chat().nav.tabs()[i]), Some(Route::Session { .. }));
+    let session = shown_route(&s.chat().nav.tabs()[i]).is_some_and(|at| at.session_id().is_some());
     let menu = Menu::new("tab-menu")
         .open(true)
         .at(at.x, at.y)
@@ -558,17 +559,14 @@ fn list(s: &App, layer: &mut Vec<El>, k: &Kit) {
 
 fn route_json(s: &App, route: &Route) -> Value {
     let title = route_title(s, route);
-    match route.url(SCHEME) {
-        Some(url) => json!({ "url": url, "title": title }),
-        None => json!({ "sessions": true, "title": title }),
-    }
+    json!({ "url": route.url(SCHEME), "title": title })
 }
 
 fn route_of(v: &Value) -> Option<Route> {
     if v["sessions"] == true {
-        return Some(Route::Sessions { filter: Default::default(), project: None });
+        return Some(Route::chats());
     }
-    match Link::parse(v["url"].as_str()?, SCHEME)? {
+    match Link::parse_with(v["url"].as_str()?, SCHEME, kinds::opens)? {
         Link::Route(route) => Some(route),
         Link::Session { reference, .. } => Some(Route::session(reference)),
         Link::Lead(key) => Some(Route::project(key)),
@@ -583,8 +581,8 @@ fn nav_json(s: &App, nav: &Nav) -> Value {
 fn nav_of(s: &mut App, saved: &Value) -> Option<Nav> {
     let routes: Vec<(Route, Option<&str>)> = saved["tabs"].as_array()?.iter().filter_map(|t| route_of(t).map(|r| (r, t["title"].as_str()))).collect();
     for (route, title) in &routes {
-        if let (Route::Session { id }, Some(title)) = (route, title) {
-            s.tabs.names.insert(id.clone(), (None, Some(title.to_string())));
+        if let (Some(id), Some(title)) = (route.session_id(), title) {
+            s.tabs.names.insert(id.to_string(), (None, Some(title.to_string())));
         }
     }
     let active = saved["active"].as_u64().unwrap_or(0) as usize;

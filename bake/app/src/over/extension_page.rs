@@ -11,7 +11,7 @@ use crate::over::ui::{self, BODY, BODY_STRONG, META, TITLE};
 use crate::web::{Phase, Web};
 
 fn closed(title: &str, detail: String, session: Option<String>, k: &Kit) -> El {
-    let mut actions = row().gap(8.0).child(Button::new("All apps").variant(ButtonVariant::Neutral).control_size(ControlSize::Small).on_press(|s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Apps)).build(k).key("ext-all"));
+    let mut actions = row().gap(8.0).child(Button::new("All apps").variant(ButtonVariant::Neutral).control_size(ControlSize::Small).on_press(|s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::apps())).build(k).key("ext-all"));
     if let Some(session) = session {
         actions = actions.child(Button::new("Open the request").variant(ButtonVariant::Contrast).control_size(ControlSize::Small).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::session(&session))).build(k).key("ext-open-ask"));
     }
@@ -142,7 +142,7 @@ pub fn page(s: &App, cx: &mut Cx<App>, id: &str, main_kit: &Kit) -> El {
     };
     let host = entry.as_ref().map(|e| format!("on {}", e.host_name)).unwrap_or_default();
     let one_page = agenthail_ui::form::one_page();
-    let up = || [row().on_press(|s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Apps)).child(ui::crumb(&[("Apps", false)], &k)), icon(&icons::CHEVRON_RIGHT, k.text_size(10.0)).color(theme::ink3())];
+    let up = || [row().on_press(|s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::apps())).child(ui::crumb(&[("Apps", false)], &k)), icon(&icons::CHEVRON_RIGHT, k.text_size(10.0)).color(theme::ink3())];
     let crumb = row()
         .gap(theme::space::S8)
         .items_center()

@@ -6,7 +6,7 @@ use crate::over;
 use crate::over::nav;
 
 pub fn home(s: &mut App, _: &mut Tx) {
-    nav::go(s, Route::Home);
+    nav::go(s, Route::home());
 }
 
 pub fn jump(s: &mut App, tx: &mut Tx) {
@@ -18,7 +18,7 @@ pub fn chats(s: &mut App, _: &mut Tx) {
 }
 
 pub fn apps(s: &mut App, _: &mut Tx) {
-    nav::go(s, Route::Apps);
+    nav::go(s, Route::apps());
 }
 
 pub fn project(s: &mut App, key: &str) {

@@ -239,7 +239,7 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
 
 /// Opens a pane at `edge` of this one, on the same page if two panes can have it.
 pub fn split(s: &mut App, edge: DockEdge) {
-    let route = s.route().filter(|r| crate::kinds::of(r).copies()).cloned().unwrap_or(Route::Home);
+    let route = s.route().filter(|r| crate::kinds::of(r).copies()).cloned().unwrap_or(Route::home());
     open_beside(s, Nav::new(route), edge);
 }
 

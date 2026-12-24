@@ -4,11 +4,10 @@ use super::*;
 
 pub struct Project;
 
-fn parts(at: &Route) -> Option<(&str, &ProjectView)> {
-    match at {
-        Route::Project { key, view } => Some((key, view)),
-        _ => None,
-    }
+pub const KIND: &dyn Kind = &Project;
+
+fn parts(at: &Route) -> Option<(&str, ProjectView)> {
+    Some((at.project_key()?, at.view()?))
 }
 
 pub(super) fn name(s: &App, key: &str) -> String {
@@ -16,6 +15,14 @@ pub(super) fn name(s: &App, key: &str) -> String {
 }
 
 impl Kind for Project {
+    fn name(&self) -> &'static str {
+        agenthail_ui::nav::PROJECT
+    }
+
+    fn opens(&self, at: &Route) -> bool {
+        parts(at).is_some()
+    }
+
     fn title(&self, s: &App, at: &Route) -> String {
         let Some((key, view)) = parts(at) else { return String::new() };
         let name = name(s, key);
@@ -23,7 +30,7 @@ impl Kind for Project {
             ProjectView::Overview => name,
             ProjectView::Decisions => format!("{name} · Decisions"),
             ProjectView::Work => format!("{name} · Work"),
-            ProjectView::Page(slot) => format!("{name} · {}", app_page::name(s, slot)),
+            ProjectView::Page(slot) => format!("{name} · {}", app_page::name(s, &slot)),
         }
     }
 
@@ -41,7 +48,7 @@ impl Kind for Project {
             ProjectView::Overview => crate::over::overview::page(s, cx, key, &k),
             ProjectView::Decisions => crate::over::decisions_page::view(s, cx, key, &k),
             ProjectView::Work => crate::over::lanes::shown(s).map_or_else(rune::col, |l| crate::over::lanes::view(s, cx, &l, &k)),
-            ProjectView::Page(slot) => crate::over::extension_page::page(s, cx, &crate::over::nav::entry_of(slot), &k),
+            ProjectView::Page(slot) => crate::over::extension_page::page(s, cx, &crate::over::nav::entry_of(&slot), &k),
         })
     }
 

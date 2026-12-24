@@ -88,7 +88,7 @@ pub struct Chats {
 
 impl Default for Chats {
     fn default() -> Chats {
-        Chats::new(Nav::new(Route::Home))
+        Chats::new(Nav::new(Route::home()))
     }
 }
 

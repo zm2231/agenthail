@@ -332,7 +332,7 @@ fn on_touch_open_in_new_window_opens_the_chat_in_the_one_window() {
     });
     frames(&mut rt);
     assert!(rt.state.windows.open.is_empty(), "a phone keeps one window");
-    assert!(matches!(rt.state.route(), Some(Route::Session { id }) if id == "b"), "the chat opens where you are");
+    assert!(rt.state.route() == Some(&Route::session("b")), "the chat opens where you are");
     rt.update(|s, _| {
         let saved = feed::windows::read(&json!([{"session": "a"}, {"session": "b"}]));
         assert_eq!(saved.len(), 2, "the saved layout lists two chat windows");
@@ -340,7 +340,7 @@ fn on_touch_open_in_new_window_opens_the_chat_in_the_one_window() {
     });
     frames(&mut rt);
     assert!(rt.state.windows.open.is_empty() && crate::ui::window::take_to_show(&mut rt.state).is_empty(), "windows saved on a computer don't come back on a phone");
-    assert!(matches!(rt.state.route(), Some(Route::Session { id }) if id == "b"), "and the chat on screen stays");
+    assert!(rt.state.route() == Some(&Route::session("b")), "and the chat on screen stays");
 }
 
 fn stroke(rt: &mut Runtime<App>, at: &mut f64, points: &[(f32, f32)], step: f64) {
@@ -391,7 +391,7 @@ fn on_touch_a_drag_on_a_message_never_opens_its_actions_and_a_tap_right_after_op
         ];
         for (what, block, points, step) in strokes {
             stroke(&mut rt, &mut at, &points, step);
-            assert!(matches!(rt.state.route(), Some(Route::Session { .. })), "{}: {what} stays in the chat", screen.name());
+            assert!(rt.state.route().is_some_and(|r| r.is(agenthail_ui::nav::SESSION)), "{}: {what} stays in the chat", screen.name());
             assert_eq!(actions_open(&rt), Vec::<String>::new(), "{}: {what} is not a tap, so no message opens its actions", screen.name());
             let tap = mid(block);
             stroke(&mut rt, &mut at, &[tap], 0.02);

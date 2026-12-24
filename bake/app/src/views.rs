@@ -263,7 +263,7 @@ fn decision_views(s: &App) -> (Lists, Lists) {
             shown.extend(crate::ui::waiting::open_request(s, x));
         }
     }
-    if let Some(agenthail_ui::nav::Route::Project { key, .. }) = s.route() {
+    if let Some(key) = s.route().and_then(|at| at.project_key()) {
         shown.extend(crate::over::crew_asks(s, key).into_iter().flat_map(|d| d.requests.iter()));
     }
     let rest = inbox.iter().filter(|d| !d.requests.iter().any(|r| shown.iter().any(|x| x.id == r.id))).map(|d| d.requests.iter().flat_map(views).collect()).collect();
