@@ -25,8 +25,8 @@ impl Kind for Home {
         agenthail_ui::nav::HOME
     }
 
-    fn listed(&self, _: &App) -> Option<Listed> {
-        Some(Listed { place: 0, icon: &agenthail_ui::icons::HOME, words: "Home", hint: hint("goHome"), working: false })
+    fn listed(&self, _: &App) -> Vec<Listed> {
+        vec![Listed { at: Route::home(), place: 0, icon: &agenthail_ui::icons::HOME, words: "Home".into(), hint: hint("goHome"), working: false }]
     }
 
     fn title(&self, _: &App, _: &Route) -> String {

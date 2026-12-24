@@ -40,8 +40,10 @@ pub enum Status {
 pub struct Listed {
     /// Lower comes first.
     pub place: u8,
+    /// The page it opens.
+    pub at: Route,
     pub icon: &'static Icon,
-    pub words: &'static str,
+    pub words: String,
     /// Said at the end of the row.
     pub hint: Option<String>,
     pub working: bool,
@@ -101,9 +103,9 @@ pub trait Kind: Sync {
         self.project(s, at)
     }
 
-    /// Its row at the top of the sidebar, which opens the page with nothing more to its address.
-    fn listed(&self, _: &App) -> Option<Listed> {
-        None
+    /// Its rows at the top of the sidebar.
+    fn listed(&self, _: &App) -> Vec<Listed> {
+        Vec::new()
     }
 
     /// Whether every project is on this page, so all their work is read.
@@ -160,9 +162,9 @@ pub fn all() -> &'static [&'static dyn Kind] {
 }
 
 /// The pages the sidebar lists, in order.
-pub fn listed(s: &App) -> Vec<(&'static dyn Kind, Listed)> {
-    let mut listed: Vec<_> = all().iter().filter_map(|k| Some((*k, k.listed(s)?))).collect();
-    listed.sort_by_key(|(_, at)| at.place);
+pub fn listed(s: &App) -> Vec<Listed> {
+    let mut listed: Vec<_> = all().iter().flat_map(|k| k.listed(s)).collect();
+    listed.sort_by_key(|row| row.place);
     listed
 }
 
@@ -190,11 +192,27 @@ impl Kind for Missing {
         Mark::Glyph(Glyph(&rune_theme_opencode::icons::EXTENSIONS))
     }
 
-    fn draw(&self, _: &App, cx: &mut Cx<App>, _: &Route, d: &mut Drawing) -> El {
-        rune_kit::KitCx::with_kit(cx, d.chrome, |cx| {
-            let k = rune_kit::KitCx::kit(cx);
-            rune::col().grow(1.0).w_full().center().child(rune::text("Agenthail can't open this page.").font(k.text(agenthail_ui::theme::BODY)).color(agenthail_ui::theme::ink2()))
-        })
+    fn draw(&self, s: &App, cx: &mut Cx<App>, _: &Route, d: &mut Drawing) -> El {
+        missing(s, cx, d, "Agenthail can't open this page.")
+    }
+}
+
+/// A page that says why there's nothing on it.
+pub fn missing(s: &App, cx: &mut Cx<App>, d: &Drawing, why: &str) -> El {
+    let main_kit = rune_kit::KitCx::kit(cx);
+    rune_kit::KitCx::with_kit(cx, d.chrome, |cx| {
+        let k = rune_kit::KitCx::kit(cx);
+        let body = rune::col().w_full().h_full().center().child(rune::text(why.to_string()).font(k.text(agenthail_ui::theme::BODY)).color(agenthail_ui::theme::ink2()));
+        let page = agenthail_ui::page::Page::new(body).title(crate::over::nav::title(s, &k, rune::el()));
+        crate::over::ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, &main_kit)
+    })
+}
+
+/// Draws a page, by a plugin that replaces it if there's one.
+pub fn draw(s: &App, cx: &mut Cx<App>, at: &Route, d: &mut Drawing) -> El {
+    match crate::plugins::instead(s, cx, at, d.chrome) {
+        Some(page) => page,
+        None => of(at).draw(s, cx, at, d),
     }
 }
 

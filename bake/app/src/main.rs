@@ -25,6 +25,7 @@ mod menubar;
 mod notify;
 mod over;
 mod pairing;
+mod plugins;
 mod quiet;
 mod request_reads;
 mod settings;
@@ -123,6 +124,7 @@ pub struct Fixtures {
 }
 
 pub struct App {
+    pub plugins: plugins::State,
     pub sessions: std::sync::Arc<Vec<Session>>,
     pub now: OffsetDateTime,
     pub panes: HashMap<String, Pane>,
@@ -348,6 +350,7 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
 fn empty(live: Overview, persist: bool) -> App {
     let (outbox, inbox) = wake::channel();
     App {
+        plugins: Default::default(),
         sessions: Default::default(),
         now: feed::wake::minute_of(OffsetDateTime::now_utc()),
         panes: HashMap::new(),
@@ -488,6 +491,9 @@ fn init() -> App {
         ui::connect::start(&mut app);
     }
     if app.ov.persist {
+        if let Some(dir) = plugins::dir() {
+            plugins::start(&mut app, dir);
+        }
         over::layout::load(&mut app);
     }
     app.ov.notice = world_error.or(app.ov.notice.take());
@@ -1667,6 +1673,7 @@ fn poll_all(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= ui::text_size::pump(s);
     changed |= redeliver(s, tx);
     changed |= transcript::take_behind_moved();
+    changed |= plugins::poll(s, t, tx);
     shell::keep::read(tx);
     shell::beside::settle::<App>(agenthail_ui::wake::Window::Main, tx);
     changed |= over::extensions::drain(s);

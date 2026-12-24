@@ -1,7 +1,7 @@
 //! Which keys run which command: each command's own, unless the person chose others.
 use std::collections::BTreeMap;
 
-use feed::shortcuts::{ANY_APP, ANY_APP_ID, FIXED, MAC_APP_ONLY, Stored};
+use feed::shortcuts::{CMD, CONTROL, ANY_APP, ANY_APP_ID, FIXED, MAC_APP_ONLY, Stored};
 
 use super::{all, command};
 use crate::ui::keys::{CLOSE_TAB, CLOSE_WINDOW};
@@ -106,7 +106,10 @@ impl Shortcuts {
         if let Some((_, title)) = FIXED.iter().find(|(spec, _)| Stored::parse(spec) == Some(shortcut)) {
             return Some(title);
         }
-        if except != CLOSE_TAB && Stored::parse(CLOSE_WINDOW) == Some(shortcut) {
+        // Off the Mac ⌘ is Ctrl, and what works on the message being typed may share these keys, as it comes first there.
+        let pressed = |s: Stored| if mac || s.carbon_modifiers & CONTROL == 0 { s } else { Stored { carbon_modifiers: s.carbon_modifiers & !CONTROL | CMD, ..s } };
+        let shares = except == CLOSE_TAB || command(except).is_some_and(|c| !c.works_anywhere());
+        if !shares && Stored::parse(CLOSE_WINDOW) == Some(pressed(shortcut)) {
             return Some("Close window");
         }
         MAC_APP_ONLY.iter().find(mac_app).map(|(_, title, _)| *title)
@@ -257,6 +260,10 @@ mod tests {
         assert_eq!(sc.set("refresh", Some(s("mod+w"))), Err("Close window"));
         assert_eq!(sc.set_any_app_on(Some(s("mod+w")), true), Err("Close window"));
         assert_eq!(sc.set("closeTab", Some(s("mod+w"))), Ok(()));
+        sc.set("composerDeleteWordBackward", None).unwrap();
+        assert_eq!(sc.owner_on(s("ctrl+w"), "refresh", false), Some("Close window"), "Ctrl+W is the same key off macOS");
+        assert_eq!(sc.owner_on(s("ctrl+w"), "refresh", true), None);
+        assert_eq!(sc.owner_on(s("ctrl+w"), "composerDeleteWordBackward", false), None);
     }
 
     #[test]

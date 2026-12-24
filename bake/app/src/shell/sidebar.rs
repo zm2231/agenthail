@@ -84,8 +84,8 @@ fn icon_button(key: impl Into<String>, glyph: &'static Icon, name: &str, k: &Kit
 }
 
 struct Head {
-    id: &'static str,
-    words: &'static str,
+    id: String,
+    words: String,
     glyph: &'static Icon,
     hint: Option<String>,
     working: bool,
@@ -94,12 +94,12 @@ struct Head {
 }
 
 fn head_part<'a>(h: Head, k: &'a Kit) -> Part<'a> {
-    Part::row(h.id, (h.words, h.hint.clone(), h.working, h.on), move || {
-        let r = line(h.id, HEAD_H, CHILD, h.on, k).gap(k.text_size(space::S8)).label(h.words).child(leading(h.glyph, h.on, k));
+    Part::row(h.id.clone(), (h.words.clone(), h.hint.clone(), h.working, h.on), move || {
+        let r = line(h.id.clone(), HEAD_H, CHILD, h.on, k).gap(k.text_size(space::S8)).label(h.words.clone()).child(leading(h.glyph, h.on, k));
         let mark = h.working.then(|| marks::glyph(Mark::Working, k));
         let r = match &h.hint {
-            Some(words) if form::touch() => r.child(hint_if_it_fits(h.words, words, h.on, mark, k)),
-            words => r.child(label(h.words, h.on, k)).children(mark).children(words.as_ref().map(|words| hint(words, k))),
+            Some(words) if form::touch() => r.child(hint_if_it_fits(&h.words, words, h.on, mark, k)),
+            words => r.child(label(&h.words, h.on, k)).children(mark).children(words.as_ref().map(|words| hint(words, k))),
         };
         match h.route.clone() {
             Some(route) => {
@@ -112,10 +112,10 @@ fn head_part<'a>(h: Head, k: &'a Kit) -> Part<'a> {
 }
 
 fn heads<'a>(s: &'a App, k: &'a Kit) -> Vec<Part<'a>> {
-    let jump = Head { id: "jump", words: "Jump to", glyph: &icons::MAGNIFYING_GLASS, hint: crate::kinds::hint("goToSession"), working: false, on: false, route: None };
-    let pages = crate::kinds::listed(s).into_iter().map(|(kind, at)| {
-        let route = Route::at(kind.name(), Vec::new());
-        Head { id: kind.name(), words: at.words, glyph: at.icon, hint: at.hint, working: at.working, on: s.route() == Some(&route), route: Some(route) }
+    let jump = Head { id: "jump".into(), words: "Jump to".into(), glyph: &icons::MAGNIFYING_GLASS, hint: crate::kinds::hint("goToSession"), working: false, on: false, route: None };
+    let pages = crate::kinds::listed(s).into_iter().map(|row| {
+        let id = std::iter::once(row.at.kind()).chain(row.at.parts().iter().map(String::as_str)).collect::<Vec<_>>().join("-");
+        Head { id, words: row.words, glyph: row.icon, hint: row.hint, working: row.working, on: s.route() == Some(&row.at), route: Some(row.at) }
     });
     let mut out: Vec<Part> = std::iter::once(jump).chain(pages).map(|h| head_part(h, k)).collect();
     for entry in crate::over::extensions::pinned(s) {

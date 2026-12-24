@@ -161,12 +161,12 @@ mod tests {
     use rune::{KeyPlatform, TextEdit};
 
     use super::*;
-    use crate::commands::{self, Run};
+    use crate::commands;
     use crate::ui::keys::first;
 
     fn press(key: Key, mods: Mods) -> Option<&'static str> {
         let ev = KeyEvent { key, mods };
-        first(commands::all().iter().copied().filter(|c| matches!(c.run, Run::Message(_))), |c| c.matches_on(&ev, KeyPlatform::Mac)).map(|c| c.id)
+        first(commands::all().iter().copied().filter(|c| !c.works_anywhere()), |c| c.matches_on(&ev, KeyPlatform::Mac)).map(|c| c.id)
     }
 
     const CTRL: Mods = Mods { shift: false, cmd: false, alt: false, ctrl: true, logo: false };

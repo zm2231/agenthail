@@ -10,8 +10,8 @@ impl Kind for Apps {
         agenthail_ui::nav::APPS
     }
 
-    fn listed(&self, _: &App) -> Option<Listed> {
-        Some(Listed { place: 2, icon: &rune_theme_opencode::icons::EXTENSIONS, words: "Apps", hint: None, working: false })
+    fn listed(&self, _: &App) -> Vec<Listed> {
+        vec![Listed { at: Route::apps(), place: 2, icon: &rune_theme_opencode::icons::EXTENSIONS, words: "Apps".into(), hint: None, working: false }]
     }
 
     fn title(&self, _: &App, _: &Route) -> String {

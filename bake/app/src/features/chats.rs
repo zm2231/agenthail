@@ -29,10 +29,10 @@ impl Kind for Chats {
         agenthail_ui::nav::CHATS
     }
 
-    fn listed(&self, s: &App) -> Option<Listed> {
+    fn listed(&self, s: &App) -> Vec<Listed> {
         let working = s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None));
         let hint = if working > 0 { Some(format!("{working} working")) } else { hint("showChats") };
-        Some(Listed { place: 1, icon: &agenthail_ui::icons::MESSAGE, words: "Chats", hint, working: working > 0 })
+        vec![Listed { at: Route::chats(), place: 1, icon: &agenthail_ui::icons::MESSAGE, words: "Chats".into(), hint, working: working > 0 }]
     }
 
     fn title(&self, _: &App, _: &Route) -> String {

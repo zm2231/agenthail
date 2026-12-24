@@ -6,7 +6,7 @@ use rune_kit::{ControlSize, Kit, ShortcutRecorder, ShortcutRecorderState, shortc
 
 use super::Prefs;
 use super::parts::{self, line, section};
-use crate::commands::{self, Group, Run, Shortcuts};
+use crate::commands::{self, Group, Shortcuts};
 use crate::ui::bindings;
 
 #[derive(Default)]
@@ -140,7 +140,7 @@ fn row_state<'a>(s: &'a mut Prefs, id: &'static str) -> &'a mut ShortcutRecorder
 }
 
 fn composer(id: &str) -> bool {
-    commands::command(id).is_some_and(|c| matches!(c.run, Run::Message(_)))
+    commands::command(id).is_some_and(|c| !c.works_anywhere())
 }
 
 fn propose(id: &'static str, next: Option<&Shortcut>) -> Result<(), ShortcutError> {

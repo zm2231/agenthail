@@ -12,7 +12,7 @@ use crate::over::ui::{self, BODY, CAPTION, META};
 use agenthail_ui::{form, theme};
 use crate::over::{Target, WorkKey, open_target};
 use crate::App;
-use crate::commands::{self, Command};
+use crate::commands::{self, Command, Row};
 
 #[derive(Clone, Debug)]
 pub enum Pick {
@@ -41,8 +41,10 @@ fn entries(s: &App) -> Vec<Entry> {
     let q = query(s);
     let hits = s.ov.d.jump(q, &s.ov.needs, &s.ov.hands_on, s.ov.own() == feed::decisions::Own::Heard).into_iter().map(|h| Entry { group: h.group, title: h.title, status: h.status, badge: h.badge, look: Look::Avatar(h.avatar), pick: Some(Pick::Target(h.target)) });
     let rows = commands::all().iter().filter_map(|c| {
-        let row = c.row?;
-        Some(((row.title)(s)?, (*c, row.icon)))
+        Some(match c.jump_row()? {
+            Row::Named(icon, title) => (title(s)?, (*c, icon)),
+            Row::Always(icon) => (c.title.to_string(), (*c, icon)),
+        })
     });
     let rows = named(q, rows.collect());
     let lead = named_first(q, &rows);

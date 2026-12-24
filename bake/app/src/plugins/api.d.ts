@@ -1,0 +1,34 @@
+// What a plugin can use. Nothing else in the app is reachable from one.
+
+declare module "@agenthail/api" {
+    export interface Chat {
+        id: string;
+        title: string;
+        /** The agent it runs: "claude", "codex", "pi"… */
+        agent: string;
+        project: string | null;
+        /** What it's doing: "waiting" means it needs a person. */
+        state: "working" | "waiting" | "idle";
+        /** What it needs, when it's waiting. */
+        needs: string | null;
+        /** ISO 8601. */
+        lastActive: string;
+    }
+
+    export interface Project {
+        key: string;
+        name: string;
+    }
+
+    /** What's true now. Read it while drawing: the page is drawn again whenever it changes. */
+    export const app: {
+        readonly chats: readonly Chat[];
+        readonly projects: readonly Project[];
+    };
+
+    /** Opens a page by its address, as in its link: `session/<id>`, `project/<key>/work`, `chats`, `plugin/<name>`. */
+    export function open(address: string): void;
+
+    /** Runs one of the app's commands by its id, such as `newSession`. */
+    export function run(command: string): void;
+}

@@ -8,13 +8,14 @@ use crate::over::{self, search};
 
 /// The command these keys run, of those that work anywhere.
 pub fn find(matches: impl Fn(&Chord) -> bool) -> Option<&'static Command> {
-    first(commands::all().iter().copied().filter(|c| matches!(c.run, Run::App(_))), matches)
+    first(commands::all().iter().copied().filter(|c| c.works_anywhere()), matches)
 }
 
-/// The command whose keys match with the most held down: ⇧⌘] can also be read as ⌘].
+/// The command whose keys match with the most held down, as ⇧⌘] can also be read as ⌘]. Off the Mac ⌘ is Ctrl, so two can
+/// match alike: then the message box's own comes first.
 pub fn first(among: impl Iterator<Item = &'static Command>, matches: impl Fn(&Chord) -> bool) -> Option<&'static Command> {
     let hit = among.filter_map(|c| Some((bindings::chord(c.id).filter(&matches)?, c)));
-    hit.min_by_key(|(keys, _)| std::cmp::Reverse(keys.to_string().matches('+').count())).map(|(_, c)| c)
+    hit.min_by_key(|(keys, c)| (std::cmp::Reverse(keys.to_string().matches('+').count()), c.works_anywhere())).map(|(_, c)| c)
 }
 
 pub fn is(id: &str, ev: &KeyEvent, tx: &Tx) -> bool {
@@ -72,9 +73,9 @@ pub fn typing(s: &mut App, x: &Session, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if close(s, hit, ev, tx) {
         return true;
     }
-    match hit {
-        Some(Command { run: Run::Message(run), .. }) => run(s, x, tx),
-        Some(c) if c.while_typing => commands::run(s, c.id, tx),
+    match hit.map(|c| (c, c.what())) {
+        Some((_, Run::Message(run))) => run(s, x, tx),
+        Some((c, _)) if c.while_typing => commands::run(s, c.id, tx),
         _ => false,
     }
 }
@@ -127,7 +128,7 @@ pub struct MenuState {
 }
 
 fn in_menus() -> impl Iterator<Item = (&'static Command, commands::Menu)> {
-    commands::all().iter().filter_map(|c| Some((*c, c.menu?)))
+    commands::all().iter().filter_map(|c| Some((*c, c.menu_item()?)))
 }
 
 pub fn menu_state(s: &App) -> MenuState {
@@ -247,6 +248,14 @@ mod tests {
         assert_eq!(press(Key::Command('w'), CMD), Some("closeTab"));
         assert_eq!(close_shortcut(&MenuState::default()).map(|k| k.to_string()), "mod+w".parse::<rune::Shortcut>().ok().map(|k| k.to_string()), "Close Window keeps the standard key whatever Close Tab is set to");
         assert_eq!(close_shortcut(&MenuState { tab: true, ..MenuState::default() }).map(|k| k.to_string()), bindings::shortcut("closeTab").map(|k| k.to_string()));
+    }
+
+    #[test]
+    fn off_the_mac_the_message_box_keeps_its_control_keys() {
+        let ev = KeyEvent { key: Key::Text("j".into()), mods: Mods { ctrl: true, ..Mods::default() } };
+        let linux = |c: &Chord| c.matches_on(&ev, KeyPlatform::Linux);
+        assert_eq!(first(commands::all().iter().copied(), linux).map(|c| c.id), Some("composerNewline"), "typing a message");
+        assert_eq!(find(linux).map(|c| c.id), Some("nextNeed"), "anywhere else");
     }
 
     #[test]

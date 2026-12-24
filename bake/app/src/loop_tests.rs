@@ -108,6 +108,8 @@ mod polish;
 mod composer_fit;
 #[path = "diff_colours_tests.rs"]
 mod diff_colours;
+#[path = "plugins_tests.rs"]
+mod plugins;
 #[path = "kinds_tests.rs"]
 mod kinds;
 #[path = "split_tests.rs"]

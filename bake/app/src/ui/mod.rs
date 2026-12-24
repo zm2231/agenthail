@@ -140,7 +140,7 @@ fn page_body(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, layer: &mut Vec<El>) 
     crate::shell::beside::lies_over(s, connect::room(s));
     let mut d = crate::kinds::Drawing { chrome, layer };
     match crate::kinds::drawn(crate::shell::swipe::nav(s)) {
-        Some(at) => crate::kinds::of(at).draw(s, cx, at, &mut d),
+        Some(at) => crate::kinds::draw(s, cx, at, &mut d),
         None => {
             let k = cx.kit();
             cx.with_kit(chrome, |cx| crate::over::nav::elsewhere(s, cx, &k))

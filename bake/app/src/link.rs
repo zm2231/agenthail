@@ -30,7 +30,7 @@ pub fn on_open_url(s: &mut App, url: &str, tx: &mut Tx) {
     crate::ui::window::within(s, crate::ui::window::MAIN, |s| follow(s, link, tx));
 }
 
-fn follow(s: &mut App, link: Link, tx: &mut Tx) {
+pub fn follow(s: &mut App, link: Link, tx: &mut Tx) {
     match link {
         Link::Route(at) if at.is(agenthail_ui::nav::NEW) => match at.new_chat_project() {
             None => crate::ui::new_session::open_here(s, tx),

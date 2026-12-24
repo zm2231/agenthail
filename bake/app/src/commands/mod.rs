@@ -2,7 +2,7 @@
 //! it's offered and what it does. Settings, the menu bar, Jump to and the keyboard all read them from here.
 mod shortcuts;
 
-use std::sync::LazyLock;
+use std::sync::{LazyLock, RwLock};
 
 use feed::catalog::Session;
 use rune::{Icon, Tx};
@@ -16,16 +16,18 @@ pub enum Group {
     Sessions,
     View,
     Composer,
+    Plugins,
 }
 
 impl Group {
-    pub const ALL: [Group; 3] = [Group::Sessions, Group::View, Group::Composer];
+    pub const ALL: [Group; 4] = [Group::Sessions, Group::View, Group::Composer, Group::Plugins];
 
     pub fn title(self) -> &'static str {
         match self {
             Group::Sessions => "Chats",
             Group::View => "View",
             Group::Composer => "Message box",
+            Group::Plugins => "Plugins",
         }
     }
 }
@@ -53,6 +55,8 @@ pub enum Run {
     App(fn(&mut App, &mut Tx) -> bool),
     /// Only while typing a message, with the chat it's for.
     Message(fn(&mut App, &Session, &mut Tx) -> bool),
+    /// A function of a plugin's, by the plugin's name and its own.
+    Plugin(&'static str, &'static str),
 }
 
 /// Its item in the menu bar.
@@ -68,10 +72,11 @@ pub struct Menu {
 
 /// Its row in Jump to.
 #[derive(Clone, Copy)]
-pub struct Row {
-    pub icon: &'static Icon,
+pub enum Row {
     /// What it's called now, or nothing while it doesn't apply.
-    pub title: fn(&App) -> Option<String>,
+    Named(&'static Icon, fn(&App) -> Option<String>),
+    /// By its title.
+    Always(&'static Icon),
 }
 
 #[derive(Clone, Copy)]
@@ -82,13 +87,13 @@ pub struct Command {
     pub keys: Keys,
     /// Where Settings lists it. Without one it isn't listed.
     pub group: Option<Group>,
-    pub menu: Option<Menu>,
-    pub row: Option<Row>,
+    menu: Option<Menu>,
+    row: Option<Row>,
     /// Its keys also work while typing a message.
     pub while_typing: bool,
     /// Ahead of other features' commands wherever they're listed.
     pub first: bool,
-    pub run: Run,
+    run: Run,
 }
 
 impl std::fmt::Debug for Command {
@@ -110,6 +115,28 @@ impl Menu {
 }
 
 impl Command {
+    /// One of a plugin's, run by calling its function.
+    pub fn plugin(id: &'static str, title: &'static str, keys: Keys, plugin: &'static str, function: &'static str) -> Command {
+        Command { id, title, keys, group: Some(Group::Plugins), menu: Some(Menu::new("View", title)), row: Some(Row::Always(&rune_theme_opencode::icons::EXTENSIONS)), while_typing: false, first: false, run: Run::Plugin(plugin, function) }
+    }
+
+    pub fn menu_item(&self) -> Option<Menu> {
+        self.menu
+    }
+
+    pub fn jump_row(&self) -> Option<Row> {
+        self.row
+    }
+
+    pub fn what(&self) -> Run {
+        self.run
+    }
+
+    /// Whether it needs no message being typed.
+    pub const fn works_anywhere(&self) -> bool {
+        !matches!(self.run, Run::Message(_))
+    }
+
     pub const fn new(id: &'static str, title: &'static str, run: fn(&mut App, &mut Tx) -> bool) -> Command {
         Command { id, title, keys: Keys::None, group: None, menu: None, row: None, while_typing: false, first: false, run: Run::App(run) }
     }
@@ -141,7 +168,7 @@ impl Command {
 
     /// Stops the build when a message box's command is offered where there's no message.
     const fn anywhere(&self) {
-        assert!(matches!(self.run, Run::App(_)), "only a command that works anywhere can have a menu item or a Jump to row");
+        assert!(self.works_anywhere(), "only a command that works anywhere can have a menu item or a Jump to row");
     }
 
     pub const fn menu(self, of: &'static str, title: &'static str) -> Command {
@@ -156,17 +183,30 @@ impl Command {
 
     pub const fn row(self, icon: &'static Icon, title: fn(&App) -> Option<String>) -> Command {
         self.anywhere();
-        Command { row: Some(Row { icon, title }), ..self }
+        Command { row: Some(Row::Named(icon, title)), ..self }
     }
 }
 
-pub fn all() -> &'static [&'static Command] {
-    static ALL: LazyLock<Vec<&'static Command>> = LazyLock::new(|| {
-        let mut all: Vec<_> = crate::features::all().iter().flat_map(|f| f.commands).collect();
-        all.sort_by_key(|c| !c.first);
-        all
-    });
-    &ALL
+type List = &'static [&'static Command];
+
+/// The app's own commands, and then plugins'.
+static ALL: LazyLock<RwLock<List>> = LazyLock::new(|| RwLock::new(Box::leak(own().into_boxed_slice())));
+
+fn own() -> Vec<&'static Command> {
+    let mut own: Vec<_> = crate::features::all().iter().flat_map(|f| f.commands).collect();
+    own.sort_by_key(|c| !c.first);
+    own
+}
+
+pub fn all() -> List {
+    *ALL.read().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Puts plugins' commands after the app's own. The lists are leaked: they only change as plugins come and go.
+pub fn set_added(added: Vec<Command>) {
+    let mut all = own();
+    all.extend(added.into_iter().map(|c| &*Box::leak(Box::new(c))));
+    *ALL.write().unwrap_or_else(|e| e.into_inner()) = Box::leak(all.into_boxed_slice());
 }
 
 pub fn command(id: &str) -> Option<&'static Command> {
@@ -176,6 +216,7 @@ pub fn command(id: &str) -> Option<&'static Command> {
 pub fn run(s: &mut App, id: &str, tx: &mut Tx) -> bool {
     match command(id).map(|c| c.run) {
         Some(Run::App(run)) => run(s, tx),
+        Some(Run::Plugin(plugin, function)) => crate::plugins::call(s, plugin, function),
         Some(Run::Message(_)) | None => false,
     }
 }

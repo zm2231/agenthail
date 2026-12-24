@@ -6,7 +6,7 @@ use feed::shortcuts::FIXED;
 use rune::{Key, KeyEvent, Mods};
 use serde_json::json;
 
-use crate::commands::{self, Keys, Run};
+use crate::commands::{self, Keys};
 use super::{App, Dir, at, isolated, runtime, session};
 
 const SYSTEM: [&str; 9] = ["mod+q", "mod+h", "mod+m", "mod+c", "mod+x", "mod+v", "mod+a", "mod+z", "shift+mod+z"];
@@ -96,7 +96,7 @@ fn lands(spec: &str) -> (Route, Route) {
 
 #[test]
 fn every_rebindable_command_is_bound_to_its_own_action() {
-    for c in commands::all().iter().filter(|c| matches!(c.run, Run::App(_))) {
+    for c in commands::all().iter().filter(|c| c.works_anywhere()) {
         let Some(spec) = c.keys.spec() else { continue };
         let ev = event(spec);
         assert_eq!(crate::ui::keys::find(|chord| chord.matches(&ev)), Some(*c), "{spec} runs \"{}\"", c.title);

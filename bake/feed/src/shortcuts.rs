@@ -6,10 +6,10 @@ pub const ANY_APP_KEY: &str = "KeyboardShortcuts_openPalette";
 pub const ANY_APP: &str = "Open chats from any app";
 pub const ANY_APP_ID: &str = "openPalette";
 
-const CMD: i64 = 0x100;
+pub const CMD: i64 = 0x100;
 const SHIFT: i64 = 0x200;
 const OPTION: i64 = 0x800;
-const CONTROL: i64 = 0x1000;
+pub const CONTROL: i64 = 0x1000;
 const MODS: [(i64, &str); 4] = [(CONTROL, "ctrl"), (OPTION, "alt"), (SHIFT, "shift"), (CMD, "mod")];
 
 const KEYS: &[(i64, &str)] = &[

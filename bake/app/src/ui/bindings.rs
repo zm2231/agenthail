@@ -43,6 +43,15 @@ pub fn generation() -> u64 {
     with_bound(|b| b.generation)
 }
 
+/// Plugins brought commands or took some away.
+pub fn commands_changed() {
+    BOUND.with_borrow_mut(|b| {
+        if let Some(bound) = b.take() {
+            *b = Some(Bound::new(bound.saved, bound.generation + 1));
+        }
+    });
+}
+
 pub fn read<R>(f: impl FnOnce(&Shortcuts) -> R) -> R {
     with_bound(|b| f(&b.saved))
 }
