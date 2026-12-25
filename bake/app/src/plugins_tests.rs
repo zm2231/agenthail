@@ -915,7 +915,12 @@ fn messages_a_slow_disk_holds_up_go_in_order_as_themselves() {
         crate::over::layout::SLOW_SAVES.set(2);
         let both = vec![("b".to_string(), "first".to_string()), ("b".to_string(), "second".to_string())];
         assert_eq!(crate::send_together(s, both, tx), Ok(vec![true, true]));
-        keys = s.unsent.list("b").iter().map(|u| (u.text.clone(), u.key.clone())).collect::<Vec<_>>();
+        assert!(s.redeliver_due_for_test("b").is_some_and(|due| due - s.clock <= 1.0), "one slow save counts once");
+        let saved: serde_json::Value = serde_json::from_str(&crate::over::layout::encode(s)).unwrap();
+        assert!(saved.to_string().contains("first") && saved.to_string().contains("second"));
+        // The chat gets a new id while they wait.
+        crate::follow_rekeys(s, [("b".to_string(), "b2".to_string())]);
+        keys = s.unsent.list("b2").iter().map(|u| (u.text.clone(), u.key.clone())).collect::<Vec<_>>();
     });
     assert_eq!(keys.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(), ["first", "second"]);
     let mut got = Vec::new();
@@ -931,6 +936,7 @@ fn messages_a_slow_disk_holds_up_go_in_order_as_themselves() {
     got.extend(requests.try_iter());
     assert_eq!(got.len(), 2, "each goes once: {got:?}");
     for ((text, key), request) in keys.iter().zip(&got) {
+        assert!(request.contains("\"b2\"") && !request.contains("\"b\""), "it goes to the chat's id now: {request}");
         assert!(request.contains(&format!("\"{text}\"")) && request.contains(key.as_str()), "{text} goes in its turn, as itself: {request}");
     }
 }

@@ -991,24 +991,49 @@ fn send_here(s: &mut App, id: &str, busy: Option<Busy>, tx: &mut Tx) {
     }
 }
 
-/// Keeps a message whose saving nobody waited out, to be tried again as itself. It may be saved yet and so sent after a
-/// restart, so it can't be called unsent, nor go again under another key, nor let one after it go first.
-fn keeps_trying(s: &mut App, id: &str, pending: &Unsent, error: &str) -> bool {
-    if error != over::layout::SLOW || !pending.redelivering(feed::composer::now_ms()) {
+/// Why a message waits that has never gone out, so it goes as itself once it can: to its chat's id then, under its own key.
+const HELD: &str = "an earlier message isn't confirmed yet";
+
+#[cfg(test)]
+impl App {
+    pub fn redeliver_due_for_test(&self, id: &str) -> Option<f64> {
+        self.redeliver.get(id).map(|b| b.due)
+    }
+}
+
+fn never_went(unsent: &Unsent) -> bool {
+    !unsent.maybe_delivered && (unsent.error == HELD || unsent.error == over::layout::SLOW)
+}
+
+/// Keeps messages whose saving nobody waited out, each in its place in line, to be tried again. They may be saved yet and so
+/// sent after a restart, so they can't be called unsent. `went` if they had gone out before. False, and nothing done, for
+/// any other failure.
+fn keep_trying(s: &mut App, messages: &[(&str, &Unsent)], went: bool, error: &str) -> bool {
+    let now = feed::composer::now_ms();
+    if error != over::layout::SLOW || !messages.iter().all(|(_, m)| m.redelivering(now)) {
         return false;
     }
-    s.unsent.add(id, Unsent { maybe_delivered: true, error: error.into(), ..pending.clone() });
+    let mut chats: Vec<&str> = Vec::new();
+    for (id, message) in messages {
+        s.unsent.add(id, Unsent { maybe_delivered: went && message.maybe_delivered, error: error.into(), ..(*message).clone() });
+        if !chats.contains(id) {
+            chats.push(id);
+        }
+    }
     let clock = s.clock;
-    s.redeliver.entry(id.to_string()).or_insert_with(|| feed::composer::Backoff::starting(clock)).failed(clock);
+    for id in chats {
+        s.redeliver.entry(id.to_string()).or_insert_with(|| feed::composer::Backoff::starting(clock)).failed(clock);
+    }
+    // Once, with all of them in it.
     over::layout::save(s);
     true
 }
 
 fn hold(s: &mut App, id: &str, pending: Unsent) {
-    let held = Unsent { maybe_delivered: false, error: "an earlier message isn't confirmed yet".into(), ..pending };
+    let held = Unsent { maybe_delivered: false, error: HELD.into(), ..pending };
     s.unsent.add(id, held.clone());
     if let Err(error) = over::layout::save_now(s) {
-        if keeps_trying(s, id, &held, &error) {
+        if keep_trying(s, &[(id, &held)], false, &error) {
             return;
         }
         let kept = Unsent { unanswered: false, error: format!("the message couldn't be saved first ({error})"), ..held };
@@ -1069,6 +1094,7 @@ fn retry_key(s: &mut App, id: &str, key: &str, auto: bool, tx: &mut Tx) {
     if unsent.reuses_key() {
         dispatch(s, id, unsent, true, tx);
     } else {
+        let never = never_went(&unsent);
         let mut pending = Unsent { draft: unsent.draft.clone(), turn: unsent.turn.as_ref().and_then(TurnOptions::for_new_send), ..fresh(s, id, unsent.text, unsent.attachments) };
         pending.busy = if auto { unsent.busy } else { steered(unsent.busy, pending.busy) };
         if pending.turn.is_some() && pending.busy == Some(Busy::Steer) {
@@ -1078,6 +1104,9 @@ fn retry_key(s: &mut App, id: &str, key: &str, auto: bool, tx: &mut Tx) {
             pending.sent_at = unsent.sent_at;
             pending.order = unsent.order;
             pending.pin = unsent.pin;
+        }
+        if never {
+            pending.key = unsent.key;
         }
         dispatch(s, id, pending, false, tx);
     }
@@ -1291,14 +1320,12 @@ pub fn together_kept(s: &mut App, kept: &mut [(String, Unsent, bool)], saved: Re
         settle(s, id, &pending.key);
         s.unsent.remove(id, &pending.key);
     }
-    let slow = error == over::layout::SLOW;
-    if slow {
-        kept.iter().for_each(|(id, pending, _)| {
-            keeps_trying(s, id, pending, &error);
-        });
+    let messages: Vec<(&str, &Unsent)> = kept.iter().map(|(id, pending, _)| (id.as_str(), pending)).collect();
+    if keep_trying(s, &messages, false, &error) {
+        return Ok(false);
     }
     over::layout::save(s);
-    if slow { Ok(false) } else { Err(format!("It couldn't be saved first ({error}).")) }
+    Err(format!("It couldn't be saved first ({error})."))
 }
 
 /// Sends several messages as one: they're all kept before any goes, or none goes. For each, whether it waits behind an
@@ -1313,7 +1340,7 @@ pub fn send_together(s: &mut App, messages: Vec<(String, String)>, tx: &mut Tx) 
         let pending = fresh(s, &id, text, Vec::new());
         let waits = waiting_earlier(s, &id) || sending(s, &id);
         if waits {
-            s.unsent.add(&id, Unsent { maybe_delivered: false, error: "an earlier message isn't confirmed yet".into(), ..pending.clone() });
+            s.unsent.add(&id, Unsent { maybe_delivered: false, error: HELD.into(), ..pending.clone() });
         } else {
             s.in_flight.entry(id.clone()).or_default().push(pending.clone());
         }
@@ -1339,7 +1366,7 @@ fn dispatch(s: &mut App, id: &str, pending: Unsent, resent: bool, tx: &mut Tx) {
     ui::window::keep_drafts(s);
     if let Err(error) = over::layout::save_now(s) {
         settle(s, &id, &pending.key);
-        if keeps_trying(s, &id, &pending, &error) {
+        if keep_trying(s, &[(&id, &pending)], resent, &error) {
             return;
         }
         put_back(s, &id, &pending);
