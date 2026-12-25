@@ -1144,7 +1144,8 @@ fn answer(s: &mut App, by: &str, from: Id, what: What, tx: &mut Tx) {
         }
         What::Show(key) => {
             // Nothing if another plugin's page is there now.
-            if let Some(page) = s.chats.get(from).map(|pane| pane.key(&page_key(by))) {
+            let shown = s.chats.get(from).filter(|pane| pane.nav.route().and_then(|at| drawing(s, at)).is_some_and(|p| p.name == by));
+            if let Some(page) = shown.map(|pane| pane.key(&page_key(by))) {
                 tx.scroll_into_view_in(page, key);
             }
         }
@@ -1230,13 +1231,22 @@ pub fn get<'a>(s: &'a App, name: &str) -> Option<&'a Plugin> {
     s.plugins.plugins.iter().find(|p| p.name == name)
 }
 
+fn replacing<'a>(s: &'a App, at: &Route) -> Option<&'a Plugin> {
+    s.plugins.plugins.iter().find(|p| p.manifest.replaces.as_deref() == Some(at.kind()) && at.parts().is_empty())
+}
+
+/// The plugin whose page is at an address, as its own or in place of the app's.
+fn drawing<'a>(s: &'a App, at: &Route) -> Option<&'a Plugin> {
+    replacing(s, at).or_else(|| crate::features::plugins::plugin(s, at))
+}
+
 /// A page drawn by a plugin in place of the app, unless it can't or draws nothing, when the app draws it again.
 pub fn instead(s: &App, cx: &mut Cx<App>, at: &Route, chrome: &rune_kit::KitTheme) -> Option<El> {
     if agenthail_ui::form::touch() {
         // Touch layouts make room for the keyboard and for thumbs in ways a plugin's page doesn't yet.
         return None;
     }
-    let plugin = s.plugins.plugins.iter().find(|p| p.manifest.replaces.as_deref() == Some(at.kind()) && at.parts().is_empty())?;
+    let plugin = replacing(s, at)?;
     let page = plugin.page(s, cx, s.chat().id, chrome).ok()??;
     Some(framed(s, cx, plugin, page, chrome, Some(at)))
 }

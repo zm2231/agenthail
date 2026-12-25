@@ -10,7 +10,11 @@ pub const FEATURE: Feature = Feature { pages: &[&Plugins], ..Feature::NONE };
 const NAME: &str = "plugin";
 const ICON: &Icon = &rune_theme_opencode::icons::EXTENSIONS;
 
-fn plugin<'a>(s: &'a App, at: &Route) -> Option<&'a plugins::Plugin> {
+/// The plugin whose own page is at an address.
+pub fn plugin<'a>(s: &'a App, at: &Route) -> Option<&'a plugins::Plugin> {
+    if !at.is(NAME) {
+        return None;
+    }
     plugins::get(s, at.parts().first()?).filter(|p| p.manifest.page)
 }
 

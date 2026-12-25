@@ -947,15 +947,17 @@ fn a_press_or_a_scroll_stays_with_the_plugin_it_was_meant_for() {
         return;
     }
     let dir = Dir::new("plugin-own");
-    let ui = |opens: &str| format!("import {{ open, show }} from '@agenthail/api'; export function down() {{ show('low'); }} export function render() {{ return <col><row key='go' w={{300}} h={{60}} onPress={{() => open('session/{opens}')}}>{opens}</row><box h={{3000}} /><text key='low'>Low</text></col>; }}");
+    let ui = |opens: &str, inner: &str| format!("import {{ open, show }} from '@agenthail/api'; export function down() {{ show('low'); }} export function render() {{ return <col><row key='go' w={{300}} h={{60}} onPress={{() => open('session/{opens}')}}>{opens}</row>{inner}<box h={{3000}} /><text key='low'>Low</text></col>; }}");
     let home = |name: &str| json!({ "title": name, "replaces": "home", "commands": [{ "name": "down", "title": "Down" }] });
-    let (mut rt, folder) = with(&dir, "first", home("first"), &ui("a"));
-    write(&folder, "second", home("second"), &ui("b"));
+    let (mut rt, folder) = with(&dir, "first", home("first"), &ui("a", "<col key='plugin-page-second' h={100} scrollY><text key='near'>Near</text><box h={900} /><text key='low'>Low</text></col>"));
+    write(&folder, "second", home("second"), &ui("b", ""));
     until(&mut rt, "both load", |rt| rt.state.plugins.plugins.len() == 2);
     rt.update(|s, _| crate::over::nav::go(s, Route::home()));
     settle(&mut rt);
     let top = |rt: &Runtime<App>| rt.elements().iter().find(|e| !e.exiting && e.key.as_deref() == Some("go")).unwrap().rect[1];
     let was = top(&rt);
+    let near = |rt: &Runtime<App>| rt.elements().iter().find(|e| !e.exiting && e.key.as_deref() == Some("near")).unwrap().rect[1];
+    let nearby = near(&rt);
     let run = |rt: &mut Runtime<App>, id: &'static str| {
         rt.update(move |s, tx| {
             crate::commands::run(s, id, tx);
@@ -963,13 +965,13 @@ fn a_press_or_a_scroll_stays_with_the_plugin_it_was_meant_for() {
         settle(rt);
     };
     run(&mut rt, "plugin.second.down");
-    assert_eq!(top(&rt), was, "one that isn't there scrolls nothing");
+    assert_eq!((top(&rt), near(&rt)), (was, nearby), "one that isn't there scrolls nothing, whatever this page calls its own parts");
     let (x, y) = rt.find("go").unwrap();
     rt.pointer_move(x, y);
     rt.pointer_down(x, y);
     rt.frame(DT);
     std::fs::remove_dir_all(folder.join("first")).unwrap();
-    until(&mut rt, "the other takes over", |rt| rt.presented("plugin-page-second").is_some());
+    until(&mut rt, "the other takes over", |rt| rt.presented("plugin-page-first").is_none() && says(rt, "b"));
     rt.pointer_up(x, y);
     settle(&mut rt);
     assert_eq!(rt.state.route(), Some(&Route::home()), "a press begun on the first isn't one on the second");
