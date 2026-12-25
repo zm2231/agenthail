@@ -46,7 +46,7 @@ impl Kind for Plugins {
 
     fn draw(&self, s: &App, cx: &mut Cx<App>, at: &Route, d: &mut Drawing) -> El {
         match plugin(s, at) {
-            Some(plugin) => plugins::draw(s, cx, plugin, d.chrome),
+            Some(plugin) => plugins::draw(s, cx, plugin, d),
             None if at.parts().first().is_some_and(|name| plugins::is_off(s, name)) => missing(s, cx, d, "This plugin is off. You can turn it on in Settings, under General."),
             None if at.parts().first().is_some_and(|name| plugins::is_refused(s, name)) => missing(s, cx, d, "This plugin isn't running, as its files couldn't be loaded."),
             None => missing(s, cx, d, "This plugin isn't installed."),

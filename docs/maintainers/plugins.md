@@ -47,10 +47,15 @@ These look and work as they do everywhere else in the app:
 | | |
 |---|---|
 | `<text type="page\|title\|strong\|body\|meta">` | A text style of the app's. Any `size` follows the text size a person chose; `scaled(n)` does the same for heights. |
-| `<button label icon small quiet onPress />` | |
+| `<button label icon small onPress />` | `quiet` gives it a flat fill in place of the usual raised look. `plain` gives it none until the pointer is over it. |
+| `<select name label options value onChoose />` | A menu to pick one from. `options` are `{ value, label }`, 500 at most, and `onChoose` gets `e.value`. The app keeps whether it's open. Not in a `virtualList`'s row. |
+| `<segments name label options value onChoose />` | The same, side by side, for 12 at most. |
 | `<icon name size color />`, `<avatar name />` | An unknown icon name says which there are. |
 | `<need id />` | The card for one of `app.needs.list`, with its answers. The plugin says where it goes; it can't read what's picked or answer. Once a page, and not in a `virtualList`'s row. |
 | `<measured name>…</measured>` | `height(name)` is how tall it was, for a page that shows only what fits. |
+
+In both, `label` says what's being picked. A `value` that isn't among the options picks none, a `select` with no options can't
+be opened, and `segments` with none draw nothing. Of options with the same value the first is kept, and a long label is cut short.
 
 `show(key)` scrolls the page to an element of its own.
 

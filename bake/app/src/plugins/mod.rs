@@ -2,8 +2,10 @@
 //! `plugin.json` that says what it adds and a `ui.tsx` that draws it. It can use `@agenthail/api` and nothing else: no
 //! files, no network, no timers. Its code only runs to draw its page or because a person did something, for a short time
 //! each go, and one that takes too long is stopped until its files change.
+mod choices;
 mod files;
 
+pub use choices::menu_open;
 pub use files::{Installed, installed, turn};
 
 use std::cell::{Cell, RefCell};
@@ -26,6 +28,7 @@ use serde::Deserialize;
 
 use crate::App;
 use crate::commands::{Command, Keys};
+use crate::kinds::Drawing;
 use crate::ui::chat_pane::{self, Id};
 use files::{Built, News};
 
@@ -67,7 +70,7 @@ const LATER: &str = "The plugin's code is async, and has to do this straight awa
 const TOO_LONG: &str = "It's too long to send.";
 const TOO_MANY: &str = "It asked for too much at once.";
 /// The props whose functions a person sets off. Only what these do before they return counts as the person's doing.
-const BY_HAND: [&str; 4] = ["onPress", "onMiddlePress", "onLink", "onSubmit"];
+const BY_HAND: [&str; 5] = ["onPress", "onMiddlePress", "onLink", "onSubmit", "onChoose"];
 const NO_HOVER: &str = "Plugins have no onHover. To show what the pointer is over, use hover or revealOnHover.";
 
 /// `plugin.json`.
@@ -150,6 +153,7 @@ struct Room {
     /// How much the page has drawn this frame.
     drawn: Cell<usize>,
     tall: Cell<usize>,
+    wide: Cell<f32>,
     /// A mark of everything the page reads.
     reads: Cell<u64>,
     pane: Cell<Id>,
@@ -160,6 +164,9 @@ struct Room {
     cards: RefCell<HashMap<String, El>>,
     /// How tall what the page measures was when it was last laid out.
     heights: RefCell<BTreeMap<String, f32>>,
+    /// The page's `<select>`s as it last drew them, by name, and the one that's open.
+    selects: RefCell<HashMap<String, choices::Choices>>,
+    open: RefCell<Option<String>>,
 }
 
 pub struct Plugin {
@@ -196,6 +203,8 @@ pub struct State {
     now: RefCell<Option<(u64, Rc<Data>)>>,
     /// The text boxes of every plugin's page in every pane. Kept here, so a new version of a plugin finds them as they were.
     typed: HashMap<(&'static str, Id), HashMap<String, TextEdit>>,
+    /// The `<select>` that's open, if one is.
+    open: Option<choices::Open>,
 }
 
 #[cfg(test)]
@@ -206,6 +215,10 @@ impl State {
 
     pub fn typed_for_test(&self, plugin: &'static str, pane: Id, name: &str) -> Option<String> {
         Some(self.typed.get(&(plugin, pane))?.get(name)?.text.clone())
+    }
+
+    pub fn open_for_test(&self) -> Option<&str> {
+        self.open.as_ref().map(|open| open.name.as_str())
     }
 }
 
@@ -402,7 +415,7 @@ fn limit_drawing(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
         let own = ctx.new_local_fn(name, move |ctx, args| {
             let mut given: Vec<Val> = (0..args.len()).map(|i| args.get(i)).collect();
             if let Some(shared) = made.upgrade() {
-                let more: usize = given.iter().map(|x| children(ctx, *x)).sum();
+                let more: usize = given.iter().map(|x| children(ctx, *x) + choices::count(ctx, *x)).sum();
                 shared.draw(ctx, 2 + more)?;
                 for x in &mut given {
                     if ctx.is_object(*x) && !ctx.is_array(*x) {
@@ -432,7 +445,7 @@ fn limit_drawing(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
 }
 
 const BOX: &str = "textBox";
-const OWN: [(&str, &str); 5] = [("button", "appButton"), ("need", "needCard"), ("avatar", "nameAvatar"), ("icon", "appIcon"), ("measured", "measuredBox")];
+const OWN: [(&str, &str); 7] = [("select", "appSelect"), ("segments", "appSegments"), ("button", "appButton"), ("need", "needCard"), ("avatar", "nameAvatar"), ("icon", "appIcon"), ("measured", "measuredBox")];
 
 type Ctx<'a> = rune_psychoscript::HostCtx<'a>;
 
@@ -675,6 +688,9 @@ fn button(shared: &Weak<Shared>, args: &mut NodeArgs) -> Result<El, String> {
     if args.flag("quiet") {
         button = crate::ui::quiet_button(button, &k);
     }
+    if args.flag("plain") {
+        button = button.variant(rune_kit::ButtonVariant::Ghost);
+    }
     if args.flag("small") {
         button = button.control_size(rune_kit::ControlSize::Small);
     }
@@ -763,6 +779,9 @@ fn submitted(s: &mut App, plugin: &'static str, pane: Id, name: &str, submit: &P
 /// Another pane has the keyboard now.
 pub fn put_down(s: &mut App) {
     let pane = s.chat().id;
+    if s.plugins.open.as_ref().is_some_and(|open| open.pane == pane) {
+        s.plugins.open = None;
+    }
     for (_, boxes) in s.plugins.typed.iter_mut().filter(|((_, at), _)| *at == pane) {
         boxes.values_mut().for_each(|edit| edit.focused = false);
     }
@@ -817,17 +836,19 @@ fn load(name: &str, built: Built, now: Rc<Data>) -> Plugin {
     let shared = Rc::new(Shared { now: RefCell::new(now), ..Shared::default() });
     let (made, routed, said) = (shared.clone(), shared.clone(), name.to_string());
     let (plugin, boxes, can) = (known(name), Rc::downgrade(&shared), built.manifest.can.clone());
-    let [buttons_in, needs_in, avatars_in, icons_in, measures_in] = std::array::from_fn(|_| Rc::downgrade(&shared));
+    let [buttons_in, needs_in, avatars_in, icons_in, measures_in, selects_in, segments_in] = std::array::from_fn(|_| Rc::downgrade(&shared));
     let known_props = |name: &str| ["name", "label", "placeholder", "lines", "onSubmit"].contains(&name);
     let options = ScriptOptions::new()
         .palette(Rc::new(colour))
         .time_limit(GO)
         .memory_limit(MEMORY)
         .node(HostNode::new("needCard", move |args| need(&needs_in, args)).props(|name| name == "id"))
-        .node(HostNode::new("appButton", move |args| button(&buttons_in, args)).props(|name| ["label", "icon", "small", "quiet", "onPress"].contains(&name)))
+        .node(HostNode::new("appButton", move |args| button(&buttons_in, args)).props(|name| ["label", "icon", "small", "quiet", "plain", "onPress"].contains(&name)))
         .node(HostNode::new("nameAvatar", move |args| avatar(&avatars_in, args)).props(|name| name == "name"))
         .node(HostNode::new("appIcon", move |args| app_icon(&icons_in, args)).props(|name| ["name", "size", "color"].contains(&name)))
         .node(HostNode::new("measuredBox", move |args| measured(&measures_in, args)).props(|name| name == "name"))
+        .node(HostNode::new("appSelect", move |args| choices::select(plugin, &selects_in, args)).props(choices::known))
+        .node(HostNode::new("appSegments", move |args| choices::segments(&segments_in, args)).props(choices::known))
         .node(HostNode::new(BOX, move |args| input(plugin, &boxes, args)).props(known_props))
         .setup(move |host| api(host, &made, &can))
         .event_router(move |tag, event, tx| routed.during(tag as Id, || event.run(tx)))
@@ -857,8 +878,10 @@ impl Plugin {
         }
         let dark = cx.system_dark();
         let tall = s.chat().sizes.get(HEIGHT).map_or(TALL, |h| h.max(1.0) as usize);
+        let wide = s.chat().sizes.get(WIDTH).copied().unwrap_or(f32::INFINITY);
         let room = self.shared.rooms.borrow_mut().entry(pane).or_default().clone();
         room.tall.set(tall);
+        room.wide.set(wide);
         room.drawn.set(0);
         room.pane.set(pane);
         let (main_kit, kit) = (cx.kit(), cx.with_kit(chrome, |cx| cx.kit()));
@@ -882,6 +905,8 @@ impl Plugin {
             }
             room.typed.replace(typed.clone());
         }
+        room.open.replace(choices::opened(s, self.name, pane));
+        (wide.to_bits(), &*room.open.borrow()).hash(&mut version);
         let version = version.finish();
         room.reads.set(reads.finish());
         // Cards show what the app knows this moment, so a page with any is drawn again whenever the window is. One it asks for
@@ -927,6 +952,9 @@ impl Plugin {
                 let shared = Rc::downgrade(&self.shared);
                 let page = ctx.new_local_fn("page", move |ctx, args| {
                     ctx.obj_set_str(args.get(0), "Memo", Val::UNDEFINED);
+                    if let Some(shared) = shared.upgrade() {
+                        shared.room().selects.borrow_mut().clear();
+                    }
                     let render = held.val(ctx);
                     let made = ctx.call_fn_val(render, Val::UNDEFINED, &[args.get(0)])?;
                     let more = children(ctx, made);
@@ -1018,6 +1046,12 @@ fn take(s: &mut App) -> bool {
     if !news.is_empty() {
         // One a frame, as each may take a go to start.
         agenthail_ui::wake::due(Instant::now() + Duration::from_millis(1));
+    }
+    // A menu belongs to the version that drew it.
+    if let News::Gone(name) | News::Built(name, _) = &next
+        && s.plugins.open.as_ref().is_some_and(|open| open.by == name)
+    {
+        s.plugins.open = None;
     }
     match next {
         News::Off(names) => s.plugins.off = names,
@@ -1162,6 +1196,7 @@ pub fn poll(s: &mut App, at: f64, tx: &mut Tx) -> bool {
             plugin.shared.room.take();
         }
     }
+    crate::ui::window::within(s, crate::ui::window::MAIN, |s| changed |= choices::close_gone(s));
     for (by, go) in asked {
         changed = true;
         crate::ui::window::within(s, crate::ui::window::MAIN, |s| {
@@ -1305,24 +1340,28 @@ fn drawing<'a>(s: &'a App, at: &Route) -> Option<&'a Plugin> {
 }
 
 /// A page drawn by a plugin in place of the app, unless it can't or draws nothing, when the app draws it again.
-pub fn instead(s: &App, cx: &mut Cx<App>, at: &Route, chrome: &rune_kit::KitTheme) -> Option<El> {
+pub fn instead(s: &App, cx: &mut Cx<App>, at: &Route, d: &mut Drawing) -> Option<El> {
     if agenthail_ui::form::touch() {
         // Touch layouts make room for the keyboard and for thumbs in ways a plugin's page doesn't yet.
         return None;
     }
     let plugin = replacing(s, at)?;
-    let page = plugin.page(s, cx, s.chat().id, chrome).ok()??;
-    Some(framed(s, cx, plugin, page, chrome, Some(at)))
+    let page = plugin.page(s, cx, s.chat().id, d.chrome).ok()??;
+    choices::popup(s, plugin, d.layer);
+    Some(framed(s, cx, plugin, page, d.chrome, Some(at)))
 }
 
 /// A plugin's own page, or what's wrong with it.
-pub fn draw(s: &App, cx: &mut Cx<App>, plugin: &Plugin, chrome: &rune_kit::KitTheme) -> El {
-    let page = match plugin.page(s, cx, s.chat().id, chrome) {
-        Ok(Some(page)) => page,
+pub fn draw(s: &App, cx: &mut Cx<App>, plugin: &Plugin, d: &mut Drawing) -> El {
+    let page = match plugin.page(s, cx, s.chat().id, d.chrome) {
+        Ok(Some(page)) => {
+            choices::popup(s, plugin, d.layer);
+            page
+        }
         Ok(None) => rune::el(),
         Err(why) => broken(plugin, &why, &cx.kit()),
     };
-    framed(s, cx, plugin, page, chrome, None)
+    framed(s, cx, plugin, page, d.chrome, None)
 }
 
 /// What a plugin's page scrolls under.

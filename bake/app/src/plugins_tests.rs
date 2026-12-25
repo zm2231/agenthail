@@ -1148,3 +1148,130 @@ fn a_chat_only_the_list_knows_opens_from_a_plugin_like_any_other() {
         assert!(!matches!(crate::over::search::pinned(&rt.state, "old"), feed::search::Pinned::Unpinned), "{key}: what's known of it is kept");
     }
 }
+
+const PICKS: &str = r#"
+import * as ui from "@rune/ui";
+import { open } from "@agenthail/api";
+let [fruit, size, under, many] = ["b", "gone", 0, "none"];
+const FRUIT = [{ value: "a", label: "Same" }, { value: "b", label: "Same" }, { value: "c", label: "Cherry ".repeat(60) }];
+const SIZES = [{ value: "s", label: "Small" }, { value: "l", label: "Large" }];
+export function render() {
+    return <col pad={24} gap={12}>
+        <row gap={8} wrap>
+            <select name="fruit" label="Fruit" options={FRUIT} value={fruit} onChoose={(e) => { fruit = e.value; }} />
+            <select name="none" label="Nothing here" options={[]} value="x" />
+            <select name="many" label="Many" options={Array.from({ length: 500 }, (_, i) => ({ value: `${i}`, label: `Number ${i}` }))} value={many} onChoose={(e) => { many = e.value; open("session/a"); }} />
+        </row>
+        <segments name="size" label="Size" options={SIZES} value={size} onChoose={(e) => { size = e.value; }} />
+        <segments name="long" label="Long" options={[...FRUIT, ...SIZES]} value="b" />
+        <segments name="empty" label="Empty" options={[]} />
+        <text>{`${fruit} ${size} ${many} ${under}`}</text>
+        <col key="under" w="full" h={400} onPress={() => { under += 1; }} />
+        <button label="Plain" plain /><button label="Quiet" quiet />
+    </col>;
+}
+"#;
+
+fn up(rt: &Runtime<App>, name: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some(&format!("plugin-select-{name}-0-content")))
+}
+
+fn click(rt: &mut Runtime<App>, x: f32, y: f32) {
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    settle(rt);
+}
+
+#[test]
+fn a_plugin_offers_choices_with_the_apps_own_controls() {
+    if !isolated("plugins::a_plugin_offers_choices_with_the_apps_own_controls") {
+        return;
+    }
+    let dir = Dir::new("plugin-picks");
+    let (mut rt, _) = with(&dir, "picks", json!({ "title": "Picks", "page": true }), PICKS);
+    rt.update(|s, _| crate::over::nav::go(s, page("picks")));
+    settle(&mut rt);
+    assert!(says(&rt, "b gone none 0"), "a value there's no option for is harmless: {:?}", rt.elements().iter().filter_map(|e| e.text.clone()).collect::<Vec<_>>());
+    let wide = rt.presented("plugin-page-picks").unwrap().0;
+    for e in rt.elements().iter().filter(|e| !e.exiting && e.path.contains("plugin-page-picks") && e.text.is_some()) {
+        assert!(e.rect[0] + e.rect[2] <= wide[0] + wide[2] + 1.0, "{:?} stays on the page: {:?} in {wide:?}", e.text, e.rect);
+    }
+    press(&mut rt, "plugin-select-none-0-trigger");
+    assert!(!crate::kinds::menu_open(&rt.state), "with no options nothing opens");
+    press(&mut rt, "plugin-select-fruit-0-trigger");
+    assert!(up(&rt, "fruit") && crate::kinds::menu_open(&rt.state), "its options are over the page, and the window's keys wait");
+    press(&mut rt, "plugin-select-fruit-0-option-a");
+    assert!(says(&rt, "a gone none 0") && !up(&rt, "fruit"), "options that read the same are told apart");
+    // A press outside closes it and does nothing else.
+    let (x, y) = rt.find("under").unwrap();
+    press(&mut rt, "plugin-select-fruit-0-trigger");
+    click(&mut rt, x, y + 150.0);
+    assert!(!up(&rt, "fruit") && says(&rt, "a gone none 0"), "what's under isn't pressed");
+    click(&mut rt, x, y + 150.0);
+    assert!(says(&rt, "a gone none 1"), "and is once it's closed");
+    press(&mut rt, "plugin-select-fruit-0-trigger");
+    rt.key(KeyEvent { key: Key::Escape, mods: Mods::default() });
+    settle(&mut rt);
+    assert!(!up(&rt, "fruit") && !crate::kinds::menu_open(&rt.state), "Escape closes it");
+    click_words(&mut rt, "Large");
+    assert!(says(&rt, "a l none 1"));
+    press(&mut rt, "plugin-select-many-0-trigger");
+    press(&mut rt, "plugin-select-many-0-option-3");
+    assert_eq!(rt.state.route(), Some(&Route::session("a")), "a choice is the person's doing, so it may open a page");
+}
+
+fn click_words(rt: &mut Runtime<App>, words: &str) {
+    let [x, y, w, h] = row(rt, words).unwrap_or_else(|| panic!("{words} is drawn"));
+    click(rt, x + w / 2.0, y + h / 2.0);
+}
+
+#[test]
+fn an_open_choice_goes_with_its_page_pane_or_plugin() {
+    if !isolated("plugins::an_open_choice_goes_with_its_page_pane_or_plugin") {
+        return;
+    }
+    let dir = Dir::new("plugin-picks-gone");
+    let manifest = json!({ "title": "Picks", "page": true });
+    let (mut rt, folder) = with(&dir, "picks", manifest.clone(), PICKS);
+    let opened = |rt: &mut Runtime<App>| {
+        rt.update(|s, _| {
+            chat_pane::activate(s, 0);
+            crate::over::nav::go(s, page("picks"));
+        });
+        settle(rt);
+        assert!(!up(rt, "fruit"), "it isn't back with the page");
+        press(rt, "plugin-select-fruit-0-trigger");
+        assert!(up(rt, "fruit"));
+    };
+    let closed = |rt: &mut Runtime<App>, what: &str| {
+        settle(rt);
+        assert!(!up(rt, "fruit") && !crate::kinds::menu_open(&rt.state) && rt.state.plugins.open_for_test().is_none(), "{what}");
+    };
+    opened(&mut rt);
+    rt.update(|s, _| crate::over::nav::go(s, Route::home()));
+    closed(&mut rt, "another page");
+    opened(&mut rt);
+    write(&folder, "picks", manifest.clone(), &PICKS.replace("Nothing here", "Nothing now"));
+    until(&mut rt, "the new version", |rt| says(rt, "Nothing now"));
+    closed(&mut rt, "another version");
+    opened(&mut rt);
+    rt.update(|s, _| crate::ui::chat_pane::each(s, |s| crate::plugins::put_down(s)));
+    closed(&mut rt, "another pane has the keyboard");
+    rt.update(|s, _| crate::shell::splits::split(s, rune_kit::shell::DockEdge::Right));
+    settle(&mut rt);
+    opened(&mut rt);
+    rt.update(|s, _| chat_pane::remove(s, 0));
+    closed(&mut rt, "its pane closed");
+    let (mut rt, folder) = with(&dir, "picks", manifest.clone(), PICKS);
+    opened(&mut rt);
+    write(&folder, "picks", manifest.clone(), &PICKS.replace("export function render() {", "export function render() { if (fruit) throw new Error('broken');"));
+    until(&mut rt, "it breaks", |rt| says(rt, "has a problem"));
+    closed(&mut rt, "it broke");
+    write(&folder, "picks", manifest, PICKS);
+    until(&mut rt, "it's mended", |rt| says(rt, "b gone none 0"));
+    opened(&mut rt);
+    std::fs::remove_dir_all(folder.join("picks")).unwrap();
+    until(&mut rt, "it goes", |rt| rt.state.plugins.plugins.is_empty());
+    closed(&mut rt, "its plugin went");
+}

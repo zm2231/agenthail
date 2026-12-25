@@ -44,6 +44,12 @@ declare module "@agenthail/api" {
         ago: string;
     }
 
+    /** One of the `options` of a `<select>` or `<segments>`: what it's known by, and what it says. */
+    export interface Choice {
+        value: string;
+        label: string;
+    }
+
     /** What's true now. Read it while drawing: the page is drawn again whenever it changes. */
     export const app: {
         readonly chats: readonly Chat[];

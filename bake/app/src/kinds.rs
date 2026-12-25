@@ -220,7 +220,7 @@ pub fn missing(s: &App, cx: &mut Cx<App>, d: &Drawing, why: &str) -> El {
 
 /// Draws a page, by a plugin that replaces it if there's one.
 pub fn draw(s: &App, cx: &mut Cx<App>, at: &Route, d: &mut Drawing) -> El {
-    match crate::plugins::instead(s, cx, at, d.chrome) {
+    match crate::plugins::instead(s, cx, at, d) {
         Some(page) => page,
         None => of(at).draw(s, cx, at, d),
     }
@@ -240,7 +240,7 @@ pub fn poll(s: &mut App) -> bool {
 
 /// Whether the page in this pane has a menu open.
 pub fn menu_open(s: &App) -> bool {
-    s.route().is_some_and(|at| of(at).menu_open(s))
+    crate::plugins::menu_open(s) || s.route().is_some_and(|at| of(at).menu_open(s))
 }
 
 /// The page this pane draws: the one it's showing, or a removed chat's, which has a page of its own.
