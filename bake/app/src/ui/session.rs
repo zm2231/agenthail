@@ -231,7 +231,16 @@ fn hash_of(it: impl Hash) -> u64 {
 }
 
 #[derive(Default)]
-pub struct Counted(RefCell<HashMap<String, (u64, Rc<[Rc<Change>]>)>>);
+pub struct Counted(RefCell<HashMap<String, (u64, Rc<[Rc<Change>]>)>>, RefCell<Option<Rc<Laid>>>);
+
+/// A chat's edits, newest first, shared by every place that shows them.
+struct Laid {
+    /// The conversation and folder they were made from.
+    from: (u64, String),
+    edits: Option<u64>,
+    files: Vec<EditId>,
+    diffs: rune_kit::diff::SharedFileDiffs,
+}
 
 struct Change {
     texts: u64,
@@ -285,48 +294,79 @@ pub struct Shown {
     pub chat: String,
     edits: Option<u64>,
     files: Vec<EditId>,
+    /// The reading of the conversation they came from.
+    read: Option<u64>,
 }
 
-/// What a pane's Changes page keeps.
+/// What a pane's Changes page keeps, for each of its tabs.
 #[derive(Default)]
 pub struct Edits {
-    pub diff: rune_kit::diff::DiffState,
-    shown: Shown,
+    tabs: HashMap<agenthail_ui::nav::TabId, OnPage>,
+    none: OnPage,
 }
 
-/// Where a chat's edits are laid out: the window's panel, or a pane's own page.
+#[derive(Default)]
+pub struct OnPage {
+    pub diff: rune_kit::diff::DiffState,
+    shown: Shown,
+    /// How far down it's scrolled.
+    at: Rc<std::cell::Cell<f32>>,
+    /// New edits kept back while it's scrolled down, so what's being read stays where it is.
+    pub waiting: usize,
+    looked: Option<(u64, u64, u64)>,
+}
+
+impl Edits {
+    pub fn on(&self, tab: agenthail_ui::nav::TabId) -> &OnPage {
+        self.tabs.get(&tab).unwrap_or(&self.none)
+    }
+}
+
+/// Where a chat's edits are laid out: the window's panel, or a page in one tab of a pane.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum DiffOf {
     Panel,
-    Pane(super::chat_pane::Id),
+    Page(super::chat_pane::Id, agenthail_ui::nav::TabId),
 }
 
 impl DiffOf {
-    fn of(self, s: &App) -> (&rune_kit::diff::DiffState, &Shown) {
+    /// The page on show in this pane.
+    pub(crate) fn here(s: &App) -> DiffOf {
+        let nav = &s.chat().nav;
+        DiffOf::Page(s.chat().id, nav.ids()[nav.active()])
+    }
+
+    fn page(self, s: &App) -> Option<&OnPage> {
         match self {
-            DiffOf::Pane(id) if let Some(pane) = s.chats.get(id) => {
-                let edits = pane.page::<Edits>();
-                (&edits.diff, &edits.shown)
-            }
-            _ => (&s.diff, &s.diff_shown),
+            DiffOf::Panel => None,
+            DiffOf::Page(pane, tab) => Some(s.chats.get(pane)?.page::<Edits>().on(tab)),
         }
     }
 
-    fn of_mut(self, s: &mut App) -> (&mut rune_kit::diff::DiffState, &mut Shown) {
+    fn page_mut(self, s: &mut App) -> Option<&mut OnPage> {
         match self {
-            DiffOf::Pane(id) if s.chats.get(id).is_some() => {
-                let edits = s.chats.get_mut(id).expect("the pane is there").page_mut::<Edits>();
-                (&mut edits.diff, &mut edits.shown)
-            }
-            _ => (&mut s.diff, &mut s.diff_shown),
+            DiffOf::Panel => None,
+            DiffOf::Page(pane, tab) => Some(s.chats.get_mut(pane)?.page_mut::<Edits>().tabs.entry(tab).or_default()),
         }
+    }
+
+    fn of(self, s: &App) -> (&rune_kit::diff::DiffState, &Shown) {
+        self.page(s).map_or((&s.diff, &s.diff_shown), |p| (&p.diff, &p.shown))
+    }
+
+    fn of_mut(self, s: &mut App) -> (&mut rune_kit::diff::DiffState, &mut Shown) {
+        if self.page(s).is_none() {
+            return (&mut s.diff, &mut s.diff_shown);
+        }
+        let page = self.page_mut(s).expect("it's a page");
+        (&mut page.diff, &mut page.shown)
     }
 
     /// A name for one of its elements, as it may be drawn in several places at once.
     fn key(self, name: &str) -> String {
         match self {
             DiffOf::Panel => name.to_string(),
-            DiffOf::Pane(id) => format!("{name}-page-{id}"),
+            DiffOf::Page(pane, tab) => format!("{name}-page-{pane}-{tab}"),
         }
     }
 }
@@ -335,21 +375,90 @@ pub(crate) fn show_edits(s: &mut App, id: &str) {
     show_edits_in(s, DiffOf::Panel, id);
 }
 
-pub(crate) fn show_edits_in(s: &mut App, place: DiffOf, id: &str) {
-    let edits = edits_key(s, id);
-    let (_, shown) = place.of(s);
-    if shown.chat == id && shown.edits == edits {
-        return;
+/// Keeps the page on show in this pane up with its chat. Whether it changed.
+pub(crate) fn follow_edits(s: &mut App, id: &str) -> bool {
+    let place = DiffOf::here(s);
+    let now = s.panes.get(id).map(|p| (p.generation, p.transcript.revision, s.built_at.to_bits()));
+    let open = s.chat().nav.ids().to_vec();
+    s.chat_mut().page_mut::<Edits>().tabs.retain(|tab, _| open.contains(tab));
+    let Some(page) = place.page_mut(s) else { return false };
+    if page.looked == now && !(page.waiting > 0 && page.at.get() < 1.0) {
+        return false;
     }
-    let (files, diffs): (Vec<_>, Vec<_>) = edited(s, id).into_iter().rev().unzip();
+    page.looked = now;
+    show_edits_in(s, place, id)
+}
+
+pub(crate) fn show_edits_in(s: &mut App, place: DiffOf, id: &str) -> bool {
+    let laid = laid(s, id);
+    let down = place.page(s).is_some_and(|p| p.at.get() >= 1.0);
+    let (diff, shown) = place.of(s);
+    let same = feed::composer::current(&s.rekeyed, &shown.chat) == id;
+    let edits = laid.as_ref().and_then(|l| l.edits);
+    if same && shown.chat == id && shown.edits == edits {
+        return false;
+    }
+    // One that has just moved to a new id, or isn't read again yet, keeps what it showed until its conversation is back.
+    if same && !shown.files.is_empty() && edits.is_none() && s.panes.get(id).is_none_or(|p| !p.caught_up && shown.read != Some(p.generation)) {
+        return false;
+    }
+    let read = s.panes.get(id).map(|p| p.generation);
+    let all = laid.as_ref().map_or(&[][..], |l| &l.files);
+    let new = all.len().saturating_sub(shown.files.len());
+    let keep_back = same && down && new > 0 && all[new..] == shown.files[..];
+    if keep_back {
+        let laid = laid.expect("there are edits");
+        let grew = laid.diffs[new..] != *diff.files();
+        let old = grew.then(|| laid.diffs[new..].to_vec());
+        let page = place.page_mut(s).expect("only a page is scrolled");
+        let moved = std::mem::replace(&mut page.waiting, new) != new;
+        (page.shown.chat, page.shown.read) = (id.to_string(), read);
+        if let Some(old) = old {
+            put(&mut page.diff, &mut page.shown, Rc::new(old), laid.files[new..].to_vec(), true);
+        }
+        return moved || grew;
+    }
+    let (files, diffs) = laid.map_or_else(Default::default, |l| (l.files.clone(), l.diffs.clone()));
+    if let Some(page) = place.page_mut(s) {
+        page.waiting = 0;
+        if !same {
+            page.at.set(0.0);
+        }
+    }
     let (diff, shown) = place.of_mut(s);
-    let same = shown.chat == id;
+    put(diff, shown, diffs, files, same);
+    (shown.chat, shown.edits, shown.read) = (id.to_string(), edits, read);
+    true
+}
+
+/// Lays out these files, folded where the same ones were.
+fn put(diff: &mut rune_kit::diff::DiffState, shown: &mut Shown, diffs: rune_kit::diff::SharedFileDiffs, files: Vec<EditId>, same: bool) {
     let folded: HashSet<EditId> = std::mem::take(&mut shown.files).into_iter().enumerate().filter(|(at, _)| same && diff.collapsed(*at)).map(|(_, file)| file).collect();
-    diff.set_files(diffs);
+    diff.set_shared_files(diffs);
     for (at, _) in files.iter().enumerate().filter(|(_, file)| folded.contains(file)) {
         diff.set_collapsed(at, true);
     }
-    *shown = Shown { chat: id.to_string(), edits, files };
+    shown.files = files;
+}
+
+fn laid(s: &App, id: &str) -> Option<Rc<Laid>> {
+    let pane = s.panes.get(id)?;
+    let from = (pane.transcript.revision, session(s, id).and_then(|x| x.checkout_path()).unwrap_or_default().to_string());
+    let last = pane.counted.1.borrow().clone();
+    if let Some(last) = last.as_ref().filter(|l| l.from == from) {
+        return Some(last.clone());
+    }
+    let edits = edits_key(s, id);
+    let made = match last.filter(|l| l.edits == edits) {
+        Some(last) => Laid { from, edits, files: last.files.clone(), diffs: last.diffs.clone() },
+        None => {
+            let (files, diffs): (Vec<_>, Vec<_>) = edited(s, id).into_iter().rev().unzip();
+            Laid { from, edits, files, diffs: Rc::new(diffs) }
+        }
+    };
+    let made = Rc::new(made);
+    *pane.counted.1.borrow_mut() = Some(made.clone());
+    Some(made)
 }
 
 fn edited(s: &App, id: &str) -> Vec<(EditId, rune_kit::diff::FileDiff)> {
@@ -422,7 +531,9 @@ pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
 }
 
 pub(crate) fn changes_in(s: &App, place: DiffOf, id: &str, k: &Kit) -> El {
-    if !has_edits(s, id) {
+    let (diff, shown) = place.of(s);
+    let kept = feed::composer::current(&s.rekeyed, &shown.chat) == id && !diff.files().is_empty();
+    if !kept && !has_edits(s, id) {
         let note = session(s, id).and_then(|x| feed::edits::checkout_note(x, &s.sessions)).map(|n| format!("{n} Only edits made in this conversation show here."));
         return col()
             .w_full()
@@ -438,11 +549,38 @@ pub(crate) fn changes_in(s: &App, place: DiffOf, id: &str, k: &Kit) -> El {
     }
     let (solid, look) = crate::look::diff(k, crate::look::Surface::Pane);
     let look = look.border(rune::Color::TRANSPARENT).header(agenthail_ui::theme::ground()).hover(agenthail_ui::theme::hover());
-    let diff = rune_kit::diff::DiffView::new(move |s: &App| place.of(s).0, move |s: &mut App| place.of_mut(s).0).key(place.key("diff")).on_scroll_offset(beside::remember(&diff_scroll(place))).look(look).file_header({
+    let diff = rune_kit::diff::DiffView::new(move |s: &App| place.of(s).0, move |s: &mut App| place.of_mut(s).0).key(place.key("diff")).on_scroll_offset({
+        let (under, at) = (beside::remember(&diff_scroll(place)), place.page(s).map(|p| p.at.clone()));
+        move |pos| {
+            if let Some(at) = &at {
+                at.set(pos.offset[1]);
+            }
+            under(pos);
+        }
+    }).look(look).file_header({
         let k = k.clone();
         move |s: &App, f, collapsed| file_row(s, place, f, collapsed, &k)
     });
-    beside::starts_below(&place.key("changes-panel"), col().w_full().grow(1.0).min_h(0.0).px(super::panel::INSET - space::S8).pb(space::S8).child(diff.build(s, &solid)))
+    let mut body = col().w_full().grow(1.0).min_h(0.0).px(super::panel::INSET - space::S8).pb(space::S8).child(diff.build(s, &solid));
+    if let Some(page) = place.page(s) {
+        // A tab that's turned to again is where it was left.
+        body = body.on_mount(move |s: &mut App, tx| {
+            if let Some(at) = place.page(s).map(|p| p.at.get()).filter(|at| *at > 0.0) {
+                tx.scroll_to_y(diff_scroll(place), at);
+            }
+        });
+        if page.waiting > 0 {
+            let words = if page.waiting == 1 { "1 new edit".to_string() } else { format!("{} new edits", page.waiting) };
+            let up = rune_kit::Button::new(words).control_size(rune_kit::ControlSize::Small).on_press(move |s: &mut App, tx: &mut Tx| {
+                if let Some(page) = place.page_mut(s) {
+                    page.at.set(0.0);
+                }
+                tx.scroll_to_y(diff_scroll(place), 0.0);
+            });
+            body = body.child(row().absolute(0.0, space::S8).w_full().justify_center().child(up.build(k).key(place.key("changes-new"))));
+        }
+    }
+    beside::starts_below(&place.key("changes-panel"), body)
 }
 
 pub const DIFF_SCROLL: &str = "diff/scroll";

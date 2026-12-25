@@ -1685,7 +1685,8 @@ fn the_changes_view_follows_its_edits_and_a_fold_stays_with_its_file() {
         rt.update(move |s, _| {
             crate::load_pane(s, "lead");
             let pane = s.panes.get_mut("lead").expect("the chat has a transcript");
-            pane.transcript = Default::default();
+            let revision = std::mem::take(&mut pane.transcript).revision;
+            pane.transcript.revision = revision + 1;
             pane.transcript.prepend(items);
             pane.rebuild(&mut 0);
             crate::refresh_diff(s);
@@ -1734,7 +1735,8 @@ fn a_patch_of_several_files_compares_only_the_one_that_grew_and_folds_by_file() 
         rt.update(move |s, _| {
             crate::load_pane(s, "lead");
             let pane = s.panes.get_mut("lead").expect("the chat has a transcript");
-            pane.transcript = Default::default();
+            let revision = std::mem::take(&mut pane.transcript).revision;
+            pane.transcript.revision = revision + 1;
             pane.transcript.prepend(vec![item]);
             pane.rebuild(&mut 0);
             crate::ui::session::show_edits(s, "lead");

@@ -11,11 +11,6 @@ fn chat<'a>(s: &'a App, at: &'a Route) -> &'a str {
     feed::composer::current(&s.rekeyed, at.chat().unwrap_or_default())
 }
 
-fn show(s: &mut App, at: &Route) {
-    let id = chat(s, at).to_string();
-    session::show_edits_in(s, DiffOf::Pane(s.chat().id), &id);
-}
-
 impl Kind for Changes {
     fn name(&self) -> &'static str {
         agenthail_ui::nav::CHANGES
@@ -39,7 +34,7 @@ impl Kind for Changes {
         rune_kit::KitCx::with_kit(cx, d.chrome, |cx| {
             let k = rune_kit::KitCx::kit(cx);
             let title = crate::over::ui::crumb(&[(&crate::ui::tabs::session_title(s, id), false), ("Changes", true)], &k);
-            let body = rune::col().w_full().h_full().child(session::changes_in(s, DiffOf::Pane(s.chat().id), id, &k));
+            let body = rune::col().w_full().h_full().child(session::changes_in(s, DiffOf::here(s), id, &k));
             let page = agenthail_ui::page::Page::new(body).title(crate::over::nav::title(s, &k, title)).actions(crate::over::ui::needs_button(s, &k));
             crate::over::ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, &main_kit)
         })
@@ -48,15 +43,18 @@ impl Kind for Changes {
     fn arrive(&self, s: &mut App, at: &Route) {
         let id = chat(s, at).to_string();
         crate::load_pane(s, &id);
-        show(s, at);
+        session::follow_edits(s, &id);
     }
 
     fn refresh(&self, s: &mut App, at: &Route) {
         self.arrive(s, at);
     }
 
-    fn heard(&self, s: &mut App, at: &Route) {
-        show(s, at);
+    fn poll(&self, s: &mut App) -> bool {
+        // One that a zoomed pane covers catches up when it's back.
+        let covered = s.chats.layout.maximized().is_some_and(|id| *id != s.chat().id);
+        let Some(id) = s.route().filter(|at| at.is(self.name()) && !covered).map(|at| chat(s, at).to_string()) else { return false };
+        session::follow_edits(s, &id)
     }
 
     fn reads(&self, s: &App, at: &Route) -> Option<String> {
@@ -73,7 +71,7 @@ impl Kind for Changes {
     }
 
     fn scrolls(&self, s: &App, _: &Route) -> Option<Under> {
-        Under::list(session::diff_scroll(DiffOf::Pane(s.chat().id)))
+        Under::list(session::diff_scroll(DiffOf::here(s)))
     }
 
     fn state(&self) -> Option<Box<dyn std::any::Any>> {

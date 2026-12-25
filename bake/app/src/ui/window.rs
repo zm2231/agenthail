@@ -704,9 +704,10 @@ pub fn shown_sessions(s: &App) -> Vec<String> {
     out
 }
 
-/// The chats that pages in view show a part of, without being those chats.
-pub fn read_sessions(s: &App) -> Vec<String> {
-    on_screen(s).flat_map(|(_, panes)| panes.iter()).filter_map(|p| crate::kinds::drawn(&p.nav)).filter_map(|at| crate::kinds::of(at).reads(s, at)).collect()
+/// The chats that pages show a part of, without being those chats. With `drawn`, only those a zoomed pane doesn't cover.
+pub fn read_sessions(s: &App, drawn: bool) -> Vec<String> {
+    let panes = on_screen(s).flat_map(|(_, panes)| panes.iter().filter(move |p| !drawn || crate::shell::splits::drawn(panes).any(|d| d.id == p.id)));
+    panes.filter_map(|p| crate::kinds::drawn(&p.nav)).filter_map(|at| crate::kinds::of(at).reads(s, at)).collect()
 }
 
 /// Whether this one pane still shows `session`.

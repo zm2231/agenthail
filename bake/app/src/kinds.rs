@@ -88,9 +88,6 @@ pub trait Kind: Sync {
     /// What the page shows may have changed while the app wasn't connected.
     fn refresh(&self, _: &mut App, _: &Route) {}
 
-    /// Something arrived, so what the page shows may have changed. Runs for the page each pane is on.
-    fn heard(&self, _: &mut App, _: &Route) {}
-
     /// The chat whose conversation it shows a part of, which is kept up to date with it without counting as looked at.
     fn reads(&self, _: &App, _: &Route) -> Option<String> {
         None

@@ -592,7 +592,7 @@ pub fn load_pane(s: &mut App, id: &str) {
     }
     streams::catch_up(s, id);
     let mut shown = ui::window::shown_sessions(s);
-    shown.extend(ui::window::read_sessions(s));
+    shown.extend(ui::window::read_sessions(s, false));
     while s.lru.len() > 8 {
         let Some(at) = s.lru.iter().position(|x| x != id && !s.windows.holds(x) && !shown.contains(x)) else { break };
         let old = s.lru.remove(at);
@@ -1730,11 +1730,6 @@ fn poll_all(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     let due: Vec<ui::window::Id> = ui::window::ids(s).into_iter().filter(|w| ui::window::diff_due(s, *w, changed)).collect();
     for w in due {
         ui::window::within(s, w, refresh_diff);
-    }
-    if changed {
-        for w in ui::window::ids(s) {
-            ui::window::within(s, w, |s| ui::chat_pane::each(s, over::nav::heard));
-        }
     }
     let row = kinds::drawn(&s.chat().nav).and_then(|at| kinds::of(at).row(s, at));
     match row {

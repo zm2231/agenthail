@@ -238,16 +238,30 @@ fn selected_title(s: &App) -> Option<String> {
 }
 
 /// Moves what the panel is on into a pane beside the chat, which keeps the keyboard.
-pub fn open_beside(s: &mut App) {
+pub fn open_beside(s: &mut App, tx: &mut rune::Tx) {
     let Some(at) = page(s) else { return };
     s.panel.adding = false;
     s.ov.inspector.set_open(false);
-    if s.chats.iter().any(|p| p.nav.tabs().iter().any(|t| t.route() == Some(&at))) {
-        return crate::over::nav::go(s, at);
-    }
     let here = s.chat().id;
-    crate::shell::splits::open_beside(s, agenthail_ui::nav::Nav::new(at), rune_kit::shell::DockEdge::Right);
+    let open = s.chats.iter().find_map(|p| Some((p.id, p.nav.tabs().iter().position(|t| t.route() == Some(&at))?)));
+    s.chats.layout.restore();
+    match open {
+        None => drop(crate::shell::splits::open_beside(s, agenthail_ui::nav::Nav::new(at), rune_kit::shell::DockEdge::Right)),
+        Some((pane, i)) if pane == here => {
+            let tab = s.chat().nav.ids()[i];
+            crate::shell::splits::move_tab(s, here, tab, here, rune_kit::shell::DockEdge::Right);
+        }
+        Some((pane, i)) => {
+            super::chat_pane::within(s, pane, |s| {
+                if s.chat().nav.active() != i {
+                    crate::over::nav::send(s, agenthail_ui::nav::Event::ActivateTab(i));
+                }
+            });
+        }
+    }
     super::chat_pane::activate(s, here);
+    super::chat_pane::take_cursor(s);
+    tx.focus(s.chat().key("composer"), false);
 }
 
 fn view_body(s: &App, x: &Session, id: &str, k: &Kit) -> El {
@@ -403,7 +417,7 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let apps: Vec<_> = crate::over::extensions::pages(s).into_iter().filter(|e| !extension_pinned(s, &e.id())).collect();
     let views = super::panel_views::closed(s, x);
     if let Some(at) = page(s) {
-        m = m.item(MenuItem::new(beside_words(s, &at)).icon(&icons::SPLIT_RIGHT).on_select(open_beside)).separator();
+        m = m.item(MenuItem::new(beside_words(s, &at)).icon(&icons::SPLIT_RIGHT).on_select_tx(open_beside)).separator();
     }
     m = m.group_label("Apps");
     if apps.is_empty() {

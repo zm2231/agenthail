@@ -128,6 +128,10 @@ pub fn send(s: &mut App, ev: Event) {
         }
         Event::OpenBehind(_) if !tabbed => return,
         Event::OpenBehind(route) => Event::OpenBehind(current(s, route)),
+        Event::Link { link: Link::Route(at), now } if at != current(s, at.clone()) => {
+            let link = Link::Route(current(s, at));
+            return send(s, Event::Link { link, now });
+        }
         Event::Link { link, now } => match facts(s).landing(&link) {
             Some(route) if has_tab(s, &route) => {
                 let panel = matches!(link, Link::Session { panel: Some(Panel::Decisions), .. });
@@ -235,12 +239,6 @@ pub fn catalog(s: &mut App) {
 pub fn refresh(s: &mut App) {
     if let Some(route) = s.route().cloned() {
         kinds::of(&route).refresh(s, &route);
-    }
-}
-
-pub fn heard(s: &mut App) {
-    if let Some(route) = kinds::drawn(&s.chat().nav).cloned() {
-        kinds::of(&route).heard(s, &route);
     }
 }
 

@@ -868,10 +868,35 @@ fn edits(rt: &mut Runtime<App>, chat: &'static str, files: &[&str]) {
     rt.update(move |s, _| {
         crate::load_pane(s, chat);
         let pane = s.panes.get_mut(chat).unwrap();
-        pane.transcript = Default::default();
+        let revision = std::mem::take(&mut pane.transcript).revision;
+        pane.transcript.revision = revision + 1;
         pane.transcript.prepend(items);
         pane.rebuild(&mut 0);
     });
+    settle(rt);
+}
+
+/// The edits page a pane shows.
+fn on_page(rt: &Runtime<App>, pane: chat_pane::Id) -> &crate::ui::session::OnPage {
+    let pane = rt.state.chats.get(pane).unwrap();
+    pane.page::<crate::ui::session::Edits>().on(pane.nav.ids()[pane.nav.active()])
+}
+
+/// An agent edits one more file.
+fn one_more(rt: &mut Runtime<App>, chat: &'static str, file: &str) {
+    let made: feed::Item = serde_json::from_value(json!({"id": format!("{chat}-{file}"), "kind": "toolCall", "title": "Edit", "text": json!({"file_path": format!("/w/{file}"), "old_string": "", "new_string": "new\n"}).to_string()})).unwrap();
+    rt.update(|s, _| {
+        let pane = s.panes.get_mut(chat).unwrap();
+        let seq = pane.transcript.seq + 1;
+        pane.waiting.push(feed::source::Message::Batch(feed::source::Batch { seq, events: vec![feed::wire::Event::Upsert(made)] }));
+    });
+    settle(rt);
+}
+
+/// Turns the page of edits to `y`, as a wheel would.
+fn turn(rt: &mut Runtime<App>, y: f32) {
+    let r = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("diff-page-") && e.key.as_deref() == Some("scroll")).expect("it scrolls").rect;
+    rt.wheel(r[0] + 40.0, r[1] + 200.0, -y);
     settle(rt);
 }
 
@@ -912,15 +937,11 @@ fn a_chats_changes_open_beside_it_and_stay_its_own() {
     assert_eq!((files(&rt, false).len(), files(&rt, true)), (1, own.clone()), "the panel shows the other chat's at once");
 
     let page = rt.state.chats.iter().map(|p| p.id).max().unwrap();
-    let folded = |rt: &Runtime<App>| rt.state.chats.get(page).unwrap().page::<crate::ui::session::Edits>().diff.collapsed(0);
+    let folded = |rt: &Runtime<App>| on_page(rt, page).diff.collapsed(0);
     let row = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("diff-page-") && e.key.as_deref() == Some("file-row-0")).unwrap().rect;
     press_at(&mut rt, row);
     assert!(folded(&rt) && !rt.state.diff.collapsed(0), "a fold is its own");
-    rt.update(|s, _| {
-        let made: feed::Item = serde_json::from_value(json!({"id": "a-third", "kind": "toolCall", "title": "Edit", "text": json!({"file_path": "/w/third.rs", "old_string": "", "new_string": "new\n"}).to_string()})).unwrap();
-        s.panes.get_mut("a").unwrap().waiting.push(feed::source::Message::Batch(feed::source::Batch { seq: 99, events: vec![feed::wire::Event::Upsert(made)] }));
-    });
-    settle(&mut rt);
+    one_more(&mut rt, "a", "third.rs");
     assert_eq!(files(&rt, true).len(), 3, "a new edit arrives there");
 
     rt.update(|s, _| {
@@ -965,4 +986,111 @@ fn a_changes_page_comes_from_a_link_and_a_restart_and_outlasts_its_chat() {
     send(&rt, Bg::Removed(vec![feed::watch::Removal { id: "c".into(), unlisted: true, rekeyed_to: None }]));
     settle(&mut rt);
     assert_eq!(files(&rt, true).len(), 1, "what was read stays, as in the chat's own tab");
+}
+
+#[test]
+fn opening_changes_beside_leaves_the_keyboard_with_the_chat() {
+    if !isolated("split::opening_changes_beside_leaves_the_keyboard_with_the_chat") {
+        return;
+    }
+    let dir = Dir::new("split-changes-keys");
+    let mut rt = opened(&dir);
+    edits(&mut rt, "a", &["one.rs"]);
+    letters(&mut rt, "half");
+    for (way, words) in [("first", "half a"), ("open beside it", "half a th"), ("a hidden tab there", "half a thou"), ("a tab of this pane", "half a though")] {
+        rt.update(|s, _| {
+            let there = s.chats.iter().map(|p| p.id).find(|id| *id != FIRST);
+            match (way, there) {
+                ("a hidden tab there", Some(id)) => drop(chat_pane::within(s, id, |s| crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(Route::home())))),
+                ("a tab of this pane", Some(id)) => {
+                    chat_pane::remove(s, id);
+                    crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(Route::changes("a")));
+                    crate::over::nav::go(s, Route::session("a"));
+                }
+                _ => {}
+            }
+            chat_pane::activate(s, FIRST);
+            crate::show_changes(s);
+        });
+        settle(&mut rt);
+        let at = rect(&rt, "panel-add-trigger");
+        press_at(&mut rt, at);
+        let item = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some("Open Changes beside the chat")).expect("the menu offers it").rect;
+        press_at(&mut rt, item);
+        let typed = rt.state.chat().composer.text.clone();
+        letters(&mut rt, &words[typed.len()..]);
+        assert_eq!((rt.state.chat().composer.text.as_str(), rt.state.selected()), (words, Some("a")), "{way}");
+        assert!(!files(&rt, true).is_empty() && rt.state.chats.iter().count() == 2, "{way}: and they show");
+    }
+}
+
+#[test]
+fn each_changes_tab_keeps_its_own_place_and_new_edits_wait_while_one_is_read() {
+    if !isolated("split::each_changes_tab_keeps_its_own_place_and_new_edits_wait_while_one_is_read") {
+        return;
+    }
+    let dir = Dir::new("split-changes-place");
+    let mut rt = opened(&dir);
+    let many: Vec<String> = (0..40).map(|n| format!("f{n}.rs")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    edits(&mut rt, "c", &many);
+    edits(&mut rt, "d", &many);
+    link(&mut rt, "changes/c");
+    let row = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("file-row-0")).unwrap().rect;
+    press_at(&mut rt, row);
+    turn(&mut rt, 640.0);
+    rt.update(|s, _| crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(Route::changes("d"))));
+    settle(&mut rt);
+    let top = |rt: &Runtime<App>| rt.elements().into_iter().filter(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("file-row-"))).map(|e| (e.label.unwrap(), e.rect[1].round())).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+    assert!(top(&rt).1 < 200.0 && top(&rt).0.contains("f39"), "the other starts at its top, unfolded: {:?}", top(&rt));
+    assert!(!on_page(&rt, FIRST).diff.collapsed(0));
+    turn(&mut rt, 190.0);
+    let d = top(&rt);
+    let tab = |rt: &mut Runtime<App>, chat: &str| {
+        let i = rt.state.chat().nav.tabs().iter().position(|t| t.route() == Some(&Route::changes(chat))).unwrap();
+        rt.update(|s, _| crate::over::nav::send(s, agenthail_ui::nav::Event::ActivateTab(i)));
+        settle(rt);
+    };
+    tab(&mut rt, "c");
+    let c = top(&rt);
+    assert!(on_page(&rt, FIRST).diff.collapsed(0) && c != d, "{c:?} {d:?}");
+    tab(&mut rt, "d");
+    assert_eq!(top(&rt), d);
+    tab(&mut rt, "c");
+    assert_eq!(top(&rt), c, "each is where it was left");
+
+    one_more(&mut rt, "c", "new.rs");
+    one_more(&mut rt, "c", "newer.rs");
+    assert_eq!((top(&rt), on_page(&rt, FIRST).waiting), (c, 2), "what's being read stays put");
+    let say = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some("2 new edits")).expect("it says so").rect;
+    press_at(&mut rt, say);
+    assert!(top(&rt).0.contains("newer") && on_page(&rt, FIRST).waiting == 0, "{:?}", top(&rt));
+    assert!(on_page(&rt, FIRST).diff.collapsed(2), "the fold went with its file");
+
+    // The same chat in the panel shares what was compared.
+    rt.update(|s, _| crate::ui::session::show_edits(s, "c"));
+    assert_eq!(rt.state.diff.files_ptr(), on_page(&rt, FIRST).diff.files_ptr());
+
+    // The chat moves to a new id, whose conversation isn't read yet.
+    rt.update(|s, _| {
+        s.rekeyed.insert("c".into(), "c2".into());
+        chat_pane::each(s, |s| crate::over::nav::rekeyed(s, "c", "c2"));
+        s.panes.remove("c");
+    });
+    settle(&mut rt);
+    assert!(top(&rt).0.contains("newer"), "what was there stays until it is");
+    let tabs = rt.state.chat().nav.tabs().len();
+    link(&mut rt, "changes/d");
+    link(&mut rt, "changes/c");
+    assert_eq!((rt.state.route(), rt.state.chat().nav.tabs().len()), (Some(&Route::changes("c2")), tabs), "an old link goes to the tab that's open");
+    rt.update(|s, _| {
+        crate::load_pane(s, "c2");
+        let items = many.iter().map(|f| serde_json::from_value(json!({"id": format!("c-{f}"), "kind": "toolCall", "title": "Edit", "text": json!({"file_path": format!("/w/{f}"), "old_string": "one\n", "new_string": "one\ntwo\n"}).to_string()})).unwrap()).collect();
+        let pane = s.panes.get_mut("c2").unwrap();
+        pane.transcript.prepend(items);
+        pane.caught_up = true;
+    });
+    settle(&mut rt);
+    let page = on_page(&rt, FIRST);
+    assert!(page.diff.files().len() == 40 && page.diff.collapsed(0), "and the fold is still there");
 }
