@@ -49,8 +49,17 @@ enum Done {
     Inbox(Instant, Read),
     Acted(Box<Sending>, Came, Acted),
     Brief(String, Result<Brief, RespondError>),
-    Replied(String, String, String, String, Result<String, RespondError>),
+    Replied(Replied, Result<String, RespondError>),
     Version(Option<String>, Option<String>),
+}
+
+/// A reply to a decision: whom it went to, by which computer, what was typed and what was sent.
+struct Replied {
+    id: String,
+    who: String,
+    words: String,
+    message: String,
+    host: String,
 }
 
 pub struct Sent {
@@ -131,8 +140,6 @@ pub struct State {
     pub replies: HashMap<String, TextEdit>,
     pub replying: HashSet<String>,
     pub replied: HashMap<String, String>,
-    reply_keys: HashMap<String, (String, String)>,
-    pub reply_unknown: HashSet<String>,
     pub drawn: std::cell::RefCell<agenthail_ui::revisions::Revisions<Decision>>,
     pub reviewed: HashMap<WorkKey, Sent>,
     moved: HashMap<String, (time::OffsetDateTime, String)>,
@@ -147,7 +154,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, acting: HashSet::new(), going: HashMap::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), recheck: None, known: HashMap::new(), telling: Vec::new(), told: String::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, unreached: false, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), drawn: Default::default(), reviewed: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default(), menu: None, shown: Default::default(), settled_log: Default::default() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), going: HashMap::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), recheck: None, known: HashMap::new(), telling: Vec::new(), told: String::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, unreached: false, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default(), menu: None, shown: Default::default(), settled_log: Default::default() }
     }
 }
 
@@ -158,10 +165,13 @@ impl State {
 
     /// Keeps a request that may have been answered from being answered again.
     pub fn hold(&mut self, hold: String) {
-        let now = answers::now();
-        self.unconfirmed_at.insert(hold.clone(), now);
+        self.hold_since(hold, answers::now());
+    }
+
+    fn hold_since(&mut self, hold: String, at: Instant) {
+        self.unconfirmed_at.insert(hold.clone(), at);
         self.unconfirmed.insert(hold);
-        self.recheck = Some(now + crate::SETTLE_GRACE + Duration::from_millis(100));
+        self.recheck = Some(answers::now() + crate::SETTLE_GRACE + Duration::from_millis(100));
     }
 
     pub fn held_at(&self, hold: &str) -> Option<Instant> {
@@ -338,6 +348,12 @@ pub fn acted_for_test(s: &mut crate::App, d: &Decision, outcome: &str, (done, go
 }
 
 #[cfg(test)]
+pub fn replied_for_test(s: &mut crate::App, d: &Decision, words: &str, result: Result<(), RespondError>) {
+    let sent = Replied { id: d.id(), who: "the chat".into(), words: words.into(), message: d.parked_reply(words), host: d.host.clone() };
+    let _ = s.ov.inbox.tx.send(Done::Replied(sent, result.map(|()| "Sent".into())));
+}
+
+#[cfg(test)]
 pub fn parked_for_test(s: &mut crate::App, d: &Decision, result: Result<(), RespondError>) {
     let sending = Sending { id: d.id(), to: d.session_id.clone(), outcome: "Not now".into(), reviewed: false, host: d.host.clone(), shown: d.seen() };
     let _ = s.ov.inbox.tx.send(Done::Acted(Box::new(sending), Came::default(), result.map(|()| None).map_err(|e| (e, d.hold_key()))));
@@ -428,8 +444,10 @@ fn drain_done(s: &mut crate::App) -> bool {
                     let _ = ask.send(Ask::Changed);
                 }
                 if let Some((from, true, said)) = &heard {
+                    // What isn't a question is free once a list from late enough still has it: it didn't get there. The
+                    // service refuses a second verdict or dismissal, so trying again can't count twice.
                     let at = &st.unconfirmed_at;
-                    st.unconfirmed.retain(|hold| hold_host(hold) != from || at.get(hold).is_some_and(|set| started < *set || is_request_hold(hold) && set.elapsed() < HELD_FOR) || said.decisions.iter().any(|d| d.holds(hold)));
+                    st.unconfirmed.retain(|hold| hold_host(hold) != from || at.get(hold).is_some_and(|set| started < *set || is_request_hold(hold) && set.elapsed() < HELD_FOR) || said.decisions.iter().any(|d| d.holds(hold)) && (is_request_hold(hold) || at.get(hold).is_some_and(|set| started < *set + crate::SETTLE_GRACE)));
                     let kept = &st.unconfirmed;
                     st.unconfirmed_at.retain(|hold, _| kept.contains(hold));
                 }
@@ -580,7 +598,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                     settle_part(s, &acted_id, &over, &done);
                 }
                 if outcome == COMMENTED {
-                    words.iter().for_each(|w| answers::commented(s, w, error.as_ref()));
+                    words.iter().for_each(|w| answers::came_of(s, w, error.as_ref()));
                 }
                 // Words go with what was taken, or may have been. A comment that may have been stays in its box, to ask about.
                 let went = |w: &&answers::Words| {
@@ -648,24 +666,23 @@ fn drain_done(s: &mut crate::App) -> bool {
                     }
                 }
             }
-            Done::Replied(id, who, words, host, result) => {
+            Done::Replied(Replied { id, who, words, message, host }, result) => {
                 changed = true;
                 let replied_id = id.clone();
                 st.replying.remove(&id);
+                answers::came_of(s, &reply_words(&id, &message), result.as_ref().err());
+                let st = &mut s.ov.inbox;
                 match result {
                     Ok(outcome) => {
                         st.notes.remove(&id);
                         if st.replies.get(&id).is_some_and(|t| t.text.trim() == words) {
                             st.replies.remove(&id);
                         }
-                        st.reply_keys.remove(&id);
-                        st.reply_unknown.remove(&id);
                         st.replied.insert(id, outcome);
                     }
                     Err(e) => {
                         let hold = st.inbox.as_ref().and_then(|i| i.decisions.iter().find(|d| d.id() == id)).map(Decision::hold_key).unwrap_or_default();
                         let why = if e.outcome_unknown() {
-                            st.reply_unknown.insert(id.clone());
                             format!("{} Send as new sends it as a new message.", feed::catalog::unknown_outcome(&e.message))
                         } else if e.maybe_delivered {
                             format!("Sent to {who}, not confirmed: {}", e.message)
@@ -830,14 +847,18 @@ pub fn carry(s: &mut crate::App, next: &mut crate::App, moved: Option<&feed::mov
         if is_request_hold(hold) {
             answers::unknown(next, &now, s.ov.inbox.held_at(hold));
         }
-        next.ov.inbox.hold(now);
+        next.ov.inbox.hold_since(now, s.ov.inbox.held_at(hold).unwrap_or_else(answers::now));
     }
-    for (was, (hold, note)) in s.ov.inbox.notes.iter().filter(|(was, (hold, _))| s.ov.inbox.unconfirmed.contains(hold) || s.ov.inbox.reply_unknown.contains(*was)) {
+    for (was, (hold, note)) in s.ov.inbox.notes.iter().filter(|(was, (hold, _))| s.ov.inbox.unconfirmed.contains(hold) || next.asks.unsettled.iter().any(|u| u.words.key.strip_prefix(REPLY) == Some(was.as_str()))) {
         next.ov.inbox.notes.insert(there_of(was), (held(hold), note.clone()));
     }
     for (was, (d, title, words)) in std::mem::take(&mut s.ov.inbox.words) {
         next.ov.inbox.words.insert(there_of(&was), (there(&d), title, words));
     }
+    // A review being written stays open.
+    let there_note = |n: Note| Note { decision: there(&n.decision), ..n };
+    next.ov.inbox.note = s.ov.inbox.note.take().map(there_note);
+    next.ov.inbox.refused = std::mem::take(&mut s.ov.inbox.refused).into_iter().map(|(d, title, words)| (there(&d), title, words)).collect();
     let own = s.answering.take().map(|a| (None, a));
     let going: Vec<(Option<String>, answers::Attempt)> = own.into_iter().chain(s.ov.inbox.going.drain().map(|(id, a)| (Some(id), a))).collect();
     for (of, a) in going {
@@ -866,12 +887,13 @@ pub fn carry(s: &mut crate::App, next: &mut crate::App, moved: Option<&feed::mov
         tells.push((d.map(|d| there(d).id()).into_iter().chain(chat.map(|chat| id(&chat))).collect(), name, said));
     }
     // Replies: the words of all, and which may have got there.
-    next.ov.inbox.reply_unknown = s.ov.inbox.reply_unknown.iter().map(|was| there_of(was)).collect();
+    for key in next.asks.unsettled.iter_mut().map(|u| &mut u.words.key) {
+        *key = key.strip_prefix(REPLY).map(|was| format!("{REPLY}{}", there_of(was))).unwrap_or_else(|| key.clone());
+    }
     next.ov.inbox.replies = std::mem::take(&mut s.ov.inbox.replies).into_iter().map(|(was, words)| (there_of(&was), words)).collect();
     for d in all.iter().filter(|d| s.ov.inbox.replying.contains(&d.id())) {
         let now = there(d);
-        let said = format!("Sent to {}, not confirmed: {} Send as new sends it as a new message.", title_of(s, d), feed::moved::NO_ANSWER_CAME);
-        next.ov.inbox.reply_unknown.insert(now.id());
+        let said = format!("Sent to {}, not confirmed: {}", title_of(s, d), feed::moved::NO_ANSWER_CAME);
         next.ov.inbox.notes.insert(now.id(), (now.hold_key(), said.clone()));
         tells.push((vec![now.id(), now.session_id.clone()], title(d), said));
     }
@@ -971,9 +993,21 @@ pub fn answer(s: &mut crate::App, d: &Decision, request: &str, response: Respons
 }
 
 pub fn reply(s: &mut crate::App, d: &Decision) {
-    if !s.ov.inbox.reply_unknown.contains(&d.id()) {
+    if reply_may_be_there(s, d) != Some(false) {
         send_reply(s, d);
     }
+}
+
+pub fn reply_words(id: &str, message: &str) -> answers::Words {
+    answers::Words::new(format!("{REPLY}{id}"), message)
+}
+
+const REPLY: &str = "reply:";
+
+/// Whether the reply in the decision's box may be there already: see `answers::may_be_there`.
+pub fn reply_may_be_there(s: &crate::App, d: &Decision) -> Option<bool> {
+    let words = s.ov.inbox.replies.get(&d.id())?.text.trim();
+    answers::may_be_there(s, &reply_words(&d.id(), &d.parked_reply(words)), &d.session_id)
 }
 
 pub fn reply_as_new(s: &mut crate::App, d: &Decision) {
@@ -996,12 +1030,7 @@ fn send_reply(s: &mut crate::App, d: &Decision) {
     s.ov.inbox.notes.remove(&id);
     s.ov.inbox.replied.remove(&id);
     let message = d.parked_reply(&words);
-    let as_new = s.ov.inbox.reply_unknown.remove(&id);
-    let key = match s.ov.inbox.reply_keys.get(&id) {
-        Some((sent, key)) if *sent == message && !as_new => key.clone(),
-        _ => request_key(),
-    };
-    s.ov.inbox.reply_keys.insert(id.clone(), (message.clone(), key.clone()));
+    let key = answers::key_for(s, reply_words(&id, &message), &d.session_id, &client);
     let (tx, session, host) = (s.ov.inbox.tx.clone(), d.session_id.clone(), d.host.clone());
     std::thread::spawn(move || {
         let result = client.send_as(&session, &message, &[], None, None, &key).and_then(|delivered| match delivered {
@@ -1010,7 +1039,7 @@ fn send_reply(s: &mut crate::App, d: &Decision) {
             Delivered::QueuedUntilAnswer(_) => Ok(format!("Queued for {who} until it answers")),
             Delivered::Sent | Delivered::Steered | Delivered::NotSteered => Ok(format!("Sent to {who}")),
         });
-        let _ = tx.send(Done::Replied(id, who, words, host, result));
+        let _ = tx.send(Done::Replied(Replied { id, who, words, message, host }, result));
     });
 }
 
@@ -1061,7 +1090,7 @@ pub fn comment_again(s: &mut crate::App, session: &str, request: &str) {
     let (quote, view) = (words.quote.clone().unwrap_or_default(), words.view.clone());
     let (asked, request) = (request, request.to_string());
     let free = !s.ov.inbox.acting.contains(&d.id()) && !answers::busy(s, &d.session_id, asked);
-    let key = s.hosts.client().cloned().filter(|_| free).map(|client| answers::commenting(s, &d.session_id, asked, &client)).unwrap_or_default();
+    let key = s.hosts.client().cloned().filter(|_| free).map(|client| answers::key_for(s, words.clone(), &d.session_id, &client)).unwrap_or_default();
     let sent = answers::Attempt { comment: true, words: vec![words], ..Default::default() };
     act(s, &d, COMMENTED, &[asked], Vec::new(), sent, move |client, d| {
         client.comment_decision(&d.session_id, &request, &text, &quote, view.as_ref(), &key).map_err(|e| (e, request_hold(&d.session_id, &request)))?;
@@ -1203,16 +1232,17 @@ pub fn send_changes(s: &mut crate::App) {
         return;
     }
     let current = listed(st, &n.decision).filter(|c| loaded_current(s, c));
+    let read = st.inbox.as_ref().is_some_and(|i| i.read.contains(&n.decision.host));
     let why = match &current {
-        None => None,
+        None => (!read).then(|| "The reviews there aren't read yet. Try again in a moment.".into()),
         Some(c) if !reviewable(st, c) => Some(if outdated(st, c) { review::needs_newer_note() } else { "A verdict on this review is still on its way.".into() }),
         Some(_) => None,
     };
     let note = n.text.text.clone();
     let n = s.ov.inbox.note.as_mut().expect("checked above");
     match (current, why) {
-        (None, _) => n.gone = true,
-        (Some(_), Some(why)) => n.why = Some(why),
+        (None, None) => n.gone = true,
+        (_, Some(why)) => n.why = Some(why),
         (Some(current), None) => {
             let title = std::mem::take(&mut n.title);
             s.ov.inbox.note = None;

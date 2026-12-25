@@ -21,7 +21,8 @@ fn current(s: &App, session: &str, d: &Decision) -> bool {
     if crate::ui::answers::over(s, d) {
         return false;
     }
-    let held: Vec<&feed::catalog::OpenRequest> = crate::ui::answers::open_in(s, session);
+    // One whose answer isn't confirmed stays, and its card says so.
+    let held: Vec<&feed::catalog::OpenRequest> = crate::ui::answers::open_or_unsure(s, session);
     let listed = crate::ui::answers::open_of(s, d);
     let sorted = |ids: Vec<&str>| -> Vec<String> {
         let mut ids: Vec<String> = ids.into_iter().map(String::from).collect();

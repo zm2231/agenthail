@@ -18,6 +18,7 @@ pub fn reply_panel(s: &App, tag: &str, d: &Decision, who: &str, k: &Kit) -> El {
     let st = &s.ov.inbox;
     let id = d.id();
     let sending = st.replying.contains(&id);
+    let again = inbox::reply_may_be_there(s, d).filter(|_| !sending);
     let empty = TextEdit::new("");
     let edit = st.replies.get(&id).unwrap_or(&empty);
     let ready = !sending && !edit.text.trim().is_empty();
@@ -33,8 +34,10 @@ pub fn reply_panel(s: &App, tag: &str, d: &Decision, who: &str, k: &Kit) -> El {
     let field = col().w_full().px(12.0).py(8.0).radius(agenthail_ui::theme::radius::CONTROL).fill(agenthail_ui::theme::raised()).border(1.0, agenthail_ui::theme::line()).child(input);
     let send = Button::new(if sending {
         "Sending…".to_string()
-    } else if st.reply_unknown.contains(&id) {
+    } else if again == Some(false) {
         "Send as new".to_string()
+    } else if again.is_some() {
+        "Send again".to_string()
     } else {
         format!("Send to {}", ui::short_title(who, 24))
     }).variant(ButtonVariant::Submit).disabled(!ready).on_press(move |s: &mut App| inbox::reply_as_new(s, &dd)).build(k).key(format!("{tag}-reply-send"));
@@ -42,7 +45,12 @@ pub fn reply_panel(s: &App, tag: &str, d: &Decision, who: &str, k: &Kit) -> El {
     if let Some(sent) = st.replied.get(&id) {
         c = c.child(row().gap(6.0).items_center().child(icon(&icons::CIRCLE_CHECK, k.text_size(12.0)).color(agenthail_ui::theme::ink2())).child(text(sent.clone()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2())));
     }
-    let note = text("It goes to the chat holding the work, as your message.".to_string()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).wrap().shrink().min_w(0.0);
+    let about = match again {
+        Some(true) => "This reply was sent, not confirmed. Sending it again can't send it twice.",
+        Some(false) => "This reply was sent, not confirmed, so it may be there already. Send as new can send it twice.",
+        None => "It goes to the chat holding the work, as your message.",
+    };
+    let note = text(about.to_string()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).wrap().shrink().min_w(0.0);
     c.child(field).child(row().w_full().gap(12.0).items_center().child(note).child(ui::spacer()).child(send))
 }
 

@@ -1,13 +1,13 @@
 //! One answer to each question, on whichever card it's given: the chat's own, or one for the decision that lists it. What's
 //! known of an answer is kept by the chat and the request together, by the chat's id as it is now.
 use std::collections::HashMap;
-use std::time::Instant;
+use std::time::{Duration, Instant, SystemTime};
 
 use feed::decisions::request_hold;
 
 use crate::App;
 use feed::basis::ViewPin;
-use feed::catalog::OpenRequest;
+use feed::catalog::{OpenRequest, RespondError};
 use feed::request::Response;
 
 /// How an answer that was refused, or may not have got there, is told of.
@@ -44,71 +44,103 @@ impl Words {
     }
 }
 
-/// A comment that may have got there. No list says whether it did.
+/// A comment or a reply that was sent and may have got there. No list says whether it did, and the service takes a second one,
+/// so this stays until it's known what became of it.
 pub struct Unsettled {
+    /// What was sent, by the box it's from.
     pub words: Words,
-    /// The service posts it once for this, however often it's asked.
+    /// The service takes it once for this, however often it's asked.
     key: String,
     /// Who asked, about which chat, and when. The service knows the key only from them, and for a month.
     asked: (feed::catalog::Client, String),
-    at: Instant,
-    /// The service can't tell either.
+    at: SystemTime,
+    /// Asking with the key again doesn't tell.
     lost: bool,
-    /// It was sent again, with the same key.
-    again: bool,
+    /// How often it was sent again, with the same key.
+    again: u32,
     /// It was sent before with another key, which may have got there whatever comes of this one.
     older: bool,
 }
 
-const KEY_KEPT: std::time::Duration = std::time::Duration::from_secs(29 * 24 * 3600);
+const DAY: Duration = Duration::from_secs(24 * 3600);
+const KEY_KEPT: Duration = Duration::from_secs(29 * 24 * 3600);
 const UNSETTLED_KEPT: usize = 200;
 
-/// Whether what's in the question's comment box may be there already, and if so, whether sending it again can't post it twice.
-pub fn unsettled(s: &App, chat: &str, request: &str) -> Option<bool> {
+/// Whether these words may be there already, and if so, whether sending them again can't put them there twice.
+pub fn may_be_there(s: &App, words: &Words, chat: &str) -> Option<bool> {
     let chat = feed::composer::current(&s.rekeyed, chat);
-    let u = find_unsettled(s, &comment_box(s, &request_hold(chat, request)))?;
+    let u = s.asks.unsettled.iter().find(|u| u.words == *words)?;
     let same = |client: &feed::catalog::Client| client.asks_as(&u.asked.0, chat) && u.asked.1 == chat;
-    Some(!u.lost && now().saturating_duration_since(u.at) < KEY_KEPT && s.hosts.client().is_some_and(same))
+    // The clock on the wall goes on while the device sleeps, and can be set back a little.
+    let kept = wall().duration_since(u.at).map_or_else(|back| back.duration() < DAY, |passed| passed < KEY_KEPT);
+    Some(!u.lost && kept && s.hosts.client().is_some_and(same))
 }
 
-fn find_unsettled<'a>(s: &'a App, words: &Words) -> Option<&'a Unsettled> {
-    s.asks.unsettled.iter().find(|u| u.words == *words)
+/// As `may_be_there`, for what's in a question's comment box.
+pub fn unsettled(s: &App, chat: &str, request: &str) -> Option<bool> {
+    may_be_there(s, &comment_box(s, &key(s, chat, request)), chat)
 }
 
-/// A comment goes out: the key to send it with, which is the one it had if that still counts.
-pub fn commenting(s: &mut App, chat: &str, request: &str, client: &feed::catalog::Client) -> String {
-    let words = comment_box(s, &key(s, chat, request));
-    if unsettled(s, chat, request) == Some(true)
+/// These words go out: the key to send them with, which is the one they had if that still counts.
+pub fn key_for(s: &mut App, words: Words, chat: &str, client: &feed::catalog::Client) -> String {
+    let before = may_be_there(s, &words, chat);
+    if before == Some(true)
         && let Some(u) = s.asks.unsettled.iter_mut().find(|u| u.words == words)
     {
-        u.again = true;
+        u.again += 1;
         return u.key.clone();
     }
-    let older = find_unsettled(s, &words).is_some();
     s.asks.unsettled.retain(|u| u.words != words);
     let key = feed::catalog::request_key();
-    s.asks.unsettled.push(Unsettled { words, key: key.clone(), asked: (client.clone(), chat.to_string()), at: now(), lost: false, again: false, older });
+    s.asks.unsettled.push(Unsettled { words, key: key.clone(), asked: (client.clone(), chat.to_string()), at: wall(), lost: false, again: 0, older: before.is_some() });
     let over = s.asks.unsettled.len().saturating_sub(UNSETTLED_KEPT);
     s.asks.unsettled.drain(..over);
     key
 }
 
-/// What came of a comment.
-pub fn commented(s: &mut App, words: &Words, error: Option<&feed::catalog::RespondError>) {
+/// What came of sending these.
+pub fn came_of(s: &mut App, words: &Words, error: Option<&RespondError>) {
+    let rekeyed = &s.rekeyed;
     s.asks.unsettled.retain_mut(|u| {
         if u.words != *words {
             return true;
         }
+        // What's said to an id the chat no longer has says nothing of the first one.
+        let retired = feed::composer::current(rekeyed, &u.asked.1) != u.asked.1;
         let Some(e) = error else { return false };
-        // A computer that couldn't be reached this time says nothing of the time before.
-        let open = e.maybe_delivered || u.again && (!e.answered || e.status == 503);
-        u.lost |= e.outcome_unknown() || e.code == KEY_TAKEN || u.older;
-        open || u.lost
+        let refused = if u.again > 0 { !retired && SETTLES.contains(&e.code.as_str()) } else { !e.maybe_delivered && e.code != KEY_TAKEN };
+        u.lost |= u.older || e.outcome_unknown() || e.code == KEY_TAKEN || u.again > 0 && !ask_again(e, u.again);
+        u.older || !refused
     });
 }
 
 /// The service had the key for another request, so it doesn't say what came of this one.
 pub const KEY_TAKEN: &str = "action_idempotency_mismatch";
+/// Asked again with the same key, these say that it was refused the first time too. Anything else can be said before the
+/// service looks at what became of it: see internal/daemon/action_idempotency.go and action_chain.go.
+const SETTLES: [&str; 3] = ["stale", "conflict", "invalid_request"];
+
+/// Whether the same key can still tell another time. The service answers with some failures from then on, and with "submitted"
+/// too where it can't tell.
+fn ask_again(e: &RespondError, times: u32) -> bool {
+    if e.code == "submitted" {
+        return times < 2;
+    }
+    !e.answered || matches!(e.status, 401 | 403 | 429 | 503 | 504) || ["unreadable_reply", "action_reservation_failed"].contains(&e.code.as_str())
+}
+
+#[cfg(test)]
+pub fn key_of(s: &App, words: &Words) -> Option<String> {
+    s.asks.unsettled.iter().find(|u| u.words == *words).map(|u| u.key.clone())
+}
+
+/// The time on the wall. Tests can be ahead of it.
+fn wall() -> SystemTime {
+    #[cfg(test)]
+    return SystemTime::now() + AHEAD.get();
+    #[cfg(not(test))]
+    SystemTime::now()
+}
 
 /// The words of a question's boxes that are in its answer.
 pub fn words_in(s: &App, chat: &str, request: &str, response: &Response) -> Vec<Words> {
@@ -419,7 +451,7 @@ pub fn told(s: &mut App, key: &str, open: bool) {
 
 /// What was sent for it was refused, so it's open, unless that's because it's closed. A refusal by an id the chat no longer
 /// has says neither.
-pub fn refused(s: &mut App, key: &str, why: &feed::catalog::RespondError, retired: bool, since: Option<Instant>) {
+pub fn refused(s: &mut App, key: &str, why: &RespondError, retired: bool, since: Option<Instant>) {
     match feed::decisions::gone(why) {
         true if retired => unknown(s, key, since),
         closed => told(s, key, !closed),
@@ -441,6 +473,11 @@ pub fn open_in<'a>(s: &'a App, chat: &str) -> Vec<&'a OpenRequest> {
     s.requests.get(chat).into_iter().flatten().filter(|r| !settled(s, chat, &r.id) && !closed(s, chat, &r.id)).collect()
 }
 
+/// As `open_in`, with those whose answer isn't confirmed.
+pub fn open_or_unsure<'a>(s: &'a App, chat: &str) -> Vec<&'a OpenRequest> {
+    s.requests.get(chat).into_iter().flatten().filter(|r| (!settled(s, chat, &r.id) || unsure(s, chat, &r.id)) && !closed(s, chat, &r.id)).collect()
+}
+
 /// What time it is for reads and answers. Tests can be ahead of the clock.
 pub fn now() -> Instant {
     #[cfg(test)]
@@ -451,7 +488,7 @@ pub fn now() -> Instant {
 
 #[cfg(test)]
 thread_local! {
-    pub static AHEAD: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
+    pub static AHEAD: std::cell::Cell<Duration> = const { std::cell::Cell::new(Duration::ZERO) };
 }
 
 /// What not to dismiss: questions that may have been answered, and those that are closed.
@@ -482,7 +519,9 @@ pub struct Telling {
     about: Vec<String>,
     title: String,
     said: String,
-    until: f64,
+    /// How much longer a line has to show up, and when that was reckoned.
+    left: f64,
+    seen: f64,
 }
 
 impl Telling {
@@ -499,11 +538,11 @@ const LINE_WAIT: f64 = 0.25;
 /// Tells of something a person did that failed or isn't confirmed: by whichever line about it says so on screen, or else by a
 /// notice.
 pub fn tell(s: &mut App, about: Vec<String>, title: String, said: &str) {
-    let until = s.clock + LINE_WAIT;
+    let seen = s.clock;
     let telling = &mut s.ov.inbox.telling;
     let seq = telling.last().map_or(1, |t| t.seq + 1);
     telling.retain(|t| t.about != about || t.said != said);
-    telling.push(Telling { seq, about, title, said: said.to_string(), until });
+    telling.push(Telling { seq, about, title, said: said.to_string(), left: LINE_WAIT, seen });
     agenthail_ui::wake::poke();
 }
 
@@ -547,7 +586,12 @@ pub fn poll(s: &mut App) -> bool {
     if !s.ov.inbox.telling.is_empty() {
         agenthail_ui::wake::poke();
     }
-    let Some(due) = s.ov.inbox.telling.iter().position(|t| t.until <= clock) else { return false };
+    for t in &mut s.ov.inbox.telling {
+        // A pause, as when the app is busy, isn't time a line had to be drawn in.
+        t.left -= (clock - t.seen).clamp(0.0, LINE_WAIT / 2.0);
+        t.seen = clock;
+    }
+    let Some(due) = s.ov.inbox.telling.iter().position(|t| t.left <= 1e-9) else { return false };
     let t = s.ov.inbox.telling.remove(due);
     let line = format!("{}: {}", t.title, t.said);
     // One after another in one notice, until it's closed.
