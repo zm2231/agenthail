@@ -69,6 +69,8 @@ struct Read {
 
 fn mark(s: &App, k: &Kit) -> u64 {
     let (st, mut h) = (listing::state(s), std::hash::DefaultHasher::new());
+    // A pane's own, as another's may have read as often and found something else.
+    s.chat().id.hash(&mut h);
     (st.changes, st.scope, &st.project, &st.status, &st.surface, &st.query.text, &st.error, listing::current(s), st.loading_more()).hash(&mut h);
     let mut expanded: Vec<_> = st.expanded.iter().collect();
     expanded.sort();

@@ -707,3 +707,32 @@ fn shot() {
         }
     }
 }
+
+#[test]
+fn two_panes_that_read_as_often_but_not_the_same_each_show_their_own() {
+    if !isolated("chats::two_panes_that_read_as_often_but_not_the_same_each_show_their_own") {
+        return;
+    }
+    let dir = Dir::new("chats-own");
+    let (mut rt, _server) = opened(&dir, (1440.0, 900.0), true);
+    rt.update(|s, _| crate::shell::splits::split(s, rune_kit::shell::DockEdge::Right));
+    rest(&mut rt);
+    let panes: Vec<_> = rt.state.chats.iter().map(|p| p.id).collect();
+    // The same filters and as many changes, and more chats in the second.
+    rt.update(|s, _| {
+        for (pane, (n, name)) in panes.iter().zip([(2, "Only in the first"), (5, "Only in the second")]) {
+            chat_pane::within(s, *pane, |s| {
+                let mut listing = long(n, 0);
+                listing.rows.values_mut().for_each(|x| x.name = name.into());
+                let at = listing::state(s).changes;
+                listing::show(s, listing);
+                listing::state_mut(s).changes = 1000.max(at);
+            });
+        }
+    });
+    rt.frame(DT);
+    rt.frame(DT);
+    let words = texts(&rt);
+    let n = |name: &str| words.iter().filter(|w| w.as_str() == name).count();
+    assert_eq!((n("Only in the first"), n("Only in the second")), (2, 5), "{words:?}");
+}
