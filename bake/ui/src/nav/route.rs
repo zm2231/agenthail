@@ -33,6 +33,10 @@ pub const CHATS: &str = "chats";
 pub const APPS: &str = "apps";
 pub const PAGE: &str = "page";
 pub const NEW: &str = "new";
+pub const CHANGES: &str = "changes";
+
+/// The pages that start with the chat they're about, so they follow it to a new id.
+const OF_A_CHAT: [&str; 2] = [SESSION, CHANGES];
 
 impl Route {
     pub fn at(kind: impl Into<Cow<'static, str>>, parts: Vec<String>) -> Route {
@@ -71,6 +75,11 @@ impl Route {
         Route::at(SESSION, vec![id.into()])
     }
 
+    /// What a chat edited.
+    pub fn changes(chat: impl Into<String>) -> Route {
+        Route::at(CHANGES, vec![chat.into()])
+    }
+
     pub fn work(key: WorkKey) -> Route {
         Route::at(WORK, vec![key.ledger, key.id])
     }
@@ -96,6 +105,11 @@ impl Route {
 
     pub fn session_id(&self) -> Option<&str> {
         self.first(SESSION)
+    }
+
+    /// The chat it's about: its own page, or one that shows a part of it.
+    pub fn chat(&self) -> Option<&str> {
+        OF_A_CHAT.iter().find_map(|kind| self.first(kind))
     }
 
     pub fn project_key(&self) -> Option<&str> {
@@ -140,8 +154,8 @@ impl Route {
         self.parts.first().filter(|_| self.is(kind)).map(String::as_str)
     }
 
-    pub(super) fn rekey(&mut self, from: &str, to: &str) {
-        if self.session_id() == Some(from) {
+    pub fn rekey(&mut self, from: &str, to: &str) {
+        if self.chat() == Some(from) {
             self.parts[0] = to.to_string();
         }
     }

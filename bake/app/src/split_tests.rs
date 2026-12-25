@@ -858,3 +858,111 @@ fn a_command_given_the_close_keys_runs_and_nothing_closes() {
     press(&mut rt, Key::Command('w'), CMD);
     assert!(rt.state.chats.layout.maximized().is_some(), "keys saved for another command run it");
 }
+
+/// Gives `chat` these edits, as its agent would make them.
+fn edits(rt: &mut Runtime<App>, chat: &'static str, files: &[&str]) {
+    let items: Vec<feed::Item> = files
+        .iter()
+        .map(|f| serde_json::from_value(json!({"id": format!("{chat}-{f}"), "kind": "toolCall", "title": "Edit", "text": json!({"file_path": format!("/w/{f}"), "old_string": "one\n", "new_string": "one\ntwo\n"}).to_string()})).unwrap())
+        .collect();
+    rt.update(move |s, _| {
+        crate::load_pane(s, chat);
+        let pane = s.panes.get_mut(chat).unwrap();
+        pane.transcript = Default::default();
+        pane.transcript.prepend(items);
+        pane.rebuild(&mut 0);
+    });
+    settle(rt);
+}
+
+/// The files on show in the panel, or on the pages of panes.
+fn files(rt: &Runtime<App>, page: bool) -> Vec<String> {
+    let there = |path: &str| path.contains("diff-page-") == page;
+    rt.elements().into_iter().filter(|e| !e.exiting && there(&e.path) && e.key.as_deref().is_some_and(|k| k.starts_with("file-row-"))).filter_map(|e| e.label).collect()
+}
+
+#[test]
+fn a_chats_changes_open_beside_it_and_stay_its_own() {
+    if !isolated("split::a_chats_changes_open_beside_it_and_stay_its_own") {
+        return;
+    }
+    let dir = Dir::new("split-changes");
+    let mut rt = opened(&dir);
+    edits(&mut rt, "a", &["first.rs", "second.rs"]);
+    edits(&mut rt, "b", &["other.rs"]);
+    rt.update(|s, _| crate::show_changes(s));
+    settle(&mut rt);
+    let own = files(&rt, false);
+    assert_eq!(own.len(), 2, "the panel shows them");
+    let at = rect(&rt, "panel-add-trigger");
+    press_at(&mut rt, at);
+    let item = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some("Open Changes beside the chat")).expect("the menu offers it").rect;
+    press_at(&mut rt, item);
+    assert!(!rt.state.panel.adding);
+    assert!(!crate::over::panel::is_open(&rt.state), "they moved out of the panel");
+    assert_eq!(rt.state.chats.iter().count(), 2);
+    assert_eq!(rt.state.selected(), Some("a"), "the chat keeps the keyboard");
+    assert_eq!(files(&rt, true), own);
+
+    go(&mut rt, "b");
+    assert_eq!(files(&rt, true), own, "they stay while the chat beside them turns to another");
+    assert!(!crate::ui::window::shown_sessions(&rt.state).contains(&"a".to_string()), "and don't count as looking at the chat");
+    rt.update(|s, _| crate::show_changes(s));
+    settle(&mut rt);
+    assert_eq!((files(&rt, false).len(), files(&rt, true)), (1, own.clone()), "the panel shows the other chat's at once");
+
+    let page = rt.state.chats.iter().map(|p| p.id).max().unwrap();
+    let folded = |rt: &Runtime<App>| rt.state.chats.get(page).unwrap().page::<crate::ui::session::Edits>().diff.collapsed(0);
+    let row = rt.elements().into_iter().find(|e| !e.exiting && e.path.contains("diff-page-") && e.key.as_deref() == Some("file-row-0")).unwrap().rect;
+    press_at(&mut rt, row);
+    assert!(folded(&rt) && !rt.state.diff.collapsed(0), "a fold is its own");
+    rt.update(|s, _| {
+        let made: feed::Item = serde_json::from_value(json!({"id": "a-third", "kind": "toolCall", "title": "Edit", "text": json!({"file_path": "/w/third.rs", "old_string": "", "new_string": "new\n"}).to_string()})).unwrap();
+        s.panes.get_mut("a").unwrap().waiting.push(feed::source::Message::Batch(feed::source::Batch { seq: 99, events: vec![feed::wire::Event::Upsert(made)] }));
+    });
+    settle(&mut rt);
+    assert_eq!(files(&rt, true).len(), 3, "a new edit arrives there");
+
+    rt.update(|s, _| {
+        s.rekeyed.insert("a".into(), "a2".into());
+        chat_pane::each(s, |s| crate::over::nav::rekeyed(s, "a", "a2"));
+    });
+    assert_eq!(rt.state.chats.get(page).unwrap().nav.route(), Some(&Route::changes("a2")), "it follows its chat to a new id");
+}
+
+#[test]
+fn a_changes_page_comes_from_a_link_and_a_restart_and_outlasts_its_chat() {
+    if !isolated("split::a_changes_page_comes_from_a_link_and_a_restart_and_outlasts_its_chat") {
+        return;
+    }
+    let dir = Dir::new("split-changes-saved");
+    let mut rt = two(&dir);
+    edits(&mut rt, "c", &["one.rs"]);
+    link(&mut rt, "changes/c");
+    assert_eq!((rt.state.route(), files(&rt, true).len()), (Some(&Route::changes("c")), 1));
+    assert_eq!(rt.state.selected(), None, "it has no message box");
+    let saved = crate::ui::tabs::saved(&rt.state);
+
+    let mut again = app(["a", "b", "c", "d"].into_iter().map(ready).collect(), &dir);
+    crate::ui::tabs::load(&mut again, &saved, &json!(null));
+    let mut back = runtime(again, SIZE);
+    back.update(|s, _| {
+        crate::over::nav::restored(s);
+        chat_pane::each(s, crate::over::nav::refresh);
+    });
+    edits(&mut back, "c", &["one.rs"]);
+    back.update(|s, _| s.panes.get_mut("c").unwrap().waiting.push(feed::source::Message::CaughtUp));
+    settle(&mut back);
+    assert_eq!((back.state.route(), files(&back, true).len()), (Some(&Route::changes("c")), 1));
+
+    if let Some(out) = std::env::var_os("AGENTHAIL_SHOT_DIR") {
+        go(&mut rt, "a");
+        rt.update(|s, _| crate::show_changes(s));
+        settle(&mut rt);
+        super::text_scale::render(&mut rt, SIZE, &std::path::PathBuf::from(out).join("changes-beside.png"));
+    }
+
+    send(&rt, Bg::Removed(vec![feed::watch::Removal { id: "c".into(), unlisted: true, rekeyed_to: None }]));
+    settle(&mut rt);
+    assert_eq!(files(&rt, true).len(), 1, "what was read stays, as in the chat's own tab");
+}

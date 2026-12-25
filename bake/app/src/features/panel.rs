@@ -14,4 +14,9 @@ const COMMANDS: &[Command] = &[
     .group(Group::View)
     .full_menu(Menu { or: Some((panel::is_open, "Hide Inspector")), ..Menu::new("View", "Show Inspector") })
     .row(&icons::PANEL_RIGHT, |s| panel::shown(s).map(|_| if panel::is_open(s) { "Hide inspector" } else { "Show inspector" }.into())),
+    Command::new("panelBeside", "Open the panel's view beside the chat", |s, _| {
+        crate::ui::panel::open_beside(s);
+        true
+    })
+    .row(&icons::SPLIT_RIGHT, |s| crate::ui::panel::page(s).map(|at| crate::ui::panel::beside_words(s, &at))),
 ];

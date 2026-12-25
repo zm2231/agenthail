@@ -72,12 +72,9 @@ pub fn seen(s: &mut App) {
 }
 
 pub fn rekeyed(s: &mut App, from: &str, to: &str) {
-    let moved = Route::session(from);
     let strip = &mut s.chat_mut().strip;
     for route in strip.closed.iter_mut().map(|(r, _, _)| r).chain(strip.closed_titles.iter_mut().map(|(r, _)| r)) {
-        if *route == moved {
-            *route = Route::session(to);
-        }
+        route.rekey(from, to);
     }
 }
 

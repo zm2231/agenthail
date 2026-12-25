@@ -49,7 +49,7 @@ impl Facts {
 
     /// Why the route's subject is gone, if the catalog says it is.
     pub fn gone(&self, route: &Route) -> Option<GoneWhy> {
-        if let Some(id) = route.session_id() {
+        if let Some(id) = route.chat() {
             return self.removed.contains(id).then_some(GoneWhy::SessionRemoved);
         }
         route.project_key().and_then(|key| self.project_gone(key)).or_else(|| self.slot_gone(&route.page()?))

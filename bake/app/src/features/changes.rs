@@ -1,0 +1,82 @@
+use super::Feature;
+use crate::kinds::*;
+use crate::ui::session::{self, DiffOf, Edits};
+
+/// A chat's edits on a page of their own, at `changes/<chat>`.
+pub struct Changes;
+
+pub const FEATURE: Feature = Feature { pages: &[&Changes], ..Feature::NONE };
+
+fn chat<'a>(s: &'a App, at: &'a Route) -> &'a str {
+    feed::composer::current(&s.rekeyed, at.chat().unwrap_or_default())
+}
+
+fn show(s: &mut App, at: &Route) {
+    let id = chat(s, at).to_string();
+    session::show_edits_in(s, DiffOf::Pane(s.chat().id), &id);
+}
+
+impl Kind for Changes {
+    fn name(&self) -> &'static str {
+        agenthail_ui::nav::CHANGES
+    }
+
+    fn opens(&self, at: &Route) -> bool {
+        at.parts().len() == 1
+    }
+
+    fn title(&self, s: &App, at: &Route) -> String {
+        format!("Changes · {}", crate::ui::tabs::session_title(s, chat(s, at)))
+    }
+
+    fn mark(&self, _: &App, _: &Route) -> Mark {
+        Mark::Glyph(Glyph(&agenthail_ui::icons::FILE_TEXT))
+    }
+
+    fn draw(&self, s: &App, cx: &mut Cx<App>, at: &Route, d: &mut Drawing) -> El {
+        let id = chat(s, at);
+        let main_kit = rune_kit::KitCx::kit(cx);
+        rune_kit::KitCx::with_kit(cx, d.chrome, |cx| {
+            let k = rune_kit::KitCx::kit(cx);
+            let title = crate::over::ui::crumb(&[(&crate::ui::tabs::session_title(s, id), false), ("Changes", true)], &k);
+            let body = rune::col().w_full().h_full().child(session::changes_in(s, DiffOf::Pane(s.chat().id), id, &k));
+            let page = agenthail_ui::page::Page::new(body).title(crate::over::nav::title(s, &k, title)).actions(crate::over::ui::needs_button(s, &k));
+            crate::over::ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, &main_kit)
+        })
+    }
+
+    fn arrive(&self, s: &mut App, at: &Route) {
+        let id = chat(s, at).to_string();
+        crate::load_pane(s, &id);
+        show(s, at);
+    }
+
+    fn refresh(&self, s: &mut App, at: &Route) {
+        self.arrive(s, at);
+    }
+
+    fn heard(&self, s: &mut App, at: &Route) {
+        show(s, at);
+    }
+
+    fn reads(&self, s: &App, at: &Route) -> Option<String> {
+        Some(chat(s, at).to_string())
+    }
+
+    fn project(&self, s: &App, at: &Route) -> Option<String> {
+        crate::session(s, chat(s, at)).filter(|x| x.project.is_some()).map(feed::catalog::Session::project_key)
+    }
+
+    fn row(&self, s: &App, at: &Route) -> Option<String> {
+        let id = chat(s, at);
+        s.ov.d.session(id).is_some().then(|| crate::shell::rows::chat_key(id))
+    }
+
+    fn scrolls(&self, s: &App, _: &Route) -> Option<Under> {
+        Under::list(session::diff_scroll(DiffOf::Pane(s.chat().id)))
+    }
+
+    fn state(&self) -> Option<Box<dyn std::any::Any>> {
+        Some(Box::new(Edits::default()))
+    }
+}

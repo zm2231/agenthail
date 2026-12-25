@@ -704,6 +704,11 @@ pub fn shown_sessions(s: &App) -> Vec<String> {
     out
 }
 
+/// The chats that pages in view show a part of, without being those chats.
+pub fn read_sessions(s: &App) -> Vec<String> {
+    on_screen(s).flat_map(|(_, panes)| panes.iter()).filter_map(|p| crate::kinds::drawn(&p.nav)).filter_map(|at| crate::kinds::of(at).reads(s, at)).collect()
+}
+
 /// Whether this one pane still shows `session`.
 pub fn spot_shows(s: &App, (window, pane): crate::transcript::Spot, session: &str) -> bool {
     alive(s, window) && on_screen(s).any(|(w, panes)| w == window && panes.get(pane).is_some_and(|p| session_of(&p.nav) == Some(session)))

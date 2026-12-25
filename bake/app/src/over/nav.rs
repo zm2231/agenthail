@@ -45,11 +45,11 @@ pub fn entry_of(slot: &SlotId) -> String {
     format!("{}/{}/{}", slot.host, slot.ext, slot.name)
 }
 
-fn current(s: &App, route: Route) -> Route {
-    match route.session_id() {
-        Some(id) => Route::session(feed::composer::current(&s.rekeyed, id)),
-        None => route,
+fn current(s: &App, mut route: Route) -> Route {
+    if let Some(id) = route.chat().map(str::to_string) {
+        route.rekey(&id, feed::composer::current(&s.rekeyed, &id));
     }
+    route
 }
 
 /// Moves to the tab in another pane that already has `route` open.
@@ -235,6 +235,12 @@ pub fn catalog(s: &mut App) {
 pub fn refresh(s: &mut App) {
     if let Some(route) = s.route().cloned() {
         kinds::of(&route).refresh(s, &route);
+    }
+}
+
+pub fn heard(s: &mut App) {
+    if let Some(route) = kinds::drawn(&s.chat().nav).cloned() {
+        kinds::of(&route).heard(s, &route);
     }
 }
 

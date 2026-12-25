@@ -287,18 +287,69 @@ pub struct Shown {
     files: Vec<EditId>,
 }
 
+/// What a pane's Changes page keeps.
+#[derive(Default)]
+pub struct Edits {
+    pub diff: rune_kit::diff::DiffState,
+    shown: Shown,
+}
+
+/// Where a chat's edits are laid out: the window's panel, or a pane's own page.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum DiffOf {
+    Panel,
+    Pane(super::chat_pane::Id),
+}
+
+impl DiffOf {
+    fn of(self, s: &App) -> (&rune_kit::diff::DiffState, &Shown) {
+        match self {
+            DiffOf::Pane(id) if let Some(pane) = s.chats.get(id) => {
+                let edits = pane.page::<Edits>();
+                (&edits.diff, &edits.shown)
+            }
+            _ => (&s.diff, &s.diff_shown),
+        }
+    }
+
+    fn of_mut(self, s: &mut App) -> (&mut rune_kit::diff::DiffState, &mut Shown) {
+        match self {
+            DiffOf::Pane(id) if s.chats.get(id).is_some() => {
+                let edits = s.chats.get_mut(id).expect("the pane is there").page_mut::<Edits>();
+                (&mut edits.diff, &mut edits.shown)
+            }
+            _ => (&mut s.diff, &mut s.diff_shown),
+        }
+    }
+
+    /// A name for one of its elements, as it may be drawn in several places at once.
+    fn key(self, name: &str) -> String {
+        match self {
+            DiffOf::Panel => name.to_string(),
+            DiffOf::Pane(id) => format!("{name}-page-{id}"),
+        }
+    }
+}
+
 pub(crate) fn show_edits(s: &mut App, id: &str) {
+    show_edits_in(s, DiffOf::Panel, id);
+}
+
+pub(crate) fn show_edits_in(s: &mut App, place: DiffOf, id: &str) {
     let edits = edits_key(s, id);
-    if s.diff_shown.chat == id && s.diff_shown.edits == edits {
+    let (_, shown) = place.of(s);
+    if shown.chat == id && shown.edits == edits {
         return;
     }
     let (files, diffs): (Vec<_>, Vec<_>) = edited(s, id).into_iter().rev().unzip();
-    let folded: HashSet<EditId> = std::mem::take(&mut s.diff_shown.files).into_iter().enumerate().filter(|(at, _)| s.diff_shown.chat == id && s.diff.collapsed(*at)).map(|(_, file)| file).collect();
-    s.diff.set_files(diffs);
+    let (diff, shown) = place.of_mut(s);
+    let same = shown.chat == id;
+    let folded: HashSet<EditId> = std::mem::take(&mut shown.files).into_iter().enumerate().filter(|(at, _)| same && diff.collapsed(*at)).map(|(_, file)| file).collect();
+    diff.set_files(diffs);
     for (at, _) in files.iter().enumerate().filter(|(_, file)| folded.contains(file)) {
-        s.diff.set_collapsed(at, true);
+        diff.set_collapsed(at, true);
     }
-    s.diff_shown = Shown { chat: id.to_string(), edits, files };
+    *shown = Shown { chat: id.to_string(), edits, files };
 }
 
 fn edited(s: &App, id: &str) -> Vec<(EditId, rune_kit::diff::FileDiff)> {
@@ -367,6 +418,10 @@ fn focus_switch(k: &Kit) -> El {
 }
 
 pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
+    changes_in(s, DiffOf::Panel, id, k)
+}
+
+pub(crate) fn changes_in(s: &App, place: DiffOf, id: &str, k: &Kit) -> El {
     if !has_edits(s, id) {
         let note = session(s, id).and_then(|x| feed::edits::checkout_note(x, &s.sessions)).map(|n| format!("{n} Only edits made in this conversation show here."));
         return col()
@@ -383,17 +438,21 @@ pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
     }
     let (solid, look) = crate::look::diff(k, crate::look::Surface::Pane);
     let look = look.border(rune::Color::TRANSPARENT).header(agenthail_ui::theme::ground()).hover(agenthail_ui::theme::hover());
-    let diff = rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").on_scroll_offset(beside::remember(DIFF_SCROLL)).look(look).file_header({
+    let diff = rune_kit::diff::DiffView::new(move |s: &App| place.of(s).0, move |s: &mut App| place.of_mut(s).0).key(place.key("diff")).on_scroll_offset(beside::remember(&diff_scroll(place))).look(look).file_header({
         let k = k.clone();
-        move |s: &App, f, collapsed| file_row(s, f, collapsed, &k)
+        move |s: &App, f, collapsed| file_row(s, place, f, collapsed, &k)
     });
-    beside::starts_below("changes-panel", col().w_full().grow(1.0).min_h(0.0).px(super::panel::INSET - space::S8).pb(space::S8).child(diff.build(s, &solid)))
+    beside::starts_below(&place.key("changes-panel"), col().w_full().grow(1.0).min_h(0.0).px(super::panel::INSET - space::S8).pb(space::S8).child(diff.build(s, &solid)))
 }
 
 pub const DIFF_SCROLL: &str = "diff/scroll";
 
-fn file_row(s: &App, f: usize, collapsed: bool, k: &Kit) -> El {
-    let Some(file) = s.diff.files().get(f) else { return el() };
+pub(crate) fn diff_scroll(place: DiffOf) -> String {
+    format!("{}/scroll", place.key("diff"))
+}
+
+fn file_row(s: &App, place: DiffOf, f: usize, collapsed: bool, k: &Kit) -> El {
+    let Some(file) = place.of(s).0.files().get(f) else { return el() };
     let (adds, dels) = (file.additions(), file.deletions());
     let path = file.path().to_string();
     let count = |n: usize, sign: &str, color| (n > 0).then(|| text(format!("{sign}{n}")).font(k.text(META)).color(color));
@@ -410,7 +469,7 @@ fn file_row(s: &App, f: usize, collapsed: bool, k: &Kit) -> El {
         .role("button")
         .label(path.clone())
         .expanded(!collapsed)
-        .on_press(move |s: &mut App| s.diff.set_collapsed(f, !collapsed))
+        .on_press(move |s: &mut App| place.of_mut(s).0.set_collapsed(f, !collapsed))
         .child(icon(if collapsed { &agenthail_ui::icons::CHEVRON_RIGHT } else { &agenthail_ui::icons::CHEVRON_DOWN }, k.text_size(12.0)).color(ink3()))
         .child(text(path).font(k.text(META)).color(agenthail_ui::theme::ink()).truncate_head().min_w(0.0).shrink())
         .child(el().grow(1.0).a11y_hidden())

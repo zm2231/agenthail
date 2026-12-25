@@ -1,4 +1,5 @@
 use agenthail_ui::menu::{Menu, MenuItem};
+use agenthail_ui::nav::Route;
 use agenthail_ui::page::Detail;
 use agenthail_ui::theme::{space, radius};
 
@@ -33,16 +34,22 @@ pub struct Kind {
     pub owns: fn(&str) -> bool,
     pub body: fn(&App, &Session, &str, &Kit) -> El,
     pub close: fn(&mut App, &str, &str),
+    /// The page that shows the same, to open beside the chat.
+    pub page: fn(&App, &Session, &str) -> Option<Route>,
+}
+
+fn no_page(_: &App, _: &Session, _: &str) -> Option<Route> {
+    None
 }
 
 fn no_close(_: &mut App, _: &str, _: &str) {}
 
 pub static KINDS: &[Kind] = &[
-    Kind { entries: |_, _| vec![Entry::fixed(OVERVIEW, "Overview")], owns: |id| id == OVERVIEW, body: |s, x, _, k| super::rail::rail(s, x, k), close: no_close },
-    Kind { entries: super::panel_decisions::entries, owns: |id| id == super::panel_decisions::DECISIONS, body: super::panel_decisions::body, close: no_close },
-    Kind { entries: changes_entries, owns: |id| id == CHANGES, body: |s, x, _, k| super::session::changes_panel(s, &x.id, k), close: no_close },
-    Kind { entries: super::panel_views::entries, owns: |id| id.starts_with(super::panel_views::VIEW), body: view_body, close: super::panel_views::close },
-    Kind { entries: extension_entries, owns: |id| id.starts_with(EXTENSION), body: extension_body, close: close_extension },
+    Kind { entries: |_, _| vec![Entry::fixed(OVERVIEW, "Overview")], owns: |id| id == OVERVIEW, body: |s, x, _, k| super::rail::rail(s, x, k), close: no_close, page: no_page },
+    Kind { entries: super::panel_decisions::entries, owns: |id| id == super::panel_decisions::DECISIONS, body: super::panel_decisions::body, close: no_close, page: no_page },
+    Kind { entries: changes_entries, owns: |id| id == CHANGES, body: |s, x, _, k| super::session::changes_panel(s, &x.id, k), close: no_close, page: |_, x, _| Some(Route::changes(x.id.clone())) },
+    Kind { entries: super::panel_views::entries, owns: |id| id.starts_with(super::panel_views::VIEW), body: view_body, close: super::panel_views::close, page: no_page },
+    Kind { entries: extension_entries, owns: |id| id.starts_with(EXTENSION), body: extension_body, close: close_extension, page: extension_page },
 ];
 
 #[derive(Default)]
@@ -206,6 +213,43 @@ fn extension_entries(s: &App, _: &Session) -> Vec<Entry> {
     s.panel.extensions.iter().map(|id| Entry { id: format!("{EXTENSION}{id}"), title: crate::over::extensions::label(s, id), closes: true }).collect()
 }
 
+fn extension_page(_: &App, _: &Session, id: &str) -> Option<Route> {
+    crate::over::nav::slot_of(id.trim_start_matches(EXTENSION)).map(Route::app_page)
+}
+
+/// The page that shows what the panel is on.
+pub fn page(s: &App) -> Option<Route> {
+    let x = crate::session(s, s.selected()?).filter(|_| crate::over::panel::is_open(s) && crate::shell::splits::possible(s))?;
+    let tab = selected(s, x);
+    (kind(&tab)?.page)(s, x, &tab)
+}
+
+/// What opening it beside the chat is called.
+pub fn beside_words(s: &App, at: &Route) -> String {
+    let name = selected_title(s).unwrap_or_else(|| crate::kinds::of(at).title(s, at));
+    format!("Open {name} beside the chat")
+}
+
+fn selected_title(s: &App) -> Option<String> {
+    let x = crate::session(s, s.selected()?)?;
+    let tab = selected(s, x);
+    let title = entries(s, x).into_iter().find(|e| e.id == tab)?.title;
+    Some(title.split(" · ").next().unwrap_or_default().to_string())
+}
+
+/// Moves what the panel is on into a pane beside the chat, which keeps the keyboard.
+pub fn open_beside(s: &mut App) {
+    let Some(at) = page(s) else { return };
+    s.panel.adding = false;
+    s.ov.inspector.set_open(false);
+    if s.chats.iter().any(|p| p.nav.tabs().iter().any(|t| t.route() == Some(&at))) {
+        return crate::over::nav::go(s, at);
+    }
+    let here = s.chat().id;
+    crate::shell::splits::open_beside(s, agenthail_ui::nav::Nav::new(at), rune_kit::shell::DockEdge::Right);
+    super::chat_pane::activate(s, here);
+}
+
 fn view_body(s: &App, x: &Session, id: &str, k: &Kit) -> El {
     let name = id.trim_start_matches(super::panel_views::VIEW);
     let key = Key::new(&x.id, name, Place::Tab);
@@ -317,7 +361,7 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> Detail {
     let tabs = row().gap(space::S2).items_center().px(space::S4).children(moving.into_iter().map(|e| (e, true)).map(tab_el));
     let add = rune_kit::IconButton::new(&rune_theme_opencode::icons::PLUS)
         .label("Add a tab")
-        .help("Add an app or a closed view as a tab")
+        .help("Add a tab, or open this one beside the chat")
         .control_size(rune_kit::ControlSize::Small)
         .expanded(s.panel.adding)
         .on_press(|s: &mut App| s.panel.adding = !s.panel.adding)
@@ -358,6 +402,9 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let mut m = Menu::new(ADD).title("Add to the panel").open(true).min_width(220.0).placement(rune_kit::Placement::BottomEnd).on_close(|s: &mut App| s.panel.adding = false);
     let apps: Vec<_> = crate::over::extensions::pages(s).into_iter().filter(|e| !extension_pinned(s, &e.id())).collect();
     let views = super::panel_views::closed(s, x);
+    if let Some(at) = page(s) {
+        m = m.item(MenuItem::new(beside_words(s, &at)).icon(&icons::SPLIT_RIGHT).on_select(open_beside)).separator();
+    }
     m = m.group_label("Apps");
     if apps.is_empty() {
         m = m.item(MenuItem::new(if crate::over::extensions::listing(s) { "Looking for apps…" } else { "No other apps with a page" }).disabled(true));
