@@ -352,6 +352,10 @@ fn fit(ctx: &mut Ctx, list: Val, page: usize) {
         return;
     }
     ctx.obj_set_str(list, "maxH", Val::from(page));
+    // A share of the room it's in, such as 75%, is kept.
+    if field(ctx, "h").and_then(|h| ctx.as_str(h).map(|h| h.to_string())).is_some_and(|h| h != "full") {
+        return;
+    }
     for (name, usual) in [("minH", Val::from(0usize)), ("shrink", Val::bool(true))] {
         if field(ctx, name).is_none() {
             ctx.obj_set_str(list, name, usual);

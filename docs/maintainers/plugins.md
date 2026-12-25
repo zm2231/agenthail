@@ -29,8 +29,8 @@ A page is laid out like a web page: in an area as large as the pane, that scroll
 made is changed, so an element with `h="full"` is exactly as tall as the pane, and clips what doesn't fit unless it has
 `scrollY`.
 
-A `virtualList` is as tall as its rows, but never taller than the pane. To keep one in view with a title or a footer, make the
-page `h="full"`: the list gives up the room they need.
+A `virtualList` that scrolls and has no height or `maxH` of its own is as tall as its rows, up to the height of the pane. To
+keep one in view with a title or a footer, make the page `h="full"`: a list directly in it gives up the room they need.
 
 ```tsx
 <col h="full">
@@ -38,6 +38,20 @@ page `h="full"`: the list gives up the room they need.
   <virtualList key="rows" count={n} estimatedRowHeight={24} version={v} renderRow={row} scrollToIndex={at} />
 </col>
 ```
+
+With anything between the page and the list, such as a section with padding, let that give up room too, with `shrink minH={0}`:
+
+```tsx
+<col h="full">
+  <text>Title</text>
+  <col shrink minH={0} pad={12}>
+    <virtualList key="rows" count={n} estimatedRowHeight={24} version={v} renderRow={row} scrollToIndex={at} />
+  </col>
+  <text>Footer</text>
+</col>
+```
+
+A list inside a row of another list follows a pane's new height only if the outer list has a number or a string for `version`.
 
 ## Limits
 

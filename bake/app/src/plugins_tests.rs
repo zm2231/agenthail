@@ -565,9 +565,14 @@ fn a_list_is_as_tall_as_its_rows_and_every_row_can_be_reached() {
         assert!(row(&rt, "Footer").is_some_and(|r| r[1] < 900.0), "{name}: the footer can be reached: {:?}", row(&rt, "Footer"));
     }
     // As plugins.md says to keep a list in view among other things.
-    let rt = shown("jumps", "ui.col({ h: 'full' }, [ui.text('Title'), list(400, { key: 'rows', scrollToIndex: 190 }), ui.text('Footer')])");
-    for words in ["Title", "Row 190", "Footer"] {
-        assert!(row(&rt, words).is_some_and(|r| r[1] > 0.0 && r[1] + r[3] <= 900.0), "{words} is in view: {:?}", row(&rt, words));
+    for (name, made) in [
+        ("jumps", "ui.col({ h: 'full' }, [ui.text('Title'), list(400, { key: 'rows', scrollToIndex: 190 }), ui.text('Footer')])"),
+        ("section", "ui.col({ h: 'full' }, [ui.text('Title'), ui.col({ shrink: true, minH: 0, pad: 12 }, [list(400, { key: 'rows', scrollToIndex: 190 })]), ui.text('Footer')])"),
+    ] {
+        let rt = shown(name, made);
+        for words in ["Title", "Row 190", "Footer"] {
+            assert!(row(&rt, words).is_some_and(|r| r[1] > 0.0 && r[1] + r[3] <= 900.0), "{name}: {words} is in view: {:?}", row(&rt, words));
+        }
     }
     let rt = shown("log", "ui.col({ w: 'full', h: 'full', scrollY: true, stickBottom: true }, [ui.box({ h: 1500 }), ui.text('Latest')])");
     assert!(row(&rt, "Latest").is_some_and(|r| r[1] < 900.0), "a log starts at its end: {:?}", row(&rt, "Latest"));
