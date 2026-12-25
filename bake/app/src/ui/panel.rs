@@ -234,7 +234,8 @@ fn selected_title(s: &App) -> Option<String> {
     let x = crate::session(s, s.selected()?)?;
     let tab = selected(s, x);
     let title = entries(s, x).into_iter().find(|e| e.id == tab)?.title;
-    Some(title.split(" · ").next().unwrap_or_default().to_string())
+    // The app's own say how many after it. What an agent called a view is said whole.
+    Some(if pinned(&tab).is_some() { title.split(" · ").next().unwrap_or_default().to_string() } else { title })
 }
 
 /// Moves what the panel is on into a pane beside the chat, which keeps the keyboard.

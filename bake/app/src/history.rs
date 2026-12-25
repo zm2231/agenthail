@@ -71,6 +71,7 @@ pub fn take_older(s: &mut App, id: String, generation: u64, result: Result<Older
     pane.earlier.loading = false;
     if std::mem::take(&mut pane.held) {
         (pane.blocks, pane.revs) = (Vec::new(), Vec::new());
+        pane.views.take();
         pane.rebuild(&mut counter);
         s.panes_moved = true;
     }

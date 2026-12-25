@@ -100,6 +100,8 @@ pub struct Pane {
     pub bodies: HashMap<String, crate::history::Read>,
     pub shown: HashMap<String, usize>,
     pub generation: u64,
+    /// The latest of each view its blocks show, newest first. Made when first asked for, until the blocks change.
+    pub views: std::cell::OnceCell<Vec<feed::item::ViewRef>>,
     pub counted: crate::ui::session::Counted,
     pub waiting: Vec<feed::source::Message>,
     pub applied_at: Option<f64>,
@@ -212,6 +214,7 @@ impl Pane {
             read_at: HashMap::new(),
             bodies: HashMap::new(),
             shown: HashMap::new(),
+            views: Default::default(),
             generation: PANES.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             counted: Default::default(),
             waiting: Vec::new(),
@@ -225,6 +228,7 @@ impl Pane {
         if self.blocks.is_empty() && self.transcript.items().is_empty() && !self.caught_up && self.earlier.next.is_none() && !prev.blocks.is_empty() {
             self.reload = self.reload.max(prev.reload).max(prev.transcript.items().len());
             (self.blocks, self.revs, self.held) = (prev.blocks, prev.revs, true);
+            self.views.take();
         }
     }
 
@@ -246,6 +250,7 @@ impl Pane {
             };
             revs.push(rev);
         }
+        self.views.take();
         self.blocks.truncate(start);
         self.revs.truncate(start);
         self.blocks.extend(tail);

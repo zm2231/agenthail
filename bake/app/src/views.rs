@@ -314,35 +314,44 @@ fn in_turns(rest: Lists, room: usize) -> Vec<(Key, u64)> {
 }
 
 pub fn latest_version(s: &App, session: &str, name: &str) -> Option<u64> {
-    s.panes.get(session)?.blocks.iter().rev().find_map(|b| match &b.kind {
-        Kind::View { view, .. } if view.name == name => Some(view.version),
-        _ => None,
-    })
+    known(s, session).iter().find(|v| v.name == name).map(|v| v.version)
 }
 
 /// What a chat's agent called a view, or its name until that's known.
 pub fn title(s: &App, session: &str, name: &str) -> String {
     let read = |k: &&Key| k.session == session && k.name == name;
-    let told = listed(s, session).into_iter().find(|v| v.name == name).map(|v| v.title);
+    let told = known(s, session).iter().find(|v| v.name == name).map(|v| v.title.clone());
     let told = told.or_else(|| s.views.pages.iter().find(|(k, _)| read(k)).and_then(|(_, p)| Some(p.loaded.as_ref()?.title.clone())));
+    let told = told.or_else(|| crate::ui::tabs::saved_title(s, &agenthail_ui::nav::Route::chat_view(session, name)));
     told.filter(|title| !title.is_empty()).unwrap_or_else(|| name.to_string())
 }
 
 pub fn listed(s: &App, session: &str) -> Vec<feed::item::ViewRef> {
-    let Some(pane) = s.panes.get(session) else { return Vec::new() };
-    let mut out: Vec<feed::item::ViewRef> = Vec::new();
-    for block in pane.blocks.iter().rev() {
-        if let Kind::View { view, .. } = &block.kind
-            && !out.iter().any(|v| v.name == view.name)
-        {
-            out.push(view.clone());
+    known(s, session).to_vec()
+}
+
+/// The latest of each view a chat shows, newest first.
+fn known<'a>(s: &'a App, session: &str) -> &'a [feed::item::ViewRef] {
+    let Some(pane) = s.panes.get(session) else { return &[] };
+    pane.views.get_or_init(|| {
+        let mut out: Vec<feed::item::ViewRef> = Vec::new();
+        for block in pane.blocks.iter().rev() {
+            if let Kind::View { view, .. } = &block.kind
+                && !out.iter().any(|v| v.name == view.name)
+            {
+                out.push(view.clone());
+            }
         }
-    }
-    out
+        out
+    })
 }
 
 pub fn pump(s: &mut App) -> bool {
     let mut changed = false;
+    if s.views.asked.iter().any(|k| !k.place.stands(s)) {
+        let asked = std::mem::take(&mut s.views.asked);
+        s.views.asked = asked.into_iter().filter(|k| k.place.stands(s)).collect();
+    }
     let wanted = wanted(s);
     for (key, version) in &wanted {
         let views = &mut s.views;

@@ -28,6 +28,8 @@ const LIST_WIDTH: f32 = 40.0;
 #[derive(Default)]
 pub struct State {
     names: HashMap<String, (Option<String>, Option<String>)>,
+    /// What tabs that came back from last time said, for pages that can't tell yet.
+    titles: HashMap<Route, String>,
     last_on: Option<bool>,
 }
 
@@ -143,6 +145,16 @@ pub fn session_title(s: &App, id: &str) -> String {
             feed::tabs::title(alias.as_deref(), name.as_deref(), id, &label)
         }
     }
+}
+
+/// What a page's tab said last time, for one that isn't read yet.
+pub fn saved_title(s: &App, route: &Route) -> Option<String> {
+    s.tabs.titles.get(route).cloned()
+}
+
+/// Whether a chat's own title is known, even if only from last time.
+pub fn names(s: &App, id: &str) -> bool {
+    crate::session(s, id).is_some() || s.tabs.names.contains_key(id)
 }
 
 pub fn route_title(s: &App, route: &Route) -> String {
@@ -580,6 +592,8 @@ fn nav_of(s: &mut App, saved: &Value) -> Option<Nav> {
     for (route, title) in &routes {
         if let (Some(id), Some(title)) = (route.session_id(), title) {
             s.tabs.names.insert(id.to_string(), (None, Some(title.to_string())));
+        } else if let Some(title) = title {
+            s.tabs.titles.insert(route.clone(), title.to_string());
         }
     }
     let active = saved["active"].as_u64().unwrap_or(0) as usize;

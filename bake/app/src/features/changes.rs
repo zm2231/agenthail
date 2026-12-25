@@ -26,7 +26,9 @@ impl Kind for Changes {
     }
 
     fn title(&self, s: &App, at: &Route) -> String {
-        format!("Changes · {}", crate::ui::tabs::session_title(s, chat(s, at)))
+        let id = chat(s, at);
+        let saved = if crate::ui::tabs::names(s, id) { None } else { crate::ui::tabs::saved_title(s, at) };
+        saved.unwrap_or_else(|| format!("Changes · {}", crate::ui::tabs::session_title(s, id)))
     }
 
     fn mark(&self, _: &App, _: &Route) -> Mark {

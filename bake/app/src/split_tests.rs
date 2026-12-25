@@ -1471,3 +1471,70 @@ fn a_web_view_opens_beside_its_chat_each_page_its_own() {
     });
     assert_eq!(rt.state.route(), Some(&Route::chat_view("a2", "sales")));
 }
+
+#[test]
+fn a_views_page_is_told_by_its_title_from_the_start_and_costs_a_long_chat_nothing() {
+    if !isolated("split::a_views_page_is_told_by_its_title_from_the_start_and_costs_a_long_chat_nothing") {
+        return;
+    }
+    use crate::views::{Key as View, Place};
+    let dir = Dir::new("split-view-title");
+    let mut rt = opened(&dir);
+    let title = "Sales · Europe / r\u{e9}sum\u{e9}";
+    let items: Vec<feed::Item> = serde_json::from_value(json!([
+        {"id": "v1", "kind": "toolCall", "title": "mcp__agenthail__agenthail_view", "callId": "k1", "text": "{\"name\":\"sales\"}"},
+        {"id": "r1", "kind": "toolResult", "callId": "k1", "text": "{}", "view": {"name": "sales", "title": title, "height": 240, "version": 1}},
+    ]))
+    .unwrap();
+    rt.update(|s, _| {
+        let pane = s.panes.get_mut("a").unwrap();
+        pane.waiting.push(feed::source::Message::Batch(feed::source::Batch { seq: pane.transcript.seq + 1, events: items.into_iter().map(feed::wire::Event::Upsert).collect() }));
+        crate::ui::panel::open_view(s, "sales");
+    });
+    settle(&mut rt);
+    let at = crate::ui::panel::page(&rt.state).unwrap();
+    assert_eq!(crate::ui::panel::beside_words(&rt.state, &at), format!("Open {title} beside the chat"));
+    rt.update(|s, _| crate::show_changes(s));
+    edits(&mut rt, "b", &["one.rs"]);
+    assert_eq!(crate::ui::panel::beside_words(&rt.state, &Route::changes("a")), "Open Changes beside the chat");
+
+    link(&mut rt, "view/a/sales");
+    let seen = |rt: &Runtime<App>| rt.state.panes["a"].views.get().map(|v| v.as_ptr());
+    let was = seen(&rt);
+    assert!(was.is_some());
+    for _ in 0..5 {
+        rt.update(|_, _| ());
+        rt.frame(DT);
+    }
+    assert_eq!(seen(&rt), was, "nothing is looked for again while nothing arrives");
+
+    // A view asked for past the most there may be goes with its tab.
+    let here = rt.state.chat().id;
+    let place = Place::Page(here, rt.state.chat().nav.ids()[rt.state.chat().nav.active()]);
+    rt.update(|s, _| {
+        s.views.ask(&View::new("a", "sales", place.clone()));
+        crate::over::nav::close_tab(s, s.chat().nav.active());
+    });
+    settle(&mut rt);
+    assert!(crate::views::wanted(&rt.state).iter().all(|(k, _)| k.place != place));
+    let rev = rt.state.views.rev;
+    for _ in 0..5 {
+        rt.frame(DT);
+    }
+    assert_eq!(rt.state.views.rev, rev, "and leaves the app at rest");
+
+    // What a tab said last time stands until its chat is read.
+    link(&mut rt, "view/a/sales");
+    rt.update(|s, _| crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(Route::changes("gone"))));
+    settle(&mut rt);
+    let mut saved = crate::ui::tabs::saved(&rt.state);
+    for tab in saved["tabs"].as_array_mut().unwrap() {
+        if tab["url"].as_str().unwrap().contains("changes") {
+            tab["title"] = "Changes \u{b7} Its name".into();
+        }
+    }
+    let mut again = app(["a", "b"].into_iter().map(ready).collect(), &dir);
+    crate::ui::tabs::load(&mut again, &saved, &json!(null));
+    assert_eq!(crate::ui::tabs::route_title(&again, &Route::chat_view("a", "sales")), title);
+    assert_eq!(crate::ui::tabs::route_title(&again, &Route::changes("gone")), "Changes \u{b7} Its name");
+}
