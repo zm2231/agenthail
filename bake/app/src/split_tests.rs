@@ -1170,3 +1170,58 @@ fn edits_taken_back_while_a_page_is_read_leave_the_rest_as_they_are() {
     rt.update(|s, _| drop(s.panes.remove("c")));
     assert_eq!(held.strong_count(), 0);
 }
+
+#[test]
+fn a_tab_not_turned_to_lately_still_counts_and_history_that_cant_be_read_is_told_of() {
+    if !isolated("split::a_tab_not_turned_to_lately_still_counts_and_history_that_cant_be_read_is_told_of") {
+        return;
+    }
+    let dir = Dir::new("split-changes-known");
+    let mut rt = opened(&dir);
+    edits(&mut rt, "c", &["one.rs", "two.rs"]);
+    link(&mut rt, "changes/c");
+    let row = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("file-row-1")).unwrap().rect;
+    press_at(&mut rt, row);
+    rt.update(|s, _| splits::split(s, DockEdge::Right));
+    settle(&mut rt);
+    let other = rt.state.chats.active();
+    rt.update(|s, _| {
+        chat_pane::within(s, FIRST, |s| crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(Route::home())));
+    });
+    settle(&mut rt);
+    one_more(&mut rt, "c", "three.rs");
+    assert_eq!(on_page(&rt, other).diff.files().len(), 3);
+    rt.update(|s, _| {
+        splits::close(s, other);
+        s.panes.remove("c");
+    });
+    settle(&mut rt);
+
+    let paths = |rt: &Runtime<App>| on_page(rt, FIRST).diff.files().iter().map(|f| f.path().rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>();
+    let says = |rt: &Runtime<App>, words: &str| rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(words));
+    link(&mut rt, "changes/c");
+    assert_eq!(paths(&rt), ["two.rs", "one.rs"], "before anything is read again");
+    let reading = |rt: &mut Runtime<App>, f: &dyn Fn(&mut crate::transcript::Pane)| {
+        rt.update(|s, _| f(s.panes.get_mut("c").unwrap()));
+        settle(rt);
+    };
+    let tail: feed::Item = serde_json::from_value(json!({"id": "c-three.rs", "kind": "toolCall", "title": "Edit", "text": json!({"file_path": "/w/three.rs", "old_string": "", "new_string": "new\n"}).to_string()})).unwrap();
+    reading(&mut rt, &|p| {
+        p.transcript.prepend(vec![tail.clone()]);
+        p.caught_up = true;
+        p.earlier.note = Some("Still catching up".into());
+    });
+    assert_eq!(paths(&rt), ["three.rs", "two.rs", "one.rs"], "and with only its end");
+    assert!(on_page(&rt, FIRST).diff.collapsed(2));
+    assert!(says(&rt, "Still catching up") && says(&rt, "Try again"), "a first look that failed can be tried again");
+    let shared = on_page(&rt, FIRST).diff.files_ptr();
+    let word: feed::Item = serde_json::from_value(json!({"id": "said", "kind": "message", "role": "assistant", "text": "Done"})).unwrap();
+    reading(&mut rt, &|p| p.waiting.push(feed::source::Message::Batch(feed::source::Batch { seq: 50, events: vec![feed::wire::Event::Upsert(word.clone())] })));
+    assert_eq!(on_page(&rt, FIRST).diff.files_ptr(), shared, "words that edit nothing copy nothing");
+    let gone = feed::history::Miss::Gone.note();
+    reading(&mut rt, &|p| (p.earlier.next, p.earlier.note) = (Some(0), Some(feed::history::Miss::Gone.note())));
+    assert_eq!(paths(&rt).len(), 3, "a start that isn't kept says nothing about them");
+    assert!(says(&rt, &gone) && !says(&rt, "Try again"));
+    reading(&mut rt, &|p| p.earlier.note = None);
+    assert_eq!(paths(&rt), ["three.rs"], "one that has been read does");
+}

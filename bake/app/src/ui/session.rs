@@ -256,9 +256,22 @@ impl Laid {
     }
 }
 
-/// The edits last laid out for each chat, for as long as something shows them.
+/// The edits laid out for each chat, latest first, for as long as something keeps them: a tab nobody has turned to
+/// lately may be the only one to remember some.
 #[derive(Default)]
-pub struct LaidOut(RefCell<HashMap<String, std::rc::Weak<Laid>>>);
+pub struct LaidOut(RefCell<Vec<(String, std::rc::Weak<Laid>)>>);
+
+impl LaidOut {
+    fn known(&self, s: &App, id: &str) -> Vec<Rc<Laid>> {
+        self.0.borrow().iter().filter(|(chat, _)| feed::composer::current(&s.rekeyed, chat) == id).filter_map(|(_, l)| l.upgrade()).collect()
+    }
+
+    fn add(&self, id: &str, laid: &Rc<Laid>) {
+        let mut all = self.0.borrow_mut();
+        all.retain(|(_, l)| l.strong_count() > 0);
+        all.insert(0, (id.to_string(), Rc::downgrade(laid)));
+    }
+}
 
 struct Change {
     texts: u64,
@@ -457,9 +470,9 @@ fn put(diff: &mut rune_kit::diff::DiffState, shown: &mut Shown, diffs: rune_kit:
     shown.files = files;
 }
 
-/// Whether a conversation has been read back to its start.
+/// Whether a conversation has been read back to its start. One whose start can't be had never is.
 fn whole(pane: &crate::transcript::Pane) -> bool {
-    pane.caught_up && !pane.earlier.more()
+    pane.caught_up && !pane.earlier.more() && pane.earlier.note.is_none()
 }
 
 fn laid(s: &App, id: &str) -> Option<Rc<Laid>> {
@@ -470,33 +483,27 @@ fn laid(s: &App, id: &str) -> Option<Rc<Laid>> {
     if let Some(last) = last.as_ref().filter(|l| l.from == from) {
         return Some(last.clone());
     }
-    // What this reading hasn't come back to yet, from the one before it.
-    let (before, carried) = match &last {
-        Some(last) => (Some(last.clone()), last.carried),
-        None => {
-            let before = s.laid.0.borrow().iter().filter(|(chat, _)| feed::composer::current(&s.rekeyed, chat) == id).find_map(|(_, l)| l.upgrade());
-            let all = before.as_ref().map_or(0, |l| l.files.len());
-            (before, all)
-        }
+    // What this reading hasn't come back to yet, from those before it.
+    let before = match &last {
+        Some(last) => vec![(last.clone(), last.files.len() - last.carried)],
+        None => s.laid.known(s, id).into_iter().map(|l| (l, 0)).collect(),
     };
-    let carried: Vec<(EditId, rune_kit::diff::FileDiff)> = before.filter(|_| !whole).map_or_else(Vec::new, |l| {
-        let from = l.files.len() - carried;
-        l.files[from..].iter().zip(&l.diffs[from..]).filter(|(file, _)| pane.transcript.item(&file.item).is_none()).map(|(file, diff)| (file.clone(), diff.clone())).collect()
-    });
+    let mut had = HashSet::new();
+    let known = before.iter().filter(|_| !whole).flat_map(|(l, from)| (*from..l.files.len()).map(move |at| (l, at)));
+    let carried: Vec<(&Rc<Laid>, usize)> = known.filter(|(l, at)| pane.transcript.item(&l.files[*at].item).is_none() && had.insert(&l.files[*at])).collect();
     let edits = edits_key(s, id);
-    let made = match last.filter(|l| l.edits == edits && l.carried == carried.len()) {
+    let made = match last.as_ref().filter(|l| l.edits == edits && l.carried == carried.len()) {
         Some(last) => Laid { from, edits, files: last.files.clone(), diffs: last.diffs.clone(), carried: last.carried, older: last.older.clone() },
         None => {
             let kept = carried.len();
+            let carried = carried.into_iter().map(|(l, at)| (l.files[at].clone(), l.diffs[at].clone()));
             let (files, diffs): (Vec<_>, Vec<_>) = edited(s, id).into_iter().rev().chain(carried).unzip();
             Laid { from, edits, files, diffs: Rc::new(diffs), carried: kept, older: Default::default() }
         }
     };
     let made = Rc::new(made);
     *pane.counted.1.borrow_mut() = Some(made.clone());
-    let mut out = s.laid.0.borrow_mut();
-    out.retain(|chat, l| l.strong_count() > 0 && feed::composer::current(&s.rekeyed, chat) != id);
-    out.insert(id.to_string(), Rc::downgrade(&made));
+    s.laid.add(id, &made);
     Some(made)
 }
 
@@ -572,17 +579,21 @@ pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
 /// Said on a page while the start of its chat hasn't been read, as edits made there aren't on it.
 fn further_back(s: &App, place: DiffOf, id: &str, k: &Kit) -> Option<El> {
     let earlier = &s.panes.get(id).filter(|_| place != DiffOf::Panel)?.earlier;
-    earlier.next.filter(|next| *next > 0)?;
+    if earlier.note.is_none() && earlier.next.is_none_or(|next| next == 0) {
+        return None;
+    }
     let of = id.to_string();
-    let more = rune_kit::Button::new("Look further back")
-        .variant(rune_kit::ButtonVariant::Ghost)
-        .control_size(rune_kit::ControlSize::Small)
-        .disabled(earlier.loading || !crate::history::can_load(s, id))
-        .on_press(move |s: &mut App| crate::history::retry_older(s, &of))
-        .build(k)
-        .key(place.key("changes-earlier"));
+    let more = earlier.more().then(|| {
+        rune_kit::Button::new(if earlier.note.is_some() { "Try again" } else { "Look further back" })
+            .variant(rune_kit::ButtonVariant::Ghost)
+            .control_size(rune_kit::ControlSize::Small)
+            .disabled(earlier.loading || !crate::history::can_load(s, id))
+            .on_press(move |s: &mut App| crate::history::retry_older(s, &of))
+            .build(k)
+            .key(place.key("changes-earlier"))
+    });
     let said = earlier.note.clone().unwrap_or_else(|| "Earlier edits in this chat haven't been read".into());
-    Some(row().w_full().pt(space::S8).px(space::S8).gap(space::S8).items_center().child(text(said).font(k.text(META)).color(ink3()).truncate().min_w(0.0)).child(el().grow(1.0)).child(more))
+    Some(row().w_full().pt(space::S8).px(space::S8).gap(space::S8).items_center().child(text(said).font(k.text(META)).color(ink3()).truncate().min_w(0.0)).child(el().grow(1.0)).children(more))
 }
 
 pub(crate) fn changes_in(s: &App, place: DiffOf, id: &str, k: &Kit) -> El {
