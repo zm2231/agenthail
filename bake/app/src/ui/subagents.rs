@@ -353,6 +353,15 @@ fn keep_open_lineage(s: &mut App, parent: &str, rows: &[Session]) -> bool {
     moved
 }
 
+/// Goes to the chat, or opens it in its own window from a window that keeps to one chat.
+pub(crate) fn open(s: &mut App, id: &str) {
+    if s.windows.current() == super::window::MAIN {
+        crate::over::nav::go(s, agenthail_ui::nav::Route::session(id));
+    } else {
+        super::window::show(s, id);
+    }
+}
+
 fn child_row(s: &App, c: &Session, k: &Kit) -> El {
     let state = if feed::derive::sessions::listed_need(c, &s.ov.needs) { State::NeedsYou } else { c.state(s.ov.d.shown) };
     let id = c.id.clone();
@@ -366,7 +375,7 @@ fn child_row(s: &App, c: &Session, k: &Kit) -> El {
         .radius(7.0)
         .hover(agenthail_ui::theme::tone(0.06))
         .help(if c.archived { "Archived" } else { state.label() })
-        .on_press(move |s: &mut App| crate::select(s, &id))
+        .on_press(move |s: &mut App| open(s, &id))
         .child(el().size(7.0, 7.0).radius(3.5).fill(state_color(state)))
         .child(text(crew::label(c)).font(k.text(CAPTION)).color(theme::ink()).truncate().grow(1.0).min_w(0.0))
         .child(text(catalog::ago(&c.last_active, s.now)).font(k.text(META)).color(ink3()))
@@ -413,7 +422,7 @@ pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {
                 .py(5.0)
                 .radius(7.0)
                 .hover(agenthail_ui::theme::tone(0.06))
-                .on_press(move |s: &mut App| crate::select(s, &id))
+                .on_press(move |s: &mut App| open(s, &id))
                 .child(icon(&icons::CORNER, k.text_size(12.0)).color(ink()))
                 .child(text(format!("Spawned by {}", p.title())).font(k.text(CAPTION)).color(ink()).truncate().min_w(0.0)),
         );
