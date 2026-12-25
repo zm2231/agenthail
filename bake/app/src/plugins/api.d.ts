@@ -50,6 +50,79 @@ declare module "@agenthail/api" {
         label: string;
     }
 
+    /** What the Chats page's list is narrowed to. */
+    export interface ChatQuery {
+        /** What the search box holds now. What was last read may be for fewer letters. */
+        search: string;
+        scope: "running" | "current" | "all" | "archived";
+        status: string | null;
+        agent: string | null;
+        /** A project's key. */
+        project: string | null;
+    }
+
+    /** A project's chats in the list. */
+    export interface ChatGroup {
+        key: string;
+        name: string;
+        /** How many chats it has, how many of those read need the person, and how many are working. */
+        chats: number;
+        needs: number;
+        working: number;
+        /** Where its chats are, if any is on another computer. */
+        computers: readonly string[];
+        /** The address of the project's page, if it has one. */
+        open: string | null;
+        /** How many aren't shown, a chat and the ones it started counting as one. Known before they're read. */
+        hidden: number;
+        /** Whether all of it is asked for, so there may be less to show. Those not read yet come in by themselves. */
+        unfolded: boolean;
+        branches: readonly {
+            id: string;
+            /** Null when the project's branches needn't be told apart. */
+            label: string | null;
+            computer: string | null;
+            /** Whether it has uncommitted changes. */
+            dirty: boolean;
+            /** For `<chat id={row.id} depth={row.depth} />`. */
+            rows: readonly { id: string; depth: number }[];
+        }[];
+    }
+
+    export interface ChatList {
+        query: ChatQuery;
+        /** What it can be narrowed to, and how many chats each scope has once that's known. */
+        scopes: readonly (Choice & { count: number | null })[];
+        statuses: readonly Choice[];
+        agents: readonly Choice[];
+        projects: readonly Choice[];
+        groups: readonly ChatGroup[];
+        /** What to say when there are no groups: that it's loading, or that nothing matches. */
+        nothing: string;
+        /** Why it couldn't be read. */
+        problem: string | null;
+        loadingMore: boolean;
+        /** Whether there's another page to read. */
+        more: boolean;
+        /** Changes when anything here does, for a `virtualList`'s `version`. */
+        version: string;
+    }
+
+    /**
+     * The Chats page's list, each pane's own. The app reads it and keeps it up to date. Only for a page that draws Chats instead
+     * of the app: anywhere else these throw. All but `list` work only straight from a press, a choice or a command.
+     */
+    export const chats: {
+        /** The list as last read. Read it while drawing. */
+        list(): ChatList;
+        /** Changes what's shown. What's left out stays as it is, and null is any. */
+        narrow(change: Partial<ChatQuery>): void;
+        /** Shows all of a project's chats, by its group's key, or only the first few. */
+        unfold(project: string, all: boolean): void;
+        /** Reads the next page, or tries again. */
+        load(what: "more" | "again"): void;
+    };
+
     /** What's true now. Read it while drawing: the page is drawn again whenever it changes. */
     export const app: {
         readonly chats: readonly Chat[];

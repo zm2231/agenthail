@@ -2,6 +2,7 @@
 //! `plugin.json` that says what it adds and a `ui.tsx` that draws it. It can use `@agenthail/api` and nothing else: no
 //! files, no network, no timers. Its code only runs to draw its page or because a person did something, for a short time
 //! each go, and one that takes too long is stopped until its files change.
+mod chats;
 mod choices;
 mod files;
 
@@ -116,6 +117,7 @@ enum What {
     /// Scrolls the page to an element of its own, by its key.
     Show(String),
     Send { chat: String, words: String },
+    Chats(chats::Ask),
 }
 
 /// Everything the plugin asked for while one press, submit or command ran. It's all done or none of it.
@@ -167,6 +169,8 @@ struct Room {
     /// The page's `<select>`s as it last drew them, by name, and the one that's open.
     selects: RefCell<HashMap<String, choices::Choices>>,
     open: RefCell<Option<String>>,
+    /// The pane's list of chats, while the page is in place of the one that shows it.
+    list: RefCell<Option<Rc<chats::List>>>,
 }
 
 pub struct Plugin {
@@ -329,11 +333,7 @@ fn api(host: &mut Host, shared: &Rc<Shared>, can: &[Can]) -> JsResult<()> {
     let asks = Rc::downgrade(shared);
     let send = ctx.new_local_fn("send", move |ctx, args| {
         // Noted as well as thrown, as the plugin may not mind it but a person would.
-        let refuse = |why| {
-            if let Some(go) = asks.upgrade().as_ref().and_then(|shared| shared.go.try_borrow_mut().ok()).as_mut().and_then(|go| go.as_mut()) {
-                go.refused = Some(why);
-            }
-        };
+        let refuse = |why| asks.upgrade().iter().for_each(|shared| shared.refuse(why));
         if !may_send {
             refuse("This plugin doesn't say that it sends messages.");
             return Err(JsError::runtime(NOT_SENDING).to_val(ctx));
@@ -371,6 +371,7 @@ fn api(host: &mut Host, shared: &Rc<Shared>, can: &[Can]) -> JsResult<()> {
         Ok(Val::from(kit.map_or(points, |k| f64::from(k.text_size(points as f32)))))
     });
     ctx.obj_set_str(module, "scaled", scaled);
+    chats::api(ctx, module, shared);
     host.register_module("@agenthail/api", module);
     Ok(())
 }
@@ -415,7 +416,7 @@ fn limit_drawing(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
         let own = ctx.new_local_fn(name, move |ctx, args| {
             let mut given: Vec<Val> = (0..args.len()).map(|i| args.get(i)).collect();
             if let Some(shared) = made.upgrade() {
-                let more: usize = given.iter().map(|x| children(ctx, *x) + choices::count(ctx, *x)).sum();
+                let more: usize = given.iter().map(|x| children(ctx, *x) + choices::count(ctx, *x)).sum::<usize>() + if name == "chat" { chats::ROW } else { 0 };
                 shared.draw(ctx, 2 + more)?;
                 for x in &mut given {
                     if ctx.is_object(*x) && !ctx.is_array(*x) {
@@ -445,7 +446,7 @@ fn limit_drawing(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
 }
 
 const BOX: &str = "textBox";
-const OWN: [(&str, &str); 7] = [("select", "appSelect"), ("segments", "appSegments"), ("button", "appButton"), ("need", "needCard"), ("avatar", "nameAvatar"), ("icon", "appIcon"), ("measured", "measuredBox")];
+const OWN: [(&str, &str); 8] = [("chat", "chatRow"), ("select", "appSelect"), ("segments", "appSegments"), ("button", "appButton"), ("need", "needCard"), ("avatar", "nameAvatar"), ("icon", "appIcon"), ("measured", "measuredBox")];
 
 type Ctx<'a> = rune_psychoscript::HostCtx<'a>;
 
@@ -728,8 +729,14 @@ fn input(plugin: &'static str, shared: &Weak<Shared>, args: &mut NodeArgs) -> Re
     let room = shared.room();
     room.drawn.set(room.drawn.get() + 3);
     let pane = room.pane.get();
+    let search = match args.string("searches") {
+        None => None,
+        Some("chats") if args.handler("onSubmit").is_some() => return Err("an input that searches has no onSubmit".into()),
+        Some("chats") => Some(room.list.borrow().as_ref().map(|list| (list.search.clone(), list.box_key.clone())).ok_or(chats::ELSEWHERE)?),
+        Some(other) => return Err(format!("an input can't search {other:?}: there's chats")),
+    };
     let typed = room.typed.borrow();
-    let edit = typed.get(&name).cloned().unwrap_or_else(|| TextEdit::new(""));
+    let edit = search.as_ref().map(|(edit, _)| edit.clone()).or_else(|| typed.get(&name).cloned()).unwrap_or_else(|| TextEdit::new(""));
     let label = args.string("label").or(args.string("placeholder")).unwrap_or(&name).to_string();
     let k = shared.kit.borrow().clone().ok_or("an input can only be drawn on a page")?;
     let lines = args.flag("lines");
@@ -741,6 +748,10 @@ fn input(plugin: &'static str, shared: &Weak<Shared>, args: &mut NodeArgs) -> Re
         .min_w(0.0)
         .color(theme::ink())
         .on_edit(move |s: &mut App| s.plugins.typed.entry((plugin, pane)).or_default().entry(at.clone()).or_insert_with(|| TextEdit::new("")));
+    if let Some((_, key)) = search {
+        // The one the app's own page has, so finding a chat puts the cursor here.
+        field = field.key(key).on_edit(move |s: &mut App| s.chats.edit(pane, |p| Some(&mut p.page_mut::<crate::over::listing::State>().query)));
+    }
     if let Some(words) = args.string("placeholder") {
         field = field.placeholder(words.to_string(), theme::ink3());
     }
@@ -751,6 +762,10 @@ fn input(plugin: &'static str, shared: &Weak<Shared>, args: &mut NodeArgs) -> Re
         field = field.on_submit(move |s: &mut App, tx: &mut Tx| submitted(s, plugin, pane, &name, &submit, tx));
     }
     let shape = rune::row().w_full().px(theme::space::S12).py(theme::space::S8).min_h(agenthail_ui::form::target(0.0)).radius(theme::radius::CONTROL).fill(theme::raised()).items_center();
+    let shape = match args.string("icon") {
+        Some(name) => shape.gap(theme::space::S8).child(rune::icon(icon_named(name)?, k.text_size(14.0)).color(theme::ink3())),
+        None => shape,
+    };
     Ok(shape.child(field))
 }
 
@@ -803,6 +818,7 @@ impl Shared {
         let Some(go) = go.as_mut() else { return Err(NOT_BY_HAND) };
         let fits = match &what {
             What::Open { at: text, .. } | What::Run(text) | What::Show(text) => text.len() <= LONGEST_ASKED,
+            What::Chats(ask) => ask.long() <= LONGEST_ASKED,
             What::Send { chat, words } => chat.len() <= LONGEST_ASKED && words.len() <= LONGEST_SENT,
         };
         if !fits || go.asked.len() >= MOST_ASKED {
@@ -812,6 +828,15 @@ impl Shared {
         }
         go.asked.push(what);
         Ok(())
+    }
+
+    /// Has nothing done of what the go now running asks for, and says why.
+    fn refuse(&self, why: &'static str) {
+        if let Ok(mut go) = self.go.try_borrow_mut()
+            && let Some(go) = go.as_mut()
+        {
+            go.refused = Some(why);
+        }
     }
 
     /// Runs `f`, the plugin's code, for something that happened in pane `from`.
@@ -836,8 +861,8 @@ fn load(name: &str, built: Built, now: Rc<Data>) -> Plugin {
     let shared = Rc::new(Shared { now: RefCell::new(now), ..Shared::default() });
     let (made, routed, said) = (shared.clone(), shared.clone(), name.to_string());
     let (plugin, boxes, can) = (known(name), Rc::downgrade(&shared), built.manifest.can.clone());
-    let [buttons_in, needs_in, avatars_in, icons_in, measures_in, selects_in, segments_in] = std::array::from_fn(|_| Rc::downgrade(&shared));
-    let known_props = |name: &str| ["name", "label", "placeholder", "lines", "onSubmit"].contains(&name);
+    let [buttons_in, needs_in, avatars_in, icons_in, measures_in, selects_in, segments_in, rows_in] = std::array::from_fn(|_| Rc::downgrade(&shared));
+    let known_props = |name: &str| ["name", "label", "placeholder", "lines", "icon", "searches", "onSubmit"].contains(&name);
     let options = ScriptOptions::new()
         .palette(Rc::new(colour))
         .time_limit(GO)
@@ -847,6 +872,7 @@ fn load(name: &str, built: Built, now: Rc<Data>) -> Plugin {
         .node(HostNode::new("nameAvatar", move |args| avatar(&avatars_in, args)).props(|name| name == "name"))
         .node(HostNode::new("appIcon", move |args| app_icon(&icons_in, args)).props(|name| ["name", "size", "color"].contains(&name)))
         .node(HostNode::new("measuredBox", move |args| measured(&measures_in, args)).props(|name| name == "name"))
+        .node(HostNode::new("chatRow", move |args| chats::row(&rows_in, args)).props(|name| ["id", "depth"].contains(&name)))
         .node(HostNode::new("appSelect", move |args| choices::select(plugin, &selects_in, args)).props(choices::known))
         .node(HostNode::new("appSegments", move |args| choices::segments(&segments_in, args)).props(choices::known))
         .node(HostNode::new(BOX, move |args| input(plugin, &boxes, args)).props(known_props))
@@ -904,6 +930,11 @@ impl Plugin {
                 (name, &edit.text, edit.anchor, edit.focus, edit.focused, edit.preedit()).hash(&mut version);
             }
             room.typed.replace(typed.clone());
+        }
+        self.list_chats(s, pane, &room);
+        if let Some(list) = &*room.list.borrow() {
+            list.mark.hash(&mut reads);
+            (list.mark, list.search.anchor, list.search.focus, list.search.focused, list.search.preedit()).hash(&mut version);
         }
         room.open.replace(choices::opened(s, self.name, pane));
         (wide.to_bits(), &*room.open.borrow()).hash(&mut version);
@@ -1248,6 +1279,7 @@ fn answer(s: &mut App, by: &str, from: Id, what: What, tx: &mut Tx) {
                 tx.scroll_into_view_in(page, key);
             }
         }
+        What::Chats(ask) => chats::answer(s, from, ask),
         What::Run(_) | What::Send { .. } => {}
     }
 }
@@ -1307,6 +1339,8 @@ pub fn call(s: &mut App, plugin: &str, function: &str) -> bool {
     let pane = s.chats.active();
     let Some(plugin) = get(s, plugin).filter(|p| !p.stopped()) else { return false };
     plugin.refresh(s);
+    let room = plugin.shared.rooms.borrow_mut().entry(pane).or_default().clone();
+    plugin.list_chats(s, pane, &room);
     let found = plugin.script.module().and_then(|module| {
         plugin.script.with_ctx(|ctx| {
             let f = module.get(ctx, function).filter(|f| ctx.is_fn(*f))?;

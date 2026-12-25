@@ -52,6 +52,7 @@ These look and work as they do everywhere else in the app:
 | `<segments name label options value onChoose />` | The same, side by side, for 12 at most. |
 | `<icon name size color />`, `<avatar name />` | An unknown icon name says which there are. |
 | `<need id />` | The card for one of `app.needs.list`, with its answers. The plugin says where it goes; it can't read what's picked or answer. Once a page, and not in a `virtualList`'s row. |
+| `<chat id depth />` | The row for a chat in `chats.list()`, with its marks, menu and tabs. Any other id draws nothing. |
 | `<measured name>…</measured>` | `height(name)` is how tall it was, for a page that shows only what fits. |
 
 In both, `label` says what's being picked. A `value` that isn't among the options picks none, a `select` with no options can't
@@ -71,6 +72,15 @@ Every `input` needs a `name` of its own on the page. `typed("say")` is what's in
 person types. Return hands the words to `onSubmit` and empties the box. If that code fails or a message can't be sent, nothing
 goes, the words stay and a person is told why. `lines` lets it hold more than one
 line. What's typed outlives a new version of the plugin, but not the pane. An input can't be in a `virtualList`'s row.
+
+`icon` puts one before the words. `searches="chats"` makes it the search box of `chats.list()`, so Find chat puts the cursor in it. It
+has no `onSubmit`, and its words are `chats.list().query.search` rather than `typed`.
+
+## Chats
+
+A page that `replaces` `chats` reads the list with `chats.list()` and changes it with `chats.narrow`, `chats.unfold` and
+`chats.load`. The app does the reading, and keeps the filters, so commands that open Chats narrowed work as they do without the
+plugin, and the app's page has the same filters if the plugin goes. `bake/plugins/chats` is Chats made this way.
 
 ## Layout
 
@@ -101,6 +111,9 @@ With anything between the page and the list, such as a section with padding, let
 ```
 
 A `virtualList` with `scrollY={false}` scrolls with the page, under whatever is above it, and still draws only what's near.
+
+With a `rowKey`, a list holds still the first row in view as others come and go above it, even at the top of the page. Give the first
+row the same key always for what's new there to be seen.
 
 A list draws its rows again when its `version` changes. Without one, that's whenever anything the page reads does, such as each
 letter typed. With one, a row that reads something `version` leaves out goes on showing what it did.

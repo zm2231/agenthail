@@ -52,6 +52,8 @@ pub struct State {
     stale: bool,
     visible: bool,
     seq: u64,
+    /// Counts changes to what was read.
+    pub changes: u64,
     tx: Sender<Reply>,
     rx: Receiver<Reply>,
 }
@@ -82,6 +84,7 @@ impl Default for State {
             stale: false,
             visible: false,
             seq: 0,
+            changes: 0,
             tx,
             rx,
         }
@@ -192,6 +195,7 @@ pub fn more(s: &mut App) {
 #[cfg(test)]
 pub fn show(s: &mut App, listing: Listing) {
     state_mut(s).shown = Some(request(s));
+    state_mut(s).changes += 1;
     state_mut(s).listing = Some(listing);
 }
 
@@ -246,6 +250,7 @@ pub fn removed(s: &mut App, gone: &[Removal]) {
                 again |= listing.remove(&x.id) || x.unlisted;
             }
         }
+        state_mut(s).changes += 1;
         if again {
             soon(s, SETTLE);
         }
@@ -327,7 +332,9 @@ pub fn poll(s: &mut App) -> bool {
         }
         let before = shown(state(s));
         take(s, read, request, got);
-        changed |= loading || shown(state(s)) != before;
+        let moved = shown(state(s)) != before;
+        state_mut(s).changes += u64::from(moved);
+        changed |= loading || moved;
     }
     let visible = s.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS)) && crate::shell::splits::shows(s, s.chat().id);
     state_mut(s).visible = visible;
