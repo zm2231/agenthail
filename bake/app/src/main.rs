@@ -836,8 +836,8 @@ fn settle_request(s: &mut App, session: &str, request: &str, words: Vec<ui::answ
     });
 }
 
-pub fn pick_work(s: &mut App, item: &WorkKey) {
-    let Some(id) = s.selected().map(str::to_string) else { return };
+pub fn pick_work(s: &mut App, chat: &str, item: &WorkKey) {
+    let id = feed::composer::current(&s.rekeyed, chat).to_string();
     s.work_pick.insert(id.clone(), item.clone());
     if session(s, &id).is_some_and(|x| x.held_work.iter().any(|w| w.key() == *item)) {
         fetch_item(s, item);

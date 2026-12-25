@@ -30,6 +30,14 @@ impl Spot {
         nav.route().filter(|_| nav.ids()[nav.active()] == tab)?.chat().map(|id| feed::composer::current(&s.rekeyed, id))
     }
 
+    /// Lays out what it says: across the panel, or in a page's column.
+    pub fn column(self, scroller: rune::El, said: rune::El) -> rune::El {
+        match self {
+            Spot::Panel => scroller.child(said),
+            Spot::Page(..) => scroller.items_center().child(said.max_w(agenthail_ui::page::metrics().column_max)),
+        }
+    }
+
     /// A name for one of its elements, as it may be drawn in several places at once.
     pub fn key(self, name: &str) -> String {
         match self {

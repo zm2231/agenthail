@@ -18,6 +18,8 @@ pub struct Secrets {
     /// The questions no list has any more, by `answers::key`, and since when.
     unlisted: HashMap<String, f64>,
     shown_at: Option<Place>,
+    /// The one field "Show answer" was pressed in.
+    revealed_in: String,
 }
 
 #[derive(Clone, PartialEq)]
@@ -201,11 +203,15 @@ pub(crate) fn rekey(s: &mut App, moved: &dyn Fn(&str) -> Option<String>) {
     s.asks.rekey(moved);
 }
 
-pub(crate) fn follow(s: &mut App) {
-    let place = Some(Place {
+fn here(s: &App) -> Place {
+    Place {
         route: s.route().cloned(),
         panel: crate::over::panel::is_open(s).then(|| s.selected().and_then(|id| crate::session(s, id)).map(|x| super::panel::selected(s, x))).flatten(),
-    });
+    }
+}
+
+pub(crate) fn follow(s: &mut App) {
+    let place = Some(here(s));
     if s.secrets.shown_at != place {
         s.secrets.shown_at = place;
         s.secrets.conceal(None);
@@ -265,10 +271,11 @@ pub(crate) fn answer_box(s: &App, asked: &str, qi: usize, q: &RequestQuestion, p
     }
     let empty = blank();
     let secret = s.secrets.typed.get(&key).unwrap_or(&empty);
-    let shown = secret.is_revealed();
+    let field = s.chat().key(&format!("other-{}", on_screen(&key)));
+    let shown = secret.is_revealed() && s.secrets.revealed_in == field;
     let (lens, eye) = (key.clone(), key.clone());
     let input = secret_input(secret, k.text(theme::BODY))
-        .key(s.chat().key(&format!("other-{}", on_screen(&key))))
+        .key(field.clone())
         .chain_on_focus_change(super::chat_pane::focused(s.chat().id))
         .label(if q.question.is_empty() { "Secret answer".to_string() } else { q.question.clone() })
         .w_full()
@@ -285,6 +292,14 @@ pub(crate) fn answer_box(s: &App, asked: &str, qi: usize, q: &RequestQuestion, p
         }) as Rc<dyn Fn(&mut App)>
     });
     let input = match send {
+        // Shown in another place, which has the one field that's plain to read.
+        _ if secret.is_revealed() && !shown => {
+            let to = field.clone();
+            row().grow(1.0).min_w(0.0).px(12.0).py(8.0).key(format!("{field}-hidden")).label("Secret answer, shown elsewhere").child(rune::text("••••••••").font(k.text(theme::BODY)).color(theme::ink2())).on_press(move |s: &mut App, tx: &mut Tx| {
+                s.secrets.conceal(None);
+                tx.focus(to.clone(), true);
+            })
+        }
         Some(go) => {
             let enter = go.clone();
             col().grow(1.0).min_w(0.0).clip_soft(0.0).child(input.on_submit(move |s: &mut App, _: &mut Tx| go(s))).on_key_preview(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| {
@@ -311,8 +326,11 @@ pub(crate) fn answer_box(s: &App, asked: &str, qi: usize, q: &RequestQuestion, p
         .hover(theme::hover())
         .child(icon(if shown { &glyphs::EYE_OFF } else { &glyphs::EYE }, k.text_size(16.0)).color(theme::ink2()))
         .press_on_return()
-        .on_press(move |s: &mut App| {
-            s.secrets.typed.entry(eye.clone()).or_insert_with(blank).toggle_visibility();
-        });
+        .on_press(super::chat_pane::act(s.chat().id, move |s: &mut App, _: &mut Tx| {
+            s.secrets.typed.entry(eye.clone()).or_insert_with(blank).set_revealed(!shown);
+            s.secrets.revealed_in = field.clone();
+            // The press may have come from another pane, and going to one hides answers.
+            s.secrets.shown_at = Some(here(s));
+        }));
     row().w_full().items_center().pr(4.0).radius(theme::radius::CONTROL).fill(theme::raised()).border(1.0, theme::line()).child(input).child(toggle)
 }

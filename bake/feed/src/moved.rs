@@ -59,7 +59,7 @@ impl Move<'_> {
             }
         };
         match kind.as_str() {
-            "session" | "work" | "changes" | "view" => set(1, &|id| self.id(id)),
+            "session" | "work" | "changes" | "overview" | "decisions" | "view" => set(1, &|id| self.id(id)),
             "page" => set(1, &|host| self.host(host, THIS_COMPUTER)),
             "project" => {
                 set(1, &|id| self.id(id));

@@ -152,3 +152,13 @@ fn a_new_chat_draft_keeps_its_computer_and_stops_trusting_a_receipt_the_other_co
     assert_eq!(OUT.layout(draft("h-b", ""))["newChat"]["launch"]["host"], "");
     assert_eq!(OUT.layout(json!({"newChat": null})), json!({"newChat": null}));
 }
+
+#[test]
+fn a_chats_pages_follow_it_to_the_other_computer() {
+    for page in ["session", "changes", "overview", "decisions"] {
+        let mut want = json!({"navTabs": {"active": 0, "tabs": [{"url": format!("agenthail://{page}/s1"), "title": "It"}]}});
+        let moved = OUT.layout(want.clone());
+        want["navTabs"]["tabs"][0]["url"] = json!(format!("agenthail://{page}/h-a%3A%3As1"));
+        assert_eq!(moved["navTabs"]["tabs"], want["navTabs"]["tabs"], "{page}");
+    }
+}

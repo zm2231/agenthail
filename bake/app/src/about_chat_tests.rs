@@ -1,0 +1,663 @@
+//! What a chat is and does, and what it waits on, on pages of their own.
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use agenthail_ui::nav::Route;
+
+use super::*;
+use crate::shell::splits;
+use crate::ui::chat_pane::{self, FIRST};
+
+/// A server that answers with nothing much and keeps what it was asked.
+#[derive(Clone, Default)]
+struct Asked(Arc<Mutex<Vec<String>>>, Arc<Mutex<Option<&'static str>>>, Arc<Mutex<Vec<serde_json::Value>>>);
+
+impl Asked {
+    fn serve(&self) -> feed::catalog::Client {
+        use std::io::{BufRead, BufReader, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let client = feed::catalog::Client::new(&format!("http://{}", listener.local_addr().unwrap()), "t");
+        let (asked, fails, open) = (self.0.clone(), self.1.clone(), self.2.clone());
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let (asked, fails, open) = (asked.clone(), fails.clone(), open.clone());
+                std::thread::spawn(move || {
+                    let mut reader = BufReader::new(stream.try_clone().unwrap());
+                    let mut line = String::new();
+                    let _ = reader.read_line(&mut line);
+                    let (mut header, mut length) = (String::new(), 0usize);
+                    while reader.read_line(&mut header).unwrap_or(0) > 2 {
+                        if let Some((_, n)) = header.split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("content-length")) {
+                            length = n.trim().parse().unwrap_or(0);
+                        }
+                        header.clear();
+                    }
+                    // Closed with some of it unread, the connection would break before the reply is read.
+                    let _ = std::io::Read::read_exact(&mut reader, &mut vec![0; length]);
+                    let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
+                    asked.lock().unwrap().push(path.clone());
+                    let status = if fails.lock().unwrap().is_some_and(|what| path.contains(what)) { if path.contains("actions") { 400 } else { 500 } } else { 200 };
+                    let reply = if status == 400 {
+                        json!({"error": {"code": "invalid_request", "message": "pick another"}})
+                    } else if path.starts_with("/api/v1/requests") && path.contains("=b") {
+                        json!({"requests": *open.lock().unwrap()})
+                    } else if path.starts_with("/api/v1/requests") {
+                        json!({"requests": []})
+                    } else { json!({"items": [], "entries": [], "queue": [], "rows": [], "models": [{"id": "opus"}, {"id": "haiku"}], "surface": "claude", "runtimeKind": "claude_host", "model": {"value": "opus"}}) }.to_string();
+                    let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+                });
+            }
+        });
+        client
+    }
+
+    /// What was asked of a chat since the last time, without the conversation itself.
+    fn of(&self, chat: &str) -> Vec<String> {
+        let mut all: Vec<String> = self.0.lock().unwrap().iter().filter(|p| p.split(['/', '=', '?', '&']).any(|part| part == chat) && !p.contains("/live")).cloned().collect();
+        all.sort();
+        all
+    }
+
+    /// Fails what's asked with this in it, from now on.
+    fn fail(&self, what: Option<&'static str>) {
+        *self.1.lock().unwrap() = what;
+    }
+
+    fn clear(&self) {
+        self.0.lock().unwrap().clear();
+    }
+}
+
+fn calm(rt: &mut Runtime<App>) {
+    for _ in 0..50 {
+        rt.frame(DT);
+        std::thread::sleep(Duration::from_millis(8));
+    }
+}
+
+fn chat(id: &str) -> Session {
+    let held = |item: &str| json!({"itemId": item, "projectKey": "p1", "state": "in_progress", "text": format!("{item} of {id}")});
+    session(id, 0, json!({"surface": "claude", "name": id, "capabilities": {"send": true, "setModel": true, "model": true, "changeModel": true}, "heldWork": [held(&format!("{id}-W1")), held(&format!("{id}-W2"))]}))
+}
+
+fn opened(dir: &Dir) -> (Runtime<App>, Asked) {
+    let asked = Asked::default();
+    let mut a = app(["a", "b"].into_iter().map(chat).collect(), dir);
+    a.fixtures = None;
+    let mut rt = runtime(a, (1440.0, 900.0));
+    let client = asked.serve();
+    rt.update(|s, _| {
+        s.hosts.connected(client);
+        s.snapshots = 1;
+        crate::over::nav::go(s, Route::session("a"));
+    });
+    calm(&mut rt);
+    (rt, asked)
+}
+
+
+/// Opens a page beside the chat in use, which keeps being it.
+fn beside(rt: &mut Runtime<App>, at: Route) -> chat_pane::Id {
+    rt.update(|s, _| {
+        let here = s.chat().id;
+        splits::open_beside(s, agenthail_ui::nav::Nav::new(at), rune_kit::shell::DockEdge::Right);
+        chat_pane::activate(s, here);
+    });
+    calm(rt);
+    rt.state.chats.iter().map(|p| p.id).max().unwrap()
+}
+
+/// The kinds of thing asked for, once each.
+fn kinds(asked: &[String]) -> Vec<String> {
+    let mut all: Vec<String> = asked.iter().map(|p| p.trim_start_matches("/api/v1/").split('?').next().unwrap().to_string()).collect();
+    all.sort();
+    all.dedup();
+    all
+}
+
+fn drawn(rt: &Runtime<App>, page: &str, key: &str) -> Option<[f32; 4]> {
+    rt.elements().into_iter().find(|e| !e.exiting && e.path.contains(&format!("{page}-page-")) && e.key.as_deref().is_some_and(|k| k.starts_with(key))).map(|e| e.rect)
+}
+
+fn press_at(rt: &mut Runtime<App>, r: [f32; 4]) {
+    let (x, y) = (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    calm(rt);
+}
+
+fn says(rt: &Runtime<App>, words: &str) -> bool {
+    rt.elements().iter().any(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains(words)))
+}
+
+/// The chat did something.
+fn news(rt: &mut Runtime<App>, chat: &str) {
+    rt.update(|s, _| {
+        let mut all = s.sessions.to_vec();
+        all.iter_mut().filter(|x| x.id == chat).for_each(|x| x.last_active.push('0'));
+        s.sessions = all.into();
+        crate::ui::subagents::age_claude_ask(s, chat, feed::subagents::CLAUDE_EVERY);
+        crate::changed_elsewhere(s, feed::watch::Wants { session: Some(chat.into()), ..Default::default() });
+    });
+    calm(rt);
+}
+
+const FACTS: [&str; 6] = ["history", "models", "queue", "session", "session-metadata", "session-settings"];
+
+#[test]
+fn a_page_reads_what_it_shows_once_and_keeps_it_up_to_date() {
+    if !isolated("about_chat::a_page_reads_what_it_shows_once_and_keeps_it_up_to_date") {
+        return;
+    }
+    for (at, first, then) in [(Route::overview("b"), &FACTS[..], &["queue", "session", "session-metadata"][..]), (Route::decisions("b"), &["requests"][..], &["requests"][..])] {
+        let dir = Dir::new("about-reads");
+        let (mut rt, asked) = opened(&dir);
+        asked.clear();
+        beside(&mut rt, at.clone());
+        assert_eq!(kinds(&asked.of("b")), first, "{at:?}: opening it");
+        assert!(asked.of("a").is_empty(), "{at:?}: the chat beside it is read no more for it: {:?}", asked.of("a"));
+        asked.clear();
+        calm(&mut rt);
+        assert!(asked.of("b").is_empty(), "{at:?}: and only once: {:?}", asked.of("b"));
+        news(&mut rt, "b");
+        let again = kinds(&asked.of("b"));
+        assert!(then.iter().all(|k| again.iter().any(|a| a == k)), "{at:?}: a change is read: {again:?}");
+        assert!(!again.iter().any(|k| !first.contains(&k.as_str())), "{at:?}: and nothing it doesn't show: {again:?}");
+        asked.clear();
+        rt.update(|s, _| crate::reopened(s));
+        calm(&mut rt);
+        assert_eq!(kinds(&asked.of("b")), first, "{at:?}: all of it once the connection is back");
+        assert!(!crate::ui::window::shown_sessions(&rt.state).contains(&"b".to_string()), "the chat doesn't count as looked at");
+    }
+}
+
+#[test]
+fn a_page_whose_chat_is_on_show_reads_nothing_more() {
+    if !isolated("about_chat::a_page_whose_chat_is_on_show_reads_nothing_more") {
+        return;
+    }
+    let dir = Dir::new("about-twice");
+    let (mut rt, asked) = opened(&dir);
+    let used = |rt: &mut Runtime<App>| {
+        asked.clear();
+        news(rt, "a");
+        rt.update(|s, _| crate::reopened(s));
+        calm(rt);
+        asked.of("a")
+    };
+    used(&mut rt);
+    // Claude's subagents are read on a clock of their own.
+    let without: Vec<String> = used(&mut rt).into_iter().filter(|p| !p.contains("subagents=all")).collect();
+    asked.clear();
+    beside(&mut rt, Route::overview("a"));
+    beside(&mut rt, Route::decisions("a"));
+    assert!(asked.of("a").is_empty(), "opening them: {:?}", asked.of("a"));
+    let with: Vec<String> = used(&mut rt).into_iter().filter(|p| !p.contains("subagents=all")).collect();
+    assert_eq!(with, without, "and after");
+}
+
+#[test]
+fn a_covered_page_reads_nothing_and_catches_up_when_its_back() {
+    if !isolated("about_chat::a_covered_page_reads_nothing_and_catches_up_when_its_back") {
+        return;
+    }
+    for how in ["zoomed over", "another tab"] {
+        let dir = Dir::new("about-covered");
+        let (mut rt, asked) = opened(&dir);
+        let page = beside(&mut rt, Route::overview("b"));
+        rt.update(|s, _| match how {
+            "zoomed over" => drop(s.chats.layout.maximize(FIRST)),
+            _ => drop(chat_pane::within(s, page, |s| crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(Route::apps())))),
+        });
+        calm(&mut rt);
+        asked.clear();
+        news(&mut rt, "b");
+        rt.update(|s, _| crate::reopened(s));
+        calm(&mut rt);
+        assert!(asked.of("b").is_empty(), "{how}: {:?}", asked.of("b"));
+        rt.update(|s, _| match how {
+            "zoomed over" => drop(s.chats.layout.restore()),
+            _ => drop(chat_pane::within(s, page, |s| crate::over::nav::send(s, agenthail_ui::nav::Event::ActivateTab(0)))),
+        });
+        calm(&mut rt);
+        assert_eq!(kinds(&asked.of("b")), FACTS, "{how}: it catches up");
+    }
+}
+
+#[test]
+fn the_panel_opens_them_beside_the_chat_and_they_stay_its_own() {
+    if !isolated("about_chat::the_panel_opens_them_beside_the_chat_and_they_stay_its_own") {
+        return;
+    }
+    for (tab, words, page, moved) in [("overview", "Open Overview beside the chat", Route::overview("a"), Route::overview("a2")), ("decisions", "Open Decisions beside the chat", Route::decisions("a"), Route::decisions("a2"))] {
+        for by_menu in [true, false] {
+            let dir = Dir::new("about-beside");
+            let (mut rt, _) = opened(&dir);
+            rt.update(|s, _| crate::ui::panel::select(s, tab));
+            calm(&mut rt);
+            if by_menu {
+                let add = rt.presented("panel-add-trigger").unwrap().0;
+                press_at(&mut rt, add);
+                let item = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(words)).expect("the menu offers it").rect;
+                press_at(&mut rt, item);
+            } else {
+                rt.update(crate::ui::panel::open_beside);
+                calm(&mut rt);
+            }
+            assert!(!crate::over::panel::is_open(&rt.state) && rt.state.selected() == Some("a"), "{tab}: the panel closes and the chat stays in use");
+            assert!(rt.state.chat().composer.focused, "{tab}: with the keyboard");
+            let id = rt.state.chats.iter().map(|p| p.id).max().unwrap();
+            let at = |rt: &Runtime<App>| rt.state.chats.get(id).unwrap().nav.route().cloned();
+            assert_eq!(at(&rt), Some(page.clone()));
+            rt.update(|s, _| crate::over::nav::go(s, Route::session("b")));
+            calm(&mut rt);
+            assert_eq!(at(&rt), Some(page.clone()), "{tab}: it stays when the chat beside it turns to another");
+            rt.update(|s, _| _ = crate::follow_rekeys(s, [("a".to_string(), "a2".to_string())]));
+            assert_eq!(at(&rt), Some(moved.clone()), "{tab}: and follows its own to a new id");
+            let saved = crate::ui::tabs::saved(&rt.state);
+            let mut again = app(["a2", "b"].into_iter().map(chat).collect(), &dir);
+            crate::ui::tabs::load(&mut again, &saved, &json!(null));
+            assert_eq!(again.chats.iter().filter_map(|p| p.nav.route()).filter(|r| **r == moved).count(), 1, "{tab}: it comes back after a restart");
+        }
+        let dir = Dir::new("about-link");
+        let (mut rt, _) = opened(&dir);
+        let url = page.url(crate::link::SCHEME);
+        rt.update(|s, tx| crate::link::on_open_url(s, &url, tx));
+        calm(&mut rt);
+        assert_eq!((rt.state.route(), rt.state.selected()), (Some(&page), None), "{tab}: a link opens it, with no message box");
+    }
+}
+
+#[test]
+fn presses_on_an_overview_act_on_its_own_chat() {
+    if !isolated("about_chat::presses_on_an_overview_act_on_its_own_chat") {
+        return;
+    }
+    let dir = Dir::new("about-presses");
+    let (mut rt, _) = opened(&dir);
+    rt.update(|s, _| {
+        s.ov.inspector.set_open(true);
+        crate::ui::panel::select(s, crate::ui::panel::OVERVIEW);
+    });
+    let page = beside(&mut rt, Route::overview("b"));
+    calm(&mut rt);
+    let held = drawn(&rt, "overview", "held-p1-b-W").expect("it lists what else the chat holds");
+    press_at(&mut rt, held);
+    assert!(rt.state.work_pick.contains_key("b") && !rt.state.work_pick.contains_key("a"));
+
+    let chip = drawn(&rt, "overview", "chip-model").expect("its model is there");
+    press_at(&mut rt, chip);
+    assert_eq!(rt.state.menus.chip, Some(("b".to_string(), "model")));
+    let menu = rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref().is_some_and(|k| k.starts_with("chip-model") && k.ends_with("-menu"))).expect("the menu is drawn").rect;
+    assert!((menu[0] - chip[0]).abs() < 40.0 && menu[1] >= chip[1], "it opens where it was pressed: {menu:?} by {chip:?}");
+    rt.update(|s, _| _ = chat_pane::within(s, page, |s| crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(Route::apps()))));
+    calm(&mut rt);
+    assert_eq!(rt.state.menus.chip, None, "and closes with the page");
+
+    // As does one that's drawn by its owner, such as the role's.
+    rt.update(|s, _| _ = chat_pane::within(s, page, |s| crate::over::nav::send(s, agenthail_ui::nav::Event::ActivateTab(0))));
+    calm(&mut rt);
+    let role = |rt: &mut Runtime<App>| rt.update(|s, _| {
+        let at = chat_pane::within(s, page, |s| crate::ui::spot::Spot::here(s)).unwrap();
+        crate::ui::role::open_menu_at(s, at, "b");
+        assert!(crate::ui::role::menu_open(s));
+    });
+    role(&mut rt);
+    calm(&mut rt);
+    assert!(crate::ui::role::menu_open(&rt.state), "it stays while the page does");
+    rt.update(|s, _| _ = chat_pane::within(s, page, |s| crate::over::nav::send(s, agenthail_ui::nav::Event::ActivateTab(1))));
+    calm(&mut rt);
+    assert!(!crate::ui::role::menu_open(&rt.state) && rt.state.menus.at == crate::ui::spot::Spot::Panel);
+}
+
+#[test]
+fn a_changed_file_on_an_overview_opens_its_chats_changes_there_or_the_tab_that_has_them() {
+    if !isolated("about_chat::a_changed_file_on_an_overview_opens_its_chats_changes_there_or_the_tab_that_has_them") {
+        return;
+    }
+    for already in [false, true] {
+        let dir = Dir::new("about-files");
+        let (mut rt, _) = opened(&dir);
+        let page = beside(&mut rt, Route::overview("b"));
+        if already {
+            rt.update(|s, _| _ = chat_pane::within(s, page, |s| {
+                crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(Route::changes("b")));
+                crate::over::nav::send(s, agenthail_ui::nav::Event::ActivateTab(0));
+            }));
+        }
+        rt.update(|s, _| {
+            let made: feed::Item = serde_json::from_value(json!({"id": "e1", "kind": "toolCall", "title": "Edit", "text": json!({"file_path": "/w/one.rs", "old_string": "", "new_string": "new\n"}).to_string()})).unwrap();
+            let pane = s.panes.get_mut("b").unwrap();
+            let revision = std::mem::take(&mut pane.transcript).revision;
+            pane.transcript.revision = revision + 1;
+            pane.transcript.prepend(vec![made]);
+            pane.rebuild(&mut 0);
+        });
+        calm(&mut rt);
+        let file = drawn(&rt, "overview", "file-w/one.rs").expect("the file is listed");
+        press_at(&mut rt, file);
+        let nav = &rt.state.chats.get(page).unwrap().nav;
+        assert_eq!((nav.route(), nav.tabs().len()), (Some(&Route::changes("b")), if already { 2 } else { 1 }), "already {already}");
+        rt.update(|s, _| _ = chat_pane::within(s, page, |s| crate::over::nav::send(s, if already { agenthail_ui::nav::Event::ActivateTab(0) } else { agenthail_ui::nav::Event::Back })));
+        assert_eq!(rt.state.chats.get(page).unwrap().nav.route(), Some(&Route::overview("b")));
+    }
+}
+
+#[test]
+fn a_page_says_so_when_its_chat_is_archived_or_removed() {
+    if !isolated("about_chat::a_page_says_so_when_its_chat_is_archived_or_removed") {
+        return;
+    }
+    let found = || {
+        let mut row = chat("b");
+        row.archived = true;
+        crate::ui::gone::Look::Found(Box::new(feed::gone::Gone { row, why: feed::gone::Why::Unlisted, fix: None, exchanges: Vec::new(), read_error: None, history: Default::default(), incomplete: false }))
+    };
+    for (at, archived) in [(Route::overview("b"), "This chat is archived"), (Route::decisions("b"), "This chat is archived, so nothing here is waiting.")] {
+        for (look, words) in [(found(), archived), (crate::ui::gone::Look::Deleted("gone".into()), "This chat has been removed"), (crate::ui::gone::Look::Failed("the computer is asleep".into()), "the computer is asleep")] {
+            let dir = Dir::new("about-gone");
+            let (mut rt, _) = opened(&dir);
+            beside(&mut rt, at.clone());
+            rt.update(|s, _| {
+                s.sessions = s.sessions.iter().filter(|x| x.id != "b").cloned().collect::<Vec<_>>().into();
+                s.missing.insert("b".into(), crate::ui::gone::looked_for_test("b", look));
+            });
+            rt.frame(DT);
+            rt.frame(DT);
+            assert!(says(&rt, words), "{at:?}: {words}");
+            assert!(rt.state.chats.iter().any(|p| p.nav.route() == Some(&at)), "its tab stays");
+        }
+    }
+    let dir = Dir::new("about-quiet");
+    let (mut rt, _) = opened(&dir);
+    beside(&mut rt, Route::decisions("b"));
+    assert!(says(&rt, "Nothing waiting on you"));
+}
+
+#[test]
+fn the_same_view_in_the_panel_two_panes_and_two_tabs_keeps_apart() {
+    if !isolated("about_chat::the_same_view_in_the_panel_two_panes_and_two_tabs_keeps_apart") {
+        return;
+    }
+    let dir = Dir::new("about-many");
+    let (mut rt, _) = opened(&dir);
+    rt.update(|s, _| {
+        s.ov.inspector.set_open(true);
+        crate::ui::panel::select(s, crate::ui::panel::OVERVIEW);
+    });
+    let one = beside(&mut rt, Route::overview("a"));
+    beside(&mut rt, Route::overview("a"));
+    let names = |rt: &Runtime<App>| -> Vec<String> {
+        let mut all: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key).filter(|k| k == "rail" || k.starts_with("rail-page-") || k.starts_with("chip-model") && k.ends_with("-trigger")).collect();
+        all.sort();
+        all
+    };
+    let all = names(&rt);
+    let mut unique = all.clone();
+    unique.dedup();
+    assert_eq!((all.len(), &unique), (6, &all), "each has names of its own");
+    rt.update(|s, _| _ = chat_pane::within(s, one, |s| crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(Route::overview("a")))));
+    calm(&mut rt);
+    assert!(names(&rt).iter().any(|k| !all.contains(k)), "another tab too");
+}
+
+/// `b` waits on one question, as its page and its own message box know it.
+fn asking(dir: &Dir, question: serde_json::Value) -> (Runtime<App>, Asked, chat_pane::Id) {
+    let (mut rt, asked) = opened(dir);
+    let page = beside(&mut rt, Route::decisions("b"));
+    asked.2.lock().unwrap().push(question);
+    rt.update(|s, _| crate::fetch_requests(s, "b"));
+    calm(&mut rt);
+    (rt, asked, page)
+}
+
+fn region() -> serde_json::Value {
+    json!({"id": "ask-1", "kind": "question", "tool": "request_user_input", "title": "Which region?", "questions": [{"question": "Which region?", "options": [{"id": "east", "label": "East"}, {"id": "west", "label": "West"}]}]})
+}
+
+#[test]
+fn a_decisions_page_answers_for_its_own_chat_and_says_when_that_fails() {
+    if !isolated("about_chat::a_decisions_page_answers_for_its_own_chat_and_says_when_that_fails") {
+        return;
+    }
+    let dir = Dir::new("about-answers");
+    let (mut rt, asked, _) = asking(&dir, region());
+    assert!(says(&rt, "Which region?") && !says(&rt, "Next waiting"), "there's no way on to the next chat from here");
+    asked.fail(Some("actions"));
+    let east = drawn(&rt, "decisions", "choice-0").expect("it can be answered");
+    press_at(&mut rt, east);
+    until(&mut rt, |s| s.answering.is_none() && !s.answer_status.is_empty());
+    assert!(rt.state.answer_status.contains_key("b|ask-1"), "{:?}", rt.state.answer_status);
+    calm(&mut rt);
+    assert!(says(&rt, "Not answered: pick another"));
+    assert_eq!(rt.state.ov.notice, None, "it's said once");
+}
+
+#[test]
+fn replying_from_a_decisions_page_opens_the_chat() {
+    if !isolated("about_chat::replying_from_a_decisions_page_opens_the_chat") {
+        return;
+    }
+    let dir = Dir::new("about-reply");
+    let (mut rt, _) = opened(&dir);
+    rt.update(|s, _| {
+        let mut all = s.sessions.to_vec();
+        all.iter_mut().filter(|x| x.id == "b").for_each(|x| *x = session("b", 0, json!({"capabilities": {"send": true}, "attention": {"kind": "question", "reason": "Which region?"}, "display": {"kind": "needs_you", "label": "Needs you"}})));
+        s.sessions = all.into();
+    });
+    let page = beside(&mut rt, Route::decisions("b"));
+    let reply = drawn(&rt, "decisions", "waiting-reply").expect("a wait with no question can be replied to");
+    press_at(&mut rt, reply);
+    assert_eq!(rt.state.chats.get(page).unwrap().nav.route(), Some(&Route::session("b")));
+    assert!(rt.state.selected() == Some("b") && rt.state.chat().composer.focused, "with the keyboard in its message box");
+}
+
+#[test]
+fn a_secret_answer_shows_only_where_show_was_pressed() {
+    if !isolated("about_chat::a_secret_answer_shows_only_where_show_was_pressed") {
+        return;
+    }
+    let dir = Dir::new("about-secret");
+    let secret = json!({"id": "ask-1", "kind": "question", "tool": "request_user_input", "title": "Deploy", "questions": [{"question": "What is the token?", "options": [], "secret": true}]});
+    let (mut rt, _, _) = asking(&dir, secret);
+    beside(&mut rt, Route::decisions("b"));
+    rt.update(|s, tx| assert!(crate::ui::secret::paste_into(s, "b", "fake-value", tx)));
+    calm(&mut rt);
+    let shows = |rt: &Runtime<App>| rt.elements().into_iter().filter(|e| !e.exiting && e.label.as_deref() == Some("Hide answer")).count();
+    let eyes: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && e.label.as_deref() == Some("Show answer")).map(|e| e.rect).collect();
+    assert_eq!((eyes.len(), shows(&rt)), (2, 0), "it's on both pages, hidden");
+    press_at(&mut rt, eyes[0]);
+    assert_eq!(shows(&rt), 1, "only the one that was pressed shows it");
+    let place = |rt: &Runtime<App>, label: &str| rt.elements().into_iter().find(|e| !e.exiting && e.label.as_deref() == Some(label)).map(|e| (e.path, e.rect));
+    let (was, other) = (place(&rt, "Hide answer").unwrap().0, place(&rt, "Show answer").expect("the other is still hidden").1);
+    press_at(&mut rt, other);
+    assert_eq!(shows(&rt), 1);
+    assert_ne!(place(&rt, "Hide answer").unwrap().0, was, "or the other instead");
+}
+
+#[test]
+fn a_message_taken_back_on_an_overview_joins_its_own_chats_draft() {
+    if !isolated("about_chat::a_message_taken_back_on_an_overview_joins_its_own_chats_draft") {
+        return;
+    }
+    let dir = Dir::new("about-back");
+    let (mut rt, _) = opened(&dir);
+    beside(&mut rt, Route::overview("b"));
+    rt.update(|s, _| {
+        s.drafts.set("b", "already here");
+        crate::ui::queue::done(s, "b".into(), (String::new(), 1), feed::queue::Done::TakenBack("the queued one".into()));
+    });
+    let draft = rt.state.drafts.get("b").to_string();
+    assert!(draft.contains("already here") && draft.contains("the queued one"), "{draft}");
+    assert_eq!(crate::ui::paste::draft(&rt.state), "", "the chat in use keeps its own");
+}
+
+#[test]
+fn everything_an_overview_shows_is_kept_and_read_while_only_the_page_shows_the_chat() {
+    if !isolated("about_chat::everything_an_overview_shows_is_kept_and_read_while_only_the_page_shows_the_chat") {
+        return;
+    }
+    let dir = Dir::new("about-readers");
+    let (mut rt, asked) = opened(&dir);
+    beside(&mut rt, Route::overview("b"));
+    let work = crate::over::WorkKey::new("p1", "b-W1");
+    rt.update(|s, _| {
+        s.items.insert(work.clone(), Default::default());
+        crate::items_changed(s, Some("another"));
+        crate::items_changed(s, None);
+        assert!(s.items.contains_key(&work), "its work item");
+        crate::ui::inspect::keep_shown(s);
+        assert!(crate::ui::inspect::has_meta(s, "b"), "its goal and runs");
+        crate::ui::role::load(s, "a");
+        assert!(crate::ui::role::asked(s, "b"), "its role");
+        assert!(s.menus.settings.contains_key("b") && crate::ui::subagents::holds(s, "b"), "its settings and subagents");
+        crate::ui::inspect::metadata_moved(s, "b");
+    });
+    asked.clear();
+    rt.update(|s, _| {
+        crate::ui::inspect::metadata_moved(s, "b");
+        crate::ui::session_menu::changed(s, "b");
+        crate::ui::role::failed_a_while_ago(s, "b");
+    });
+    calm(&mut rt);
+    assert_eq!(kinds(&asked.of("b")), ["session", "session-metadata", "session-settings"], "each is read again when it changes or failed");
+
+    // One Codex holds messages for.
+    rt.update(|s, _| {
+        let mut all = s.sessions.to_vec();
+        all.iter_mut().filter(|x| x.id == "b").for_each(|x| *x = session("b", 0, json!({"surface": "codex", "capabilities": {"send": true, "nativeQueue": {"list": true, "add": true}}})));
+        s.sessions = all.into();
+    });
+    calm(&mut rt);
+    assert!(crate::ui::native_queue::queue(&rt.state, "b").is_some(), "its Codex queue");
+
+    // One that isn't listed any more.
+    asked.clear();
+    rt.update(|s, _| s.sessions = s.sessions.iter().filter(|x| x.id != "b").cloned().collect::<Vec<_>>().into());
+    calm(&mut rt);
+    assert!(rt.state.missing.contains_key("b"), "it's looked for");
+}
+
+#[test]
+fn a_leads_overview_reads_its_projects_ledger_ready_work_and_worktrees() {
+    if !isolated("about_chat::a_leads_overview_reads_its_projects_ledger_ready_work_and_worktrees") {
+        return;
+    }
+    let dir = Dir::new("about-lead");
+    let asked = Asked::default();
+    let mut raw = recorded(1, vec![session("a", 0, json!({})), session("lead", 1, json!({"project": {"id": "elsewhere", "name": "elsewhere"}}))]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut a = app(Vec::new(), &dir);
+    a.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    a.sessions = a.ov.d.sessions.clone();
+    let mut rt = runtime(a, (1440.0, 900.0));
+    let client = asked.serve();
+    rt.update(|s, _| {
+        s.hosts.connected(client);
+        crate::over::nav::go(s, Route::session("a"));
+    });
+    calm(&mut rt);
+    let project = |asked: &Asked| asked.0.lock().unwrap().iter().filter(|p| p.contains("p1")).cloned().collect::<Vec<_>>();
+    assert!(!project(&asked).iter().any(|p| p.contains("ready") || p.contains("archived")), "{:?}", project(&asked));
+    asked.clear();
+    beside(&mut rt, Route::overview("lead"));
+    let read = project(&asked);
+    assert_eq!((read.iter().filter(|p| p.contains("ready")).count(), read.iter().filter(|p| p.contains("rchived")).count()), (1, 1), "{read:?}");
+    let at = Route::overview("lead");
+    assert_eq!(crate::kinds::of(&at).ledger(&rt.state, &at).as_deref(), Some("p1"), "the ledger of the project it leads, not the one it's in");
+}
+
+#[test]
+fn a_page_on_its_own_goes_on_reading_and_tries_again_what_failed() {
+    if !isolated("about_chat::a_page_on_its_own_goes_on_reading_and_tries_again_what_failed") {
+        return;
+    }
+    let dir = Dir::new("about-alone");
+    let (mut rt, asked) = opened(&dir);
+    rt.update(|s, _| crate::over::nav::go(s, Route::overview("b")));
+    calm(&mut rt);
+    assert_eq!(rt.state.selected(), None);
+    asked.clear();
+    news(&mut rt, "b");
+    assert!(kinds(&asked.of("b")).contains(&"session-metadata".to_string()), "its subagents, with no chat in use");
+    asked.clear();
+    rt.update(|s, _| crate::ui::inspect::metadata_moved(s, "b"));
+    calm(&mut rt);
+    assert_eq!(kinds(&asked.of("b")), ["session-metadata"], "its goal and runs");
+
+    asked.clear();
+    send(&rt, Bg::Touched(vec!["b".into()]));
+    calm(&mut rt);
+    assert!(kinds(&asked.of("b")).contains(&"session".to_string()), "its role, when its row changes");
+
+    asked.fail(Some("session-metadata"));
+    news(&mut rt, "b");
+    asked.fail(None);
+    asked.clear();
+    rt.update(|s, _| crate::ui::subagents::age_claude_ask(s, "b", feed::subagents::CLAUDE_EVERY));
+    calm(&mut rt);
+    assert!(asked.of("b").iter().any(|p| p.contains("subagents=all")), "Claude's subagents are tried again: {:?}", asked.of("b"));
+
+    asked.fail(Some("session-settings"));
+    asked.clear();
+    rt.update(|s, _| crate::ui::session_menu::changed(s, "b"));
+    calm(&mut rt);
+    calm(&mut rt);
+    let settings = || asked.of("b").iter().filter(|p| p.contains("session-settings")).count();
+    assert_eq!(settings(), 1, "settings that fail aren't asked for over and over");
+    asked.clear();
+    rt.update(|s, _| crate::ui::session_menu::refreshed_a_while_ago(s, "b"));
+    calm(&mut rt);
+    assert_eq!(settings(), 1, "but are tried again after a while");
+}
+
+#[test]
+fn a_decisions_page_loads_the_views_its_question_shows() {
+    if !isolated("about_chat::a_decisions_page_loads_the_views_its_question_shows") {
+        return;
+    }
+    let dir = Dir::new("about-views");
+    let mut question = region();
+    question["kind"] = json!("ask");
+    question["ask"] = json!({"decision": {"ledgerKey": "p1", "questionId": "Q1", "revision": 1, "current": true, "views": [{"sessionId": "b", "name": "plan", "version": 2, "title": "The plan"}]}});
+    let (rt, _, _) = asking(&dir, question);
+    assert!(crate::views::wanted(&rt.state).iter().any(|(key, version)| key.name == "plan" && *version == 2), "{:?}", crate::views::wanted(&rt.state).len());
+}
+
+#[test]
+fn a_phone_is_offered_nothing_new() {
+    if !isolated("about_chat::a_phone_is_offered_nothing_new") {
+        return;
+    }
+    agenthail_ui::form::follow_width();
+    let dir = Dir::new("about-phone");
+    let mut rt = runtime(app(vec![chat("a")], &dir), (390.0, 844.0));
+    for tab in [crate::ui::panel::OVERVIEW, crate::ui::panel_decisions::DECISIONS] {
+        rt.update(|s, _| {
+            crate::over::nav::go(s, Route::session("a"));
+            crate::ui::panel::select(s, tab);
+        });
+        calm(&mut rt);
+        assert!(crate::over::panel::is_open(&rt.state), "{tab}");
+        assert_eq!(crate::ui::panel::page(&rt.state), None, "{tab} can't be opened beside its chat");
+    }
+}
+
+/// A picture to look at, when asked for: `decisions-beside`, `overview-beside`, `overview` or `decisions`.
+#[test]
+fn shot() {
+    let (Some(out), Ok(which)) = (std::env::var_os("AGENTHAIL_SHOT_DIR").map(std::path::PathBuf::from), std::env::var("AGENTHAIL_SHOT_PAGE")) else { return };
+    if !isolated("about_chat::shot") {
+        return;
+    }
+    let dir = Dir::new("about-shot");
+    let (mut rt, _, page) = asking(&dir, region());
+    let at = if which.starts_with("overview") { Route::overview("b") } else { Route::decisions("b") };
+    rt.update(|s, _| {
+        let pane = if which.ends_with("-beside") { page } else { chat_pane::remove(s, page); FIRST };
+        _ = chat_pane::within(s, pane, |s| crate::over::nav::go(s, at));
+    });
+    calm(&mut rt);
+    super::text_scale::render(&mut rt, (1440.0, 900.0), &out.join(format!("{which}.png")));
+}

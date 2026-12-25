@@ -85,7 +85,7 @@ fn on_this_work(s: &App, x: &Session, work: &feed::catalog::HeldWork, yours: boo
     let others: Vec<_> = x.held_work.iter().filter(|w| w.key() != key).collect();
     if !others.is_empty() {
         let rows = col().w_full().gap(space::S2).children(others.into_iter().take(6).map(|w| {
-            let item = w.key();
+            let (chat, item) = (x.id.clone(), w.key());
             row()
                 .key(format!("held-{}-{}", w.project_key, w.item_id))
                 .gap(space::S8)
@@ -95,7 +95,7 @@ fn on_this_work(s: &App, x: &Session, work: &feed::catalog::HeldWork, yours: boo
                 .mx(-space::S8)
                 .radius(radius::CONTROL)
                 .hover(agenthail_ui::theme::hover())
-                .on_press(move |s: &mut App| pick_work(s, &item))
+                .on_press(move |s: &mut App| pick_work(s, &chat, &item))
                 .child(text(feed::derive::text::short_id(&w.item_id)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()))
                 .child(text(w.text.clone()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink()).truncate().grow(1.0).min_w(0.0))
                 .child(text(feed::derive::phase::state_name(&w.state)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()))
@@ -128,12 +128,14 @@ fn changes(s: &App, x: &Session, k: &Kit) -> Option<El> {
     }
     let total_add: usize = files.iter().map(|f| f.added).sum();
     let total_del: usize = files.iter().map(|f| f.removed).sum();
+    let chat = x.id.clone();
     let count = |n: String| text(n).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2());
     let list = col()
         .w_full()
         .gap(space::S2)
         .child(row().w_full().pb(space::S4).gap(space::S8).items_center().child(text(format!("{} files", files.len())).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink())).child(spacer()).child(count(format!("+{total_add}"))).child(count(format!("−{total_del}"))))
         .children(files.iter().take(8).map(|f| {
+            let chat = chat.clone();
             let name = f.path.rsplit('/').next().unwrap_or(&f.path).to_string();
             row()
                 .key(format!("file-{}", f.path))
@@ -144,7 +146,7 @@ fn changes(s: &App, x: &Session, k: &Kit) -> Option<El> {
                 .mx(-space::S8)
                 .radius(radius::CONTROL)
                 .hover(agenthail_ui::theme::hover())
-                .on_press(show_changes)
+                .on_press(move |s: &mut App| if s.selected().is_some() { show_changes(s) } else { crate::over::nav::go(s, agenthail_ui::nav::Route::changes(chat.clone())) })
                 .child(col().grow(1.0).min_w(0.0).child(text(name).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink()).truncate()).child(text(f.path.clone()).font(k.text(agenthail_ui::theme::CAPTION)).color(agenthail_ui::theme::ink3()).truncate()))
                 .children((f.edits > 1).then(|| text(format!("×{}", f.edits)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3())))
                 .child(count(format!("+{}", f.added)))
@@ -226,5 +228,6 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
     parts.extend(super::subagents::section(s, x, k));
     parts.extend(super::inspect::below(s, x, k));
     parts.extend(super::delivery::section(s, x, k));
-    crate::shell::beside::scrolls_headed(&list, col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(col().w_full().px(space::S16).pb(space::S24).children(parts))
+    let scroller = crate::shell::beside::scrolls_headed(&list, col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }), 0.0);
+    Spot::drawn(s).column(scroller, col().w_full().px(space::S16).pb(space::S24).children(parts))
 }

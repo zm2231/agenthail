@@ -243,6 +243,11 @@ fn fetch_models(s: &mut App, id: &str) {
     spawn(s, Duration::ZERO, move |c| Some(Done::Models(id.clone(), seq, c.session_models(&surface, &id).map_err(|e| e.to_string()))));
 }
 
+#[cfg(test)]
+pub fn refreshed_a_while_ago(s: &mut App, id: &str) {
+    s.menus.refreshed.insert(id.to_string(), Instant::now().checked_sub(RETRY).unwrap());
+}
+
 fn failed_now(s: &mut App, id: &str) {
     if super::window::shown_sessions(s).iter().any(|x| x == id) {
         s.menus.refreshed.insert(id.to_string(), Instant::now());

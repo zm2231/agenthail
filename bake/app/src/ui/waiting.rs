@@ -749,6 +749,11 @@ pub(crate) fn questions(open: &[&OpenRequest]) -> usize {
     open.iter().filter(|r| question(r)).map(|r| if r.uses_pager() { r.questions.as_ref().map_or(1, |q| q.len().max(1)) } else { 1 }).sum()
 }
 
+/// Whether this pane shows what a chat waits on without the chat, so there's no message box beside it.
+fn on_page(s: &App) -> bool {
+    super::spot::Spot::drawn(s) != super::spot::Spot::Panel
+}
+
 pub(crate) fn waiting_card(s: &App, x: &Session, pick: fn(&OpenRequest) -> bool, roomy: bool, k: &Kit) -> El {
     let open: Vec<&OpenRequest> = open_requests(s, x).into_iter().filter(|r| pick(r)).collect();
     let shown = shown_of(s, &x.id, &open);
@@ -763,11 +768,19 @@ pub(crate) fn waiting_card(s: &App, x: &Session, pick: fn(&OpenRequest) -> bool,
     let reply = Button::new(if offers { "Something else" } else { "Reply" }).variant(if offers { ButtonVariant::Neutral } else { ButtonVariant::Submit }).icon(&icons::CORNER).build(k).key("waiting-reply");
     let reply = match shown.filter(|r| !field_only(r)).map(|r| super::answers::key(s, &x.id, &r.id)).zip(shown).map(|(asked, r)| (asked.clone(), answer_field(s, &asked, r))) {
         None if shown.is_some() => None,
+        None if on_page(s) => {
+            let id = x.id.clone();
+            Some(reply.on_press(super::chat_pane::act(s.chat().id, move |s, tx| {
+                crate::over::nav::go(s, agenthail_ui::nav::Route::session(id.clone()));
+                super::chat_pane::take_cursor(s);
+                tx.focus(s.chat().key("composer"), true);
+            })))
+        }
         None => Some(reply.on_press(super::chat_pane::act(s.chat().id, |s, tx| tx.focus(s.chat().key("composer"), true)))),
         Some((_, None)) => None,
         Some((asked, Some(field))) => Some(reply.on_press(super::chat_pane::act(s.chat().id, move |s, tx| focus_answer(s, &asked, &field, tx)))),
     };
-    let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press(crate::over::next_need);
+    let next = (!on_page(s)).then(|| Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press(crate::over::next_need));
     let dismiss = (shown.is_none() && crate::over::inbox::can_dismiss(s, &x.id, None)).then(|| {
         let id = x.id.clone();
         Button::new("Dismiss").variant(ButtonVariant::Neutral).build(k).key("waiting-dismiss").on_press(move |s: &mut App| crate::over::inbox::dismiss_in_session(s, &id, None))
@@ -781,11 +794,15 @@ pub(crate) fn waiting_card(s: &App, x: &Session, pick: fn(&OpenRequest) -> bool,
         .child(text(question).font(k.text(TITLE)).color(theme::ink()).wrap());
     if let Some(request) = shown {
         body = body.child(request_body(s, request, Route::Session(x.id.clone()), busy, None, k));
+        // Beside its chat, the chat says it.
+        if let Some(said) = super::answers::status(s, &x.id, &request.id).filter(|t| on_page(s) && t.starts_with("Not ")) {
+            body = body.child(super::answers::saying(s, &[&x.id], said, true, text(said.to_string()).font(k.text(META)).color(fail()).wrap().key("answer-failed")));
+        }
         if super::answers::unsure(s, &x.id, &request.id) {
             body = body.child(text("Sent, not confirmed yet").font(k.text(META)).color(ink2()).key("answer-not-confirmed"));
         }
     }
-    body = body.child(row().w_full().flex_wrap().gap(8.0).pt(4.0).items_center().children(reply).children(dismiss).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));
+    body = body.child(row().w_full().flex_wrap().gap(8.0).pt(4.0).items_center().children(reply).children(dismiss).children(next.map(|next| [next, spacer(), keys(&["⌘", "J"], k)]).into_iter().flatten()));
     card_shell(s, body, Route::Session(x.id.clone()), s.chat().key("waiting-card"), roomy, k)
 }
 
@@ -817,12 +834,12 @@ fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, roomy: 
         let variant = if place == feed::inspect::Unreached::Restart { ButtonVariant::Neutral } else { ButtonVariant::Submit };
         actions = actions.child(Button::new("Open in terminal").variant(variant).icon(&icons::TERMINAL).build(k).key("waiting-terminal").on_press(move |s: &mut App| super::session_menu::run(s, &id, feed::menu::Act::Terminal)));
     }
-    let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press(crate::over::next_need);
+    let next = (!on_page(s)).then(|| Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press(crate::over::next_need));
     let dismiss = crate::over::inbox::can_dismiss(s, &x.id, None).then(|| {
         let id = x.id.clone();
         Button::new("Dismiss").variant(ButtonVariant::Neutral).build(k).key("waiting-dismiss").on_press(move |s: &mut App| crate::over::inbox::dismiss_in_session(s, &id, None))
     });
-    card_shell(s, body.child(actions.children(dismiss).child(next)), Route::Session(x.id.clone()), s.chat().key("waiting-card"), roomy, k)
+    card_shell(s, body.child(actions.children(dismiss).children(next)), Route::Session(x.id.clone()), s.chat().key("waiting-card"), roomy, k)
 }
 
 pub(crate) fn card_shell(s: &App, body: El, route: Route, key: String, roomy: bool, k: &Kit) -> El {

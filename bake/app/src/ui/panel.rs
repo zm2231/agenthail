@@ -38,15 +38,11 @@ pub struct Kind {
     pub page: fn(&App, &Session, &str) -> Option<Route>,
 }
 
-fn no_page(_: &App, _: &Session, _: &str) -> Option<Route> {
-    None
-}
-
 fn no_close(_: &mut App, _: &str, _: &str) {}
 
 pub static KINDS: &[Kind] = &[
-    Kind { entries: |_, _| vec![Entry::fixed(OVERVIEW, "Overview")], owns: |id| id == OVERVIEW, body: |s, x, _, k| super::rail::rail(s, x, k), close: no_close, page: no_page },
-    Kind { entries: super::panel_decisions::entries, owns: |id| id == super::panel_decisions::DECISIONS, body: super::panel_decisions::body, close: no_close, page: no_page },
+    Kind { entries: |_, _| vec![Entry::fixed(OVERVIEW, "Overview")], owns: |id| id == OVERVIEW, body: |s, x, _, k| super::rail::rail(s, x, k), close: no_close, page: |_, x, _| Some(Route::overview(x.id.clone())) },
+    Kind { entries: super::panel_decisions::entries, owns: |id| id == super::panel_decisions::DECISIONS, body: super::panel_decisions::body, close: no_close, page: |_, x, _| Some(Route::decisions(x.id.clone())) },
     Kind { entries: changes_entries, owns: |id| id == CHANGES, body: |s, x, _, k| super::session::changes_panel(s, &x.id, k), close: no_close, page: |_, x, _| Some(Route::changes(x.id.clone())) },
     Kind { entries: super::panel_views::entries, owns: |id| id.starts_with(super::panel_views::VIEW), body: view_body, close: super::panel_views::close, page: |_, x, id| Some(Route::chat_view(x.id.clone(), super::panel_views::name(id)?)) },
     Kind { entries: extension_entries, owns: |id| id.starts_with(EXTENSION), body: extension_body, close: close_extension, page: extension_page },

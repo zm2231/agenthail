@@ -34,10 +34,12 @@ pub const APPS: &str = "apps";
 pub const PAGE: &str = "page";
 pub const NEW: &str = "new";
 pub const CHANGES: &str = "changes";
+pub const OVERVIEW: &str = "overview";
+pub const DECISIONS: &str = "decisions";
 pub const VIEW: &str = "view";
 
 /// The pages that start with the chat they're about, so they follow it to a new id.
-const OF_A_CHAT: [&str; 3] = [SESSION, CHANGES, VIEW];
+const OF_A_CHAT: [&str; 5] = [SESSION, CHANGES, VIEW, OVERVIEW, DECISIONS];
 
 impl Route {
     pub fn at(kind: impl Into<Cow<'static, str>>, parts: Vec<String>) -> Route {
@@ -84,6 +86,16 @@ impl Route {
     /// A web view a chat's agent made, by its name there.
     pub fn chat_view(chat: impl Into<String>, name: impl Into<String>) -> Route {
         Route::at(VIEW, vec![chat.into(), name.into()])
+    }
+
+    /// What a chat is and does.
+    pub fn overview(chat: impl Into<String>) -> Route {
+        Route::at(OVERVIEW, vec![chat.into()])
+    }
+
+    /// What a chat waits on.
+    pub fn decisions(chat: impl Into<String>) -> Route {
+        Route::at(DECISIONS, vec![chat.into()])
     }
 
     pub fn work(key: WorkKey) -> Route {

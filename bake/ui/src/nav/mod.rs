@@ -6,7 +6,7 @@ mod step;
 pub use facts::{Facts, ProjectFacts};
 pub use feed::derive::WorkKey;
 pub use link::Link;
-pub use route::{APPS, CHANGES, CHATS, HOME, NEW, PAGE, PROJECT, ProjectView, Route, SESSION, VIEW, WORK};
+pub use route::{APPS, CHANGES, CHATS, DECISIONS, HOME, NEW, OVERVIEW, PAGE, PROJECT, ProjectView, Route, SESSION, VIEW, WORK};
 pub use rune::machine::{Attempt, Effects, Seq};
 pub use step::{LINK_WAIT, step};
 

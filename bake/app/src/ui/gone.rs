@@ -283,6 +283,11 @@ pub fn screen(s: &App, id: &str, k: &Kit) -> El {
 }
 
 #[cfg(test)]
+pub fn looked_for_test(id: &str, look: Look) -> Missing {
+    Missing { id: id.into(), look, asked: f64::INFINITY, asking: Some(0), fixing: None, fresh: true, stale: false, error: None }
+}
+
+#[cfg(test)]
 pub mod tests {
     use super::*;
 
