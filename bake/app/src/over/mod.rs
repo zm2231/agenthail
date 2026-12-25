@@ -328,7 +328,7 @@ pub fn requested_needs(s: &mut App, focused: Option<Target>) {
             continue;
         }
         let target = Target::Session(id.clone());
-        let open: Vec<&feed::catalog::OpenRequest> = requests.iter().filter(|r| !s.is_settled(&r.id)).collect();
+        let open: Vec<&feed::catalog::OpenRequest> = requests.iter().filter(|r| !crate::ui::answers::settled(s, id, &r.id)).collect();
         let held = |r: &feed::catalog::OpenRequest| open.iter().any(|o| o.id == r.id);
         let listed = need_acts::first_for(s, id);
         let approved = match listed.map(|d| d.requests.iter().filter(|r| r.kind == "approval").collect::<Vec<_>>()).filter(|p| !p.is_empty()) {

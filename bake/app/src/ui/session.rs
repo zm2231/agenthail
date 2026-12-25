@@ -790,10 +790,10 @@ fn waiting_content(s: &App, x: &Session, k: &Kit) -> (Option<El>, Option<(El, bo
         return (line, None);
     }
     let request = settled_request(s, x).map(|r| r.id.clone()).unwrap_or_default();
-    let in_flight = s.answering.as_deref() == Some(request.as_str());
-    let (glyph, label) = match (in_flight, s.answer_status.get(&request)) {
+    let (glyph, label) = match (super::answers::sending(s, &x.id, &request), super::answers::status(s, &x.id, &request)) {
         (true, _) => (&icons::CLOCK, "Sending your answer…"),
         (_, Some(status)) if status.starts_with("Sent, not confirmed") => (&icons::CLOCK, "Answer sent, not confirmed yet"),
+        (_, Some("Dismissed")) => (&icons::CHECK_CIRCLE, "Dismissed"),
         _ => (&icons::CHECK_CIRCLE, "Answer sent, waiting for the agent"),
     };
     let line = row().gap(6.0).items_center().child(icon(glyph, k.text_size(12.0)).color(agenthail_ui::theme::ink3())).child(text(label).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()));

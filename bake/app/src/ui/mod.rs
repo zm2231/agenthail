@@ -11,6 +11,7 @@ pub(crate) use agenthail_ui::parts::{keys, label, spacer, state_color};
 use crate::{App, Bg, answer_request, pick_work, short_path, show_changes, send, session, toggle_pick, open_link};
 
 pub mod accounts;
+pub mod answers;
 pub mod attach;
 pub(crate) mod basis;
 pub(crate) mod chat_look;

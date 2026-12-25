@@ -297,7 +297,7 @@ pub fn menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
     }
     if !d.is_review() {
         let st = &s.ov.inbox;
-        let blocked = st.acting.contains(id) || d.open_dismissals(&st.unconfirmed).is_empty();
+        let blocked = !inbox::dismissable(s, d, None);
         let dd = d.clone();
         m = m.separator().item(MenuItem::new(dismiss_label(d, &st.unconfirmed)).key("decision-dismiss").description("Take it off your list without answering").disabled(blocked).on_select(move |s: &mut App| {
             s.ov.inbox.menu = None;

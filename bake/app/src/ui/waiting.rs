@@ -44,8 +44,8 @@ impl Route {
 
     fn sending(&self, s: &App, request: &str) -> bool {
         match self {
-            Route::Session(_) => s.answering.as_deref() == Some(request),
-            Route::Decision(d) => s.ov.inbox.acting.contains(&d.id()),
+            Route::Session(id) => super::answers::sending(s, id, request),
+            Route::Decision(d) => super::answers::sending(s, &d.session_id, request),
         }
     }
 }
@@ -78,7 +78,7 @@ pub(crate) fn question_in(body: &str) -> Option<String> {
 }
 
 pub(crate) fn open_requests<'a>(s: &'a App, x: &Session) -> Vec<&'a OpenRequest> {
-    s.requests.get(&x.id).map(|r| r.iter().filter(|r| !s.is_settled(&r.id)).collect()).unwrap_or_default()
+    s.requests.get(&x.id).map(|r| r.iter().filter(|r| !super::answers::settled(s, &x.id, &r.id)).collect()).unwrap_or_default()
 }
 
 pub(crate) fn shown_of<'a>(s: &App, owner: &str, open: &[&'a OpenRequest]) -> Option<&'a OpenRequest> {
@@ -133,8 +133,8 @@ pub(crate) fn has_settled(s: &App, x: &Session) -> bool {
 }
 
 pub(crate) fn settled_request<'a>(s: &'a App, x: &Session) -> Option<&'a feed::catalog::OpenRequest> {
-    let settled = s.requests.get(&x.id)?.iter().filter(|r| s.is_settled(&r.id));
-    settled.max_by_key(|r| s.settled.get(&r.id).copied().flatten().map_or((1, None), |at| (0, Some(at))))
+    let settled = s.requests.get(&x.id)?.iter().filter(|r| super::answers::settled(s, &x.id, &r.id));
+    settled.max_by_key(|r| s.settled.get(&super::answers::key(s, &x.id, &r.id)).copied().flatten().map_or((1, None), |at| (0, Some(at))))
 }
 
 pub(crate) fn question_context(q: &feed::catalog::RequestQuestion, k: &Kit) -> Option<El> {
@@ -601,7 +601,9 @@ fn pager_target(s: &App, route: &Route) -> Option<(Route, OpenRequest, bool)> {
     let (route, request, busy) = match route {
         Route::Session(owner) => {
             let x = session(s, owner).filter(|x| !x.archived)?;
-            (Route::Session(x.id.clone()), open_request(s, x)?.clone(), s.answering.is_some())
+            let request = open_request(s, x)?.clone();
+            let busy = s.answering.is_some() || super::answers::busy(s, &x.id, &request.id);
+            (Route::Session(x.id.clone()), request, busy)
         }
         Route::Decision(d) => {
             let d = s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|x| x.id() == d.id())?.clone();
@@ -683,7 +685,7 @@ pub(crate) fn questions(open: &[&OpenRequest]) -> usize {
 pub(crate) fn waiting_card(s: &App, x: &Session, pick: fn(&OpenRequest) -> bool, roomy: bool, k: &Kit) -> El {
     let open: Vec<&OpenRequest> = open_requests(s, x).into_iter().filter(|r| pick(r)).collect();
     let shown = shown_of(s, &x.id, &open);
-    let busy = s.answering.is_some();
+    let busy = s.answering.is_some() || shown.is_some_and(|r| super::answers::busy(s, &x.id, &r.id));
     if let Some(place) = shown.is_none().then(|| feed::inspect::unreached(x)).flatten() {
         return unreached_card(s, x, place, roomy, k);
     }
@@ -712,6 +714,9 @@ pub(crate) fn waiting_card(s: &App, x: &Session, pick: fn(&OpenRequest) -> bool,
         .child(text(question).font(k.text(TITLE)).color(theme::ink()).wrap());
     if let Some(request) = shown {
         body = body.child(request_body(s, request, Route::Session(x.id.clone()), busy, None, k));
+        if super::answers::unsure(s, &x.id, &request.id) {
+            body = body.child(text("Answer sent, not confirmed yet").font(k.text(META)).color(ink2()).key("answer-not-confirmed"));
+        }
     }
     body = body.child(row().w_full().flex_wrap().gap(8.0).pt(4.0).items_center().children(reply).children(dismiss).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));
     card_shell(s, body, Route::Session(x.id.clone()), s.chat().key("waiting-card"), roomy, k)

@@ -305,7 +305,7 @@ fn a_secret_question_the_daemon_never_delivered_is_open_again_with_an_empty_fiel
     calm(&mut rt);
     scroll_questions(&mut rt, -800.0);
     press(&mut rt, "pick-submit");
-    until(&mut rt, |s| s.answering.is_none() && s.settled.get("ask-s").is_some_and(Option::is_some));
+    until(&mut rt, |s| s.answering.is_none() && s.settled.get("lead|ask-s").is_some_and(Option::is_some));
     settle(&mut rt);
     assert!(!rt.state.secrets.holds_words(), "the words are gone once the daemon takes them");
     let again: feed::catalog::OpenRequest = serde_json::from_value(secret_ask(json!(true))).unwrap();

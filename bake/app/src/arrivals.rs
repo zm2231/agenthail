@@ -219,7 +219,7 @@ fn take_requests(s: &mut App, id: String, requests: Vec<OpenRequest>, fetched_at
     }
     let led = over::request_led(s, &id);
     s.requests_at.insert(id.clone(), fetched_at);
-    let reopened = s.reopen_undelivered(&requests, fetched_at);
+    let reopened = s.reopen_undelivered(&id, &requests, fetched_at);
     let mut moved = !reopened.is_empty() || over::request_led(s, &id) != led;
     for request in reopened {
         if let Some(said) = s.answer_status.remove(&request)
@@ -228,7 +228,7 @@ fn take_requests(s: &mut App, id: String, requests: Vec<OpenRequest>, fetched_at
             s.status_line.remove(&id);
         }
     }
-    if requests.iter().any(|r| !s.is_settled(&r.id) && !s.answer_status.contains_key(&r.id)) && s.status_line.get(&id).is_some_and(|l| s.answer_status.values().any(|a| a == l)) {
+    if requests.iter().any(|r| !ui::answers::settled(s, &id, &r.id) && ui::answers::status(s, &id, &r.id).is_none()) && s.status_line.get(&id).is_some_and(|l| s.answer_status.values().any(|a| a == l)) {
         moved |= s.status_line.remove(&id).is_some();
     }
     moved |= differs::put(&mut s.requests, id.clone(), requests);
@@ -254,7 +254,9 @@ fn stopped(s: &mut App, id: &str, result: Result<feed::composer::Stop, feed::cat
 
 fn answered(s: &mut App, id: String, request: String, result: Result<(), feed::catalog::RespondError>) {
     s.answering = None;
-    if let Some(done_at) = s.settled.get_mut(&request) {
+    let id = feed::composer::current(&s.rekeyed, &id).to_string();
+    let key = ui::answers::key(s, &id, &request);
+    if let Some(done_at) = s.settled.get_mut(&key) {
         *done_at = Some(std::time::Instant::now());
     }
     if result.as_ref().err().is_none_or(|e| e.maybe_delivered) {
@@ -263,15 +265,24 @@ fn answered(s: &mut App, id: String, request: String, result: Result<(), feed::c
         ui::secret::refused(s, &request);
     }
     let status = match result {
-        Ok(()) => "Answered".to_string(),
-        Err(error) if error.maybe_delivered => format!("Sent, not confirmed: {}", error.message),
+        Ok(()) => {
+            ui::answers::answered(s, &id, &request);
+            "Answered".to_string()
+        }
+        Err(error) if error.maybe_delivered => {
+            ui::answers::not_confirmed(s, &id, &request, &error.message);
+            format!("Sent, not confirmed: {}", error.message)
+        }
         Err(error) => {
-            s.settled.remove(&request);
+            s.settled.remove(&key);
             format!("Not answered: {}", error.message)
         }
     };
+    if status != "Answered" {
+        ui::answers::tell(s, &id, &status);
+    }
     note(s, &id, status.clone());
-    s.answer_status.insert(request, status);
+    s.answer_status.insert(key, status);
     fetch_requests_at(s, &id, &[0, 2000, 6000, 9000]);
     over::inbox::answered(s, &id);
 }

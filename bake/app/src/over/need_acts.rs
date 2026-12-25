@@ -18,7 +18,7 @@ fn current(s: &App, session: &str, d: &Decision) -> bool {
     if !crate::over::request_led(s, session) {
         return true;
     }
-    let held: Vec<&feed::catalog::OpenRequest> = s.requests.get(session).into_iter().flatten().filter(|r| !s.is_settled(&r.id)).collect();
+    let held: Vec<&feed::catalog::OpenRequest> = s.requests.get(session).into_iter().flatten().filter(|r| !crate::ui::answers::settled(s, session, &r.id)).collect();
     let sorted = |ids: Vec<&str>| -> Vec<String> {
         let mut ids: Vec<String> = ids.into_iter().map(String::from).collect();
         ids.sort();

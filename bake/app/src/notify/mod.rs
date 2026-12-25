@@ -240,7 +240,7 @@ fn show_asked(s: &mut App) -> bool {
     if s.selected() != Some(session.as_str()) {
         return false;
     }
-    if !s.requests.get(&session).is_some_and(|open| open.iter().any(|r| r.id == request && !s.is_settled(&r.id))) {
+    if !s.requests.get(&session).is_some_and(|open| open.iter().any(|r| r.id == request && !crate::ui::answers::settled(s, &session, &r.id))) {
         s.notify.asked = Some((session, request));
         return false;
     }

@@ -523,14 +523,11 @@ const PANE_REBUILD_SECS: f64 = 1.0;
 const SETTLE_GRACE: std::time::Duration = std::time::Duration::from_secs(6);
 
 impl App {
-    pub fn is_settled(&self, request: &str) -> bool {
-        self.settled.contains_key(request)
-    }
-
-    fn reopen_undelivered(&mut self, requests: &[OpenRequest], fetched_at: std::time::Instant) -> Vec<String> {
-        let back = |id: &str| self.settled.get(id).copied().flatten().is_some_and(|at| fetched_at >= at + SETTLE_GRACE);
-        let reopened: Vec<String> = requests.iter().map(|r| r.id.clone()).filter(|id| back(id)).collect();
-        self.settled.retain(|id, _| !reopened.contains(id));
+    fn reopen_undelivered(&mut self, chat: &str, requests: &[OpenRequest], fetched_at: std::time::Instant) -> Vec<String> {
+        let back = |key: &String| self.settled.get(key).copied().flatten().or(self.ov.inbox.held_at(key)).is_some_and(|at| fetched_at >= at + SETTLE_GRACE);
+        let reopened: Vec<String> = requests.iter().map(|r| ui::answers::key(self, chat, &r.id)).filter(back).collect();
+        self.settled.retain(|key, _| !reopened.contains(key));
+        reopened.iter().for_each(|key| ui::answers::reopened(self, key));
         reopened
     }
 }
@@ -807,11 +804,12 @@ fn settle_request(s: &mut App, session: &str, request: &str, run: impl FnOnce(&C
         note(s, &id, "Fixture mode: not sent".into());
         return;
     };
-    if s.answering.is_some() || s.is_settled(request) {
+    if s.answering.is_some() || ui::answers::busy(s, &id, request) {
         return;
     }
-    s.answering = Some(request.to_string());
-    s.settled.insert(request.to_string(), None);
+    let key = ui::answers::key(s, &id, request);
+    s.answering = Some(key.clone());
+    s.settled.insert(key, None);
     note(s, &id, "Answering…".into());
     let (out, request) = (s.outbox.clone(), request.to_string());
     std::thread::spawn(move || {
@@ -1662,6 +1660,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         move_key(&mut s.busy_pick, &old, &new);
         move_key(&mut s.redeliver, &old, &new);
         ui::turn_options::rekey(s, &old, &new);
+        ui::answers::rekey(s, &old, &new);
         ui::panel_views::rekey(s, &old, &new);
         if feed::composer::current(&before, &old) != new {
             ui::inspect::rekey(s, &old, &new);

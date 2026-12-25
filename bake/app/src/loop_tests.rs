@@ -46,6 +46,8 @@ mod card_scroll;
 mod lead_ask;
 #[path = "catchup_tests.rs"]
 mod catchup;
+#[path = "answers_tests.rs"]
+mod answers;
 #[path = "decisions_page_tests.rs"]
 mod decisions_page;
 #[path = "written_catchup_tests.rs"]
