@@ -537,6 +537,8 @@ fn a_list_is_as_tall_as_its_rows_and_every_row_can_be_reached() {
     for (name, made) in [
         ("long", "ui.col({}, [ui.text('Title'), list(400), ui.text('Footer')])"),
         ("inline", "ui.col({ w: 'full', h: 'full', scrollY: true }, [list(400, { scrollY: false }), ui.text('Footer')])"),
+        ("inline-full", "ui.col({ h: 'full' }, [list(400, { scrollY: false }), ui.text('Footer')])"),
+        ("nested", "ui.col({}, [ui.text('Title'), ui.col({}, [list(400)]), ui.text('Footer')])"),
     ] {
         let mut rt = shown(name, made);
         let at = row(&rt, "Row 3").expect(name);
@@ -549,6 +551,17 @@ fn a_list_is_as_tall_as_its_rows_and_every_row_can_be_reached() {
         assert!(row(&rt, "Row 399").is_some_and(|r| r[1] < 900.0), "{name}: the last row is in view: {:?}", row(&rt, "Row 399"));
         assert!(row(&rt, "Footer").is_some_and(|r| r[1] < 900.0), "{name}: and the footer: {:?}", row(&rt, "Footer"));
     }
+    for (name, made) in [("tall-full", "ui.col({ h: 'full' }, [ui.box({ h: 1500 }), ui.text('Row 3'), ui.text('Footer')])"), ("tall", "ui.col({}, [ui.box({ h: 1500 }), ui.text('Footer')])")] {
+        let mut rt = shown(name, made);
+        for _ in 0..20 {
+            rt.wheel(700.0, 450.0, -400.0);
+            rt.frame(DT);
+        }
+        settle(&mut rt);
+        assert!(row(&rt, "Footer").is_some_and(|r| r[1] < 900.0), "{name}: the footer can be reached: {:?}", row(&rt, "Footer"));
+    }
+    let rt = shown("jumps", "ui.col({}, [ui.text('Title', { h: 60 }), list(400, { key: 'rows', scrollToIndex: 190 })])");
+    assert!(row(&rt, "Row 190").is_some_and(|r| r[1] > 0.0 && r[1] + r[3] <= 900.0), "the row it jumps to is in view: {:?}", row(&rt, "Row 190"));
     let rt = shown("wide", "ui.row({ w: 600, h: 'full' }, [list(400, { w: '40%', key: 'one' }), list(400, { w: '40%', key: 'two' })])");
     let two: Vec<f32> = rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Row 0")).map(|e| e.rect[0]).collect();
     assert!(two.len() == 2 && (two[1] - two[0] - 240.0).abs() < 1.0, "each keeps its width: {two:?}");
@@ -564,8 +577,9 @@ fn words_count_for_what_they_are_and_each_pane_has_its_own_limit() {
     const long = "x".repeat(480);
     export function render() {
         return ui.col({ w: "full", h: "full", scrollY: true }, Array.from({ length: 500 }, (_, i) => ui.row({ key: `r${i}` }, [
-            ui.text("{1} {2} {3} {4} {5} {}", {}, long, "a", "b", "c", `n${i}`), ui.text(`Chat ${i}`), ui.text("idle")])));
-    }"#;
+            ui.text("{1} {2} {2} {2} {2} {}", STYLE, { key: "t" }, long, "a"), ui.text("{1} {2} {3}", {}, "a", "b", `n${i}`), ui.text(`Chat ${i}`)])));
+    }
+    const STYLE = Object.freeze({ color: "ink3" });"#;
     let (mut rt, _) = with(&dir, "fair", json!({ "title": "Fair", "page": true }), ui);
     rt.update(|s, _| crate::over::nav::go(s, page("fair")));
     settle(&mut rt);
@@ -574,4 +588,40 @@ fn words_count_for_what_they_are_and_each_pane_has_its_own_limit() {
     relisted(&mut rt, &["a", "b"]);
     assert!(says(&rt, "Chat 499") && !says(&rt, "has a problem"));
     assert_eq!(rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Chat 7")).count(), 2, "in both panes");
+}
+
+#[test]
+fn rows_belong_to_the_pane_their_list_is_in() {
+    if !isolated("plugins::rows_belong_to_the_pane_their_list_is_in") {
+        return;
+    }
+    let dir = Dir::new("plugin-rooms");
+    let ui = r#"import * as ui from "@rune/ui";
+    const inner = () => ui.virtualList({ key: "inner", count: 500, estimatedRowHeight: 24, version: 1, renderRow: (i) => ui.row({ h: 24 }, [ui.text(`Inner ${i}`)]) });
+    export function render() {
+        return ui.col({}, [
+            ui.col({ h: 40, clip: true }, Array.from({ length: 2200 }, () => ui.box({ h: 1 }))),
+            ui.virtualList({ key: "outer", count: 3, estimatedRowHeight: 300, version: 1, renderRow: (i) => i ? ui.col({}, Array.from({ length: 600 }, () => ui.box({ h: 1 }))) : ui.col({}, [ui.col({ key: "holds" }, [inner()])]) }),
+        ]);
+    }"#;
+    let (mut rt, _) = with(&dir, "rooms", json!({ "title": "Rooms", "page": true }), ui);
+    rt.update(|s, _| crate::over::nav::go(s, page("rooms")));
+    settle(&mut rt);
+    rt.key(KeyEvent { key: Key::Command('d'), mods: Mods { shift: true, ..CMD } });
+    settle(&mut rt);
+    let ratio = |rt: &mut Runtime<App>, at: f32| {
+        rt.update(move |s, _| {
+            s.chats.layout.set_ratio(&rune_kit::DockPath::root(), at);
+        });
+        settle(rt);
+    };
+    ratio(&mut rt, 0.65);
+    relisted(&mut rt, &["a", "b"]);
+    assert!(!says(&rt, "draws too much at once"), "each pane's rows have its own limit");
+    let tall = |rt: &Runtime<App>| rt.elements().iter().filter(|e| !e.exiting && e.path.ends_with("/holds")).map(|e| e.rect[3]).collect::<Vec<_>>();
+    let was = tall(&rt);
+    assert!(was.len() == 2 && was[0] > was[1] + 50.0, "a list in a row fits its own pane: {was:?}");
+    ratio(&mut rt, 0.5);
+    let now = tall(&rt);
+    assert!((now[0] - now[1]).abs() < 20.0 && now[0] < was[0], "and follows it: {was:?} then {now:?}");
 }

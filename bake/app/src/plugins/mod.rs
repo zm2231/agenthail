@@ -5,10 +5,10 @@
 mod files;
 
 use std::cell::{Cell, RefCell};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::rc::{Rc, Weak};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
@@ -106,9 +106,16 @@ struct Shared {
     from: Cell<Option<Id>>,
     /// Whether that event is something a person did.
     by_hand: Cell<bool>,
-    /// How much it has drawn this frame.
+    /// Each pane its page is in, and the one it's drawing for.
+    rooms: RefCell<HashMap<Id, Rc<Room>>>,
+    room: RefCell<Rc<Room>>,
+}
+
+/// A pane as the plugin's page there finds it.
+#[derive(Default)]
+struct Room {
+    /// How much the page has drawn this frame.
     drawn: Cell<usize>,
-    /// How tall the page being drawn is.
     tall: Cell<usize>,
 }
 
@@ -235,7 +242,8 @@ fn limit_drawing(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
                     if ctx.is_object(*x) && !ctx.is_array(*x) {
                         *x = props(ctx, *x, &shared)?;
                         if name == "virtualList" {
-                            fit(ctx, *x, shared.tall.get());
+                            tell_height(ctx, *x, shared.room().tall.get());
+                            fit(ctx, *x, shared.room().tall.get());
                         }
                     }
                 }
@@ -258,11 +266,21 @@ fn words(ctx: &Ctx, x: Val) -> usize {
 fn written(ctx: &Ctx, given: &[Val]) -> usize {
     let long = |x: Option<&Val>| x.and_then(|x| ctx.as_str(*x)).map_or(0, |x| x.len());
     let Some(said) = given.first().and_then(|x| ctx.as_str(*x)) else { return 0 };
+    // Where the values start, as `ui.text` finds it: after the text, and a style, and props, each if it's there.
+    let at = |i: usize| given.get(i).copied().unwrap_or(Val::UNDEFINED);
+    let styled = |i: usize| ctx.is_object(at(i)) && !ctx.is_array(at(i));
+    let values = match (styled(1), styled(2)) {
+        (true, true) => 3,
+        (true, false) if at(2).is_nullish() && given.len() > 3 => 3,
+        (true, false) => 2,
+        (false, true) if at(1).is_nullish() => 3,
+        (false, false) if at(1).is_nullish() && given.len() > 2 => 2,
+        _ => 1,
+    };
     let mut total = said.len();
     for place in said.split('{').skip(1) {
         let number = place.split_once('}').and_then(|(n, _)| n.parse::<usize>().ok());
-        // After the text and its props.
-        total += number.filter(|n| *n > 0).map_or(0, |n| long(given.get(n + 1)));
+        total += number.filter(|n| *n > 0).map_or(0, |n| long(given.get(values + n - 1)));
     }
     total / 200
 }
@@ -307,11 +325,21 @@ fn props(ctx: &mut Ctx, given: Val, shared: &Rc<Shared>) -> Result<Val, Val> {
             return Err(JsError::runtime(NO_HOVER).to_val(ctx));
         }
         if name == "renderRow" && ctx.is_fn(value) {
-            value = counting(ctx, "renderRow", value, Rc::downgrade(shared));
+            value = counting(ctx, value, shared);
         }
         ctx.obj_set_str(copy, &name, value);
     }
     Ok(copy)
+}
+
+/// Rows are kept until their list's version changes. A list in one of them fits the page's height, so that's part of it.
+fn tell_height(ctx: &mut Ctx, list: Val, page: usize) {
+    let version = ctx.obj_get_str(list, "version").filter(|x| !x.is_nullish());
+    let version = version.and_then(|x| ctx.as_str(x).map(|x| x.to_string()).or_else(|| x.as_f64().map(|n| n.to_string())));
+    if let Some(version) = version {
+        let version = ctx.new_str(&format!("{version}@{page}"));
+        ctx.obj_set_str(list, "version", version);
+    }
 }
 
 /// A list that scrolls but says nothing of its height would be as tall as all its rows, and so draw every one. This one is
@@ -331,25 +359,32 @@ fn fit(ctx: &mut Ctx, list: Val, page: usize) {
     }
 }
 
-/// `f`, with words and numbers it returns by themselves counted too.
-fn counting(ctx: &mut Ctx, name: &str, f: Val, shared: Weak<Shared>) -> Val {
-    let held = JsFn::pin(ctx, f);
-    ctx.new_local_fn(name, move |ctx, args| {
+/// A list's `renderRow`, with words and numbers it returns by themselves counted too. Rows are drawn after the page is, so
+/// each goes back to the pane its list is in.
+fn counting(ctx: &mut Ctx, f: Val, shared: &Rc<Shared>) -> Val {
+    let (held, room, shared) = (JsFn::pin(ctx, f), shared.room(), Rc::downgrade(shared));
+    ctx.new_local_fn("renderRow", move |ctx, args| {
         let given: Vec<Val> = (0..args.len()).map(|i| args.get(i)).collect();
-        let Some(f) = held.as_ref().map(|f| f.val(ctx)) else { return Ok(Val::UNDEFINED) };
-        let made = ctx.call_fn_val(f, Val::UNDEFINED, &given)?;
-        if let Some(shared) = shared.upgrade() {
+        let (Some(f), Some(shared)) = (held.as_ref().map(|f| f.val(ctx)), shared.upgrade()) else { return Ok(Val::UNDEFINED) };
+        let was = shared.room.replace(room.clone());
+        let made = ctx.call_fn_val(f, Val::UNDEFINED, &given).and_then(|made| {
             let more = children(ctx, made);
-            shared.draw(ctx, more)?;
-        }
-        Ok(made)
+            shared.draw(ctx, more).map(|()| made)
+        });
+        shared.room.replace(was);
+        made
     })
 }
 
 impl Shared {
+    fn room(&self) -> Rc<Room> {
+        self.room.borrow().clone()
+    }
+
     fn draw(&self, ctx: &mut Ctx, more: usize) -> Result<(), Val> {
-        self.drawn.set(self.drawn.get() + more);
-        if self.drawn.get() > MOST_DRAWN { Err(JsError::runtime(TOO_MUCH).to_val(ctx)) } else { Ok(()) }
+        let room = self.room();
+        room.drawn.set(room.drawn.get() + more);
+        if room.drawn.get() > MOST_DRAWN { Err(JsError::runtime(TOO_MUCH).to_val(ctx)) } else { Ok(()) }
     }
 
     fn ask(&self, what: What, text: String) {
@@ -420,9 +455,10 @@ impl Plugin {
         }
         let dark = cx.system_dark();
         let tall = s.chat().sizes.get(HEIGHT).map_or(TALL, |h| h.max(1.0) as usize);
-        self.shared.tall.set(tall);
-        // Each pane's page has the whole limit.
-        self.shared.drawn.set(0);
+        let room = self.shared.rooms.borrow_mut().entry(pane).or_default().clone();
+        room.tall.set(tall);
+        room.drawn.set(0);
+        self.shared.room.replace(room);
         let mut version = std::hash::DefaultHasher::new();
         (self.script.version(), tall).hash(&mut version);
         let made = self.script.with_event_tag(pane as u64, || self.render_fn().and_then(|f| self.script.render_fn::<App>(&self.drawn_as, version.finish(), dark, &f, &[])));
@@ -442,12 +478,15 @@ impl Plugin {
         let found = module.and_then(|module| {
             self.script.with_ctx(|ctx| {
                 let render = module.get(ctx, "render").filter(|f| ctx.is_fn(*f))?;
-                let counted = counting(ctx, "render", render, Rc::downgrade(&self.shared));
-                let held = JsFn::pin(ctx, counted)?;
+                let held = JsFn::pin(ctx, render)?;
+                let shared = Rc::downgrade(&self.shared);
                 let page = ctx.new_local_fn("page", move |ctx, args| {
                     ctx.obj_set_str(args.get(0), "Memo", Val::UNDEFINED);
                     let render = held.val(ctx);
-                    ctx.call_fn_val(render, Val::UNDEFINED, &[args.get(0)])
+                    let made = ctx.call_fn_val(render, Val::UNDEFINED, &[args.get(0)])?;
+                    let more = children(ctx, made);
+                    shared.upgrade().map_or(Ok(()), |shared| shared.draw(ctx, more))?;
+                    Ok(made)
                 });
                 JsFn::pin(ctx, page)
             })?
@@ -608,7 +647,7 @@ pub fn poll(s: &mut App, at: f64, tx: &mut Tx) -> bool {
     let mut changed = take(s);
     let mut asked = Vec::new();
     for plugin in s.plugins.plugins.iter().filter(|p| !p.stopped()) {
-        plugin.shared.drawn.set(0);
+        plugin.shared.rooms.borrow().values().for_each(|room| room.drawn.set(0));
         // Weighed first, so nothing it left for later runs.
         changed |= plugin.weigh() || plugin.script.poll(at, tx);
         asked.append(&mut plugin.shared.asked.borrow_mut());
@@ -703,12 +742,13 @@ fn framed(s: &App, cx: &mut Cx<App>, plugin: &Plugin, page: El, chrome: &rune_ki
     cx.with_kit(chrome, |cx| {
         let k = cx.kit();
         let title = crate::over::nav::title(s, &k, crate::over::ui::crumb(&[(&plugin.manifest.title, true)], &k));
+        // The page itself scrolls, rather than something around it: a list in it then gives up room to fit, and what can't
+        // is still reached.
+        let page = page.h_full().scroll(rune::ScrollSpec { stick_bottom: false });
         let page = rune::col()
             .key(s.chat().key("plugin-page"))
             .w_full()
             .h_full()
-            // Whatever is taller than the pane can still be reached.
-            .scroll(rune::ScrollSpec { stick_bottom: false })
             .on_layout(move |s: &mut App, r: [f32; 4]| {
                 crate::over::ui::keep_width(s, pane, HEIGHT, r[3]);
             })
