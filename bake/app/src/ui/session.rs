@@ -236,7 +236,7 @@ pub struct Counted(RefCell<HashMap<String, (u64, Rc<[Rc<Change>]>)>>, RefCell<Op
 /// A chat's edits, newest first, shared by every place that shows them.
 struct Laid {
     /// The conversation and folder they were made from.
-    from: (u64, bool, String),
+    from: (u64, bool, u64, String),
     edits: Option<u64>,
     files: Vec<EditId>,
     diffs: rune_kit::diff::SharedFileDiffs,
@@ -259,31 +259,70 @@ impl Laid {
 /// The edits laid out for each chat, latest first, for as long as something keeps them: a tab nobody has turned to
 /// lately may be the only one to remember some.
 #[derive(Default)]
-pub struct LaidOut(RefCell<Vec<Kept>>);
-
-struct Kept {
-    chat: String,
-    laid: std::rc::Weak<Laid>,
-    /// Edits known to have been taken back since, which an older one of these may still hold.
-    withdrawn: Rc<HashSet<EditId>>,
+pub struct LaidOut {
+    kept: RefCell<Vec<(String, std::rc::Weak<Laid>)>>,
+    /// The tool calls taken back from each chat that something kept still holds edits of.
+    withdrawn: RefCell<HashMap<String, HashSet<String>>>,
+    /// Counts what was taken back.
+    pub takes: std::cell::Cell<u64>,
 }
 
+type Rekeyed = HashMap<String, String>;
+
 impl LaidOut {
-    fn known(&self, s: &App, id: &str) -> (Vec<Rc<Laid>>, Rc<HashSet<EditId>>) {
-        let all = self.0.borrow();
-        let mut of = all.iter().filter(|k| feed::composer::current(&s.rekeyed, &k.chat) == id).peekable();
-        let withdrawn = of.peek().map_or_else(Default::default, |k| k.withdrawn.clone());
-        (of.filter_map(|k| k.laid.upgrade()).collect(), withdrawn)
+    fn known(&self, rekeyed: &Rekeyed, id: &str) -> Vec<Rc<Laid>> {
+        let id = feed::composer::current(rekeyed, id);
+        self.kept.borrow().iter().filter(|(chat, _)| feed::composer::current(rekeyed, chat) == id).filter_map(|(_, l)| l.upgrade()).collect()
     }
 
-    /// Adds the latest for a chat, first. It holds all that was taken back, so only what something still keeps stays with
-    /// it. A chat nothing keeps edits of is forgotten.
-    fn add(&self, s: &App, id: &str, laid: &Rc<Laid>, withdrawn: Rc<HashSet<EditId>>) {
-        let now = |k: &Kept| feed::composer::current(&s.rekeyed, &k.chat).to_string();
-        let mut all = self.0.borrow_mut();
-        let live: HashSet<String> = all.iter().filter(|k| k.laid.strong_count() > 0).map(now).collect();
-        all.retain(|k| k.laid.strong_count() > 0 || now(k) != id && live.contains(&now(k)));
-        all.insert(0, Kept { chat: id.to_string(), laid: Rc::downgrade(laid), withdrawn });
+    fn withdrawn(&self, rekeyed: &Rekeyed, id: &str) -> HashSet<String> {
+        self.withdrawn.borrow().iter().filter(|(chat, _)| feed::composer::current(rekeyed, chat) == id).flat_map(|(_, items)| items).cloned().collect()
+    }
+
+    /// Notes what a chat's news takes back or brings again, as it comes in: nobody may be looking at its edits just then.
+    pub fn heard(&self, rekeyed: &Rekeyed, id: &str, events: &[feed::wire::Event]) {
+        use feed::wire::Event;
+        if self.kept.borrow().is_empty() || !events.iter().any(|e| matches!(e, Event::Remove(_) | Event::Upsert(_))) {
+            return;
+        }
+        let known = self.known(rekeyed, id);
+        let mut withdrawn = self.withdrawn.borrow_mut();
+        for event in events {
+            match event {
+                Event::Remove(item) if known.iter().any(|l| l.files.iter().any(|f| f.item == *item)) => {
+                    withdrawn.entry(id.to_string()).or_default().insert(item.clone());
+                    self.takes.set(self.takes.get() + 1);
+                }
+                Event::Upsert(item) => withdrawn.values_mut().for_each(|items| _ = items.remove(&item.id)),
+                _ => {}
+            }
+        }
+    }
+
+    /// Adds the latest for a chat, first. In a whole one, what isn't there was taken back.
+    fn add(&self, rekeyed: &Rekeyed, id: &str, laid: &Rc<Laid>, whole: bool) {
+        self.kept.borrow_mut().retain(|(_, l)| l.strong_count() > 0);
+        let known = self.known(rekeyed, id);
+        let mut withdrawn = self.withdrawn.borrow_mut();
+        if whole {
+            let there: HashSet<&str> = laid.files.iter().map(|f| f.item.as_str()).collect();
+            let gone = known.iter().flat_map(|l| &l.files).filter(|f| !there.contains(f.item.as_str())).map(|f| f.item.clone());
+            withdrawn.entry(id.to_string()).or_default().extend(gone);
+        }
+        let kept = self.kept.borrow();
+        withdrawn.retain(|chat, items| {
+            let of: Vec<Rc<Laid>> = kept.iter().filter(|(c, _)| feed::composer::current(rekeyed, c) == feed::composer::current(rekeyed, chat)).filter_map(|(_, l)| l.upgrade()).collect();
+            let held: HashSet<&str> = of.iter().flat_map(|l| &l.files).map(|f| f.item.as_str()).collect();
+            items.retain(|item| held.contains(item.as_str()));
+            !items.is_empty()
+        });
+        drop(kept);
+        self.kept.borrow_mut().insert(0, (id.to_string(), Rc::downgrade(laid)));
+    }
+
+    #[cfg(test)]
+    pub fn withdrawn_for_test(&self) -> usize {
+        self.withdrawn.borrow().values().map(HashSet::len).sum()
     }
 }
 
@@ -356,7 +395,7 @@ pub struct OnPage {
     at: Rc<std::cell::Cell<f32>>,
     /// New edits kept back while it's scrolled down, so what's being read stays where it is.
     pub waiting: usize,
-    looked: Option<(u64, u64, bool, u64)>,
+    looked: Option<(u64, u64, bool, u64, u64)>,
 }
 
 impl Edits {
@@ -430,7 +469,7 @@ pub(crate) fn drop_closed(s: &mut App) {
 /// Keeps the page on show in this pane up with its chat. Whether it changed.
 pub(crate) fn follow_edits(s: &mut App, id: &str) -> bool {
     let place = DiffOf::here(s);
-    let now = s.panes.get(id).map(|p| (p.generation, p.transcript.revision, whole(p), s.built_at.to_bits()));
+    let now = s.panes.get(id).map(|p| (p.generation, p.transcript.revision, whole(p), s.laid.takes.get(), s.built_at.to_bits()));
     let Some(page) = place.page_mut(s) else { return false };
     if page.looked == now && !(page.waiting > 0 && page.at.get() < 1.0) {
         return false;
@@ -492,20 +531,20 @@ fn whole(pane: &crate::transcript::Pane) -> bool {
 fn laid(s: &App, id: &str) -> Option<Rc<Laid>> {
     let pane = s.panes.get(id)?;
     let whole = whole(pane);
-    let from = (pane.transcript.revision, whole, session(s, id).and_then(|x| x.checkout_path()).unwrap_or_default().to_string());
+    let from = (pane.transcript.revision, whole, s.laid.takes.get(), session(s, id).and_then(|x| x.checkout_path()).unwrap_or_default().to_string());
     let last = pane.counted.1.borrow().clone();
     if let Some(last) = last.as_ref().filter(|l| l.from == from) {
         return Some(last.clone());
     }
     // What this reading hasn't come back to yet, from those before it.
-    let (known, withdrawn) = s.laid.known(s, id);
+    let withdrawn = s.laid.withdrawn(&s.rekeyed, id);
     let before = match &last {
         Some(last) => vec![(last.clone(), last.files.len() - last.carried)],
-        None => known.iter().map(|l| (l.clone(), 0)).collect(),
+        None => s.laid.known(&s.rekeyed, id).into_iter().map(|l| (l, 0)).collect(),
     };
     let mut had = HashSet::new();
     let unread = before.iter().filter(|_| !whole).flat_map(|(l, from)| (*from..l.files.len()).map(move |at| (l, at)));
-    let carried: Vec<(&Rc<Laid>, usize)> = unread.filter(|(l, at)| pane.transcript.item(&l.files[*at].item).is_none() && !withdrawn.contains(&l.files[*at]) && had.insert(&l.files[*at])).collect();
+    let carried: Vec<(&Rc<Laid>, usize)> = unread.filter(|(l, at)| pane.transcript.item(&l.files[*at].item).is_none() && !withdrawn.contains(&l.files[*at].item) && had.insert(&l.files[*at])).collect();
     let edits = edits_key(s, id);
     let made = match last.as_ref().filter(|l| l.edits == edits && l.carried == carried.len()) {
         Some(last) => Laid { from, edits, files: last.files.clone(), diffs: last.diffs.clone(), carried: last.carried, older: last.older.clone() },
@@ -516,14 +555,9 @@ fn laid(s: &App, id: &str) -> Option<Rc<Laid>> {
             Laid { from, edits, files, diffs: Rc::new(diffs), carried: kept, older: Default::default() }
         }
     };
-    // Gone from this reading, or not in the whole of it.
-    let there: HashSet<&EditId> = made.files.iter().collect();
-    let gone: Vec<&EditId> = last.iter().chain(known.iter().filter(|_| whole)).flat_map(|l| &l.files).filter(|f| !there.contains(f) && !withdrawn.contains(f)).collect();
-    let back = withdrawn.iter().any(|f| there.contains(f));
-    let withdrawn = if gone.is_empty() && !back { withdrawn } else { Rc::new(withdrawn.iter().filter(|f| !there.contains(f)).chain(gone).cloned().collect()) };
     let made = Rc::new(made);
     *pane.counted.1.borrow_mut() = Some(made.clone());
-    s.laid.add(s, id, &made, withdrawn);
+    s.laid.add(&s.rekeyed, id, &made, whole);
     Some(made)
 }
 
@@ -547,10 +581,10 @@ fn edits_key(s: &App, id: &str) -> Option<u64> {
     let pane = s.panes.get(id)?;
     let mut hasher = DefaultHasher::new();
     let mut any = false;
-    for (at, changes) in pane.transcript.items().iter().filter(|i| i.kind == "toolCall").map(|i| pane.counted.of(i)) {
+    for (item, (at, changes)) in pane.transcript.items().iter().filter(|i| i.kind == "toolCall").map(|i| (&i.id, pane.counted.of(i))) {
         for e in changes.iter() {
             any = true;
-            (at, short_path(s, id, &e.path)).hash(&mut hasher);
+            (item, at, short_path(s, id, &e.path)).hash(&mut hasher);
         }
     }
     any.then(|| hasher.finish())

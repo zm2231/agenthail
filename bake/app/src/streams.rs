@@ -66,6 +66,7 @@ fn step(s: &mut App, id: &str, shown: bool, t: f64, now: bool) -> (bool, bool) {
     for message in arrived {
         match message {
             Message::Batch(b) => {
+                s.laid.heard(&s.rekeyed, id, &b.events);
                 viewed |= b.events.iter().any(shows_a_view);
                 pane.asks.extend(ask_ids(b.events.iter().filter_map(|e| match e {
                     Event::Upsert(item) => Some(item),

@@ -1288,3 +1288,66 @@ fn an_edit_taken_back_stays_gone_whichever_tab_remembers_it() {
         assert_eq!(paths, ["last.rs", "old.rs"], "moves {moves}, open {open}");
     }
 }
+
+#[test]
+fn an_edit_taken_back_is_noted_as_it_happens_and_no_longer_than_needed() {
+    if !isolated("split::an_edit_taken_back_is_noted_as_it_happens_and_no_longer_than_needed") {
+        return;
+    }
+    let edit = |id: &str, file: &str| -> feed::Item { serde_json::from_value(json!({"id": id, "kind": "toolCall", "title": "Edit", "text": json!({"file_path": format!("/w/{file}"), "old_string": "one\n", "new_string": "one\ntwo\n"}).to_string()})).unwrap() };
+    let news = |rt: &mut Runtime<App>, batches: Vec<Vec<feed::wire::Event>>| {
+        rt.update(|s, _| {
+            let pane = s.panes.get_mut("c").unwrap();
+            for (n, events) in batches.into_iter().enumerate() {
+                let seq = pane.transcript.seq + 1 + n as u64;
+                pane.waiting.push(feed::source::Message::Batch(feed::source::Batch { seq, events }));
+            }
+        });
+        settle(rt);
+    };
+    let paths = |rt: &Runtime<App>| on_page(rt, FIRST).diff.files().iter().map(|f| f.path().rsplit('/').next().unwrap().to_string()).collect::<Vec<_>>();
+    // With nobody looking at its edits, or with the same edit made again under another id at once.
+    for unseen in [true, false] {
+        let dir = Dir::new("split-changes-heard");
+        let mut rt = opened(&dir);
+        edits(&mut rt, "c", &["old.rs", "withdrawn.rs", "last.rs"]);
+        link(&mut rt, "changes/c");
+        let remove = feed::wire::Event::Remove("c-withdrawn.rs".into());
+        if unseen {
+            rt.update(|s, _| crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(Route::session("c"))));
+            settle(&mut rt);
+            news(&mut rt, vec![vec![remove]]);
+        } else {
+            news(&mut rt, vec![vec![remove], vec![feed::wire::Event::Upsert(edit("again", "withdrawn.rs"))]]);
+            assert_eq!(paths(&rt).len(), 3);
+        }
+        rt.update(|s, _| {
+            s.rekeyed.insert("c".into(), "c2".into());
+            chat_pane::each(s, |s| crate::over::nav::rekeyed(s, "c", "c2"));
+            s.panes.remove("c");
+        });
+        settle(&mut rt);
+        link(&mut rt, "changes/c2");
+        let tail = if unseen { edit("c-last.rs", "last.rs") } else { edit("again", "withdrawn.rs") };
+        rt.update(move |s, _| {
+            let pane = s.panes.get_mut("c2").unwrap();
+            pane.transcript.prepend(vec![tail]);
+            (pane.caught_up, pane.earlier.next) = (true, Some(4));
+        });
+        settle(&mut rt);
+        let want: &[&str] = if unseen { &["last.rs", "old.rs"] } else { &["withdrawn.rs", "last.rs", "old.rs"] };
+        assert_eq!(paths(&rt), want, "unseen {unseen}");
+    }
+
+    let dir = Dir::new("split-changes-bound");
+    let mut rt = opened(&dir);
+    edits(&mut rt, "c", &["kept.rs"]);
+    link(&mut rt, "changes/c");
+    for n in 0..60 {
+        let id = format!("passing-{n}");
+        news(&mut rt, vec![vec![feed::wire::Event::Upsert(edit(&id, &format!("{id}.rs")))]]);
+        news(&mut rt, vec![vec![feed::wire::Event::Remove(id)]]);
+        assert!(rt.state.laid.withdrawn_for_test() <= 1, "only what something could bring back: {}", rt.state.laid.withdrawn_for_test());
+    }
+    assert_eq!(paths(&rt), ["kept.rs"]);
+}
