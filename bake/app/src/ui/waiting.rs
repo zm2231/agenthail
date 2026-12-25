@@ -259,6 +259,12 @@ pub(crate) fn own_words(s: &App, key: String, placeholder: &str, submit: Option<
     })
 }
 
+pub(crate) fn forget_picks(s: &mut App, request: &str) {
+    s.picks.remove(request);
+    s.asks.forms.remove(request);
+    s.asks.step.remove(request);
+}
+
 fn compound_ready(s: &App, request: &OpenRequest) -> bool {
     let picks = s.picks.get(&request.id);
     let picked = |q: &feed::catalog::RequestQuestion| q.options.iter().any(|o| picks.is_some_and(|p| p.contains(&o.id)));
@@ -715,7 +721,7 @@ pub(crate) fn waiting_card(s: &App, x: &Session, pick: fn(&OpenRequest) -> bool,
     if let Some(request) = shown {
         body = body.child(request_body(s, request, Route::Session(x.id.clone()), busy, None, k));
         if super::answers::unsure(s, &x.id, &request.id) {
-            body = body.child(text("Answer sent, not confirmed yet").font(k.text(META)).color(ink2()).key("answer-not-confirmed"));
+            body = body.child(text("Sent, not confirmed yet").font(k.text(META)).color(ink2()).key("answer-not-confirmed"));
         }
     }
     body = body.child(row().w_full().flex_wrap().gap(8.0).pt(4.0).items_center().children(reply).children(dismiss).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));

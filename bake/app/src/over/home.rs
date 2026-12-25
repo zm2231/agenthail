@@ -75,6 +75,13 @@ pub fn moves(s: &App) -> Vec<Move<'_>> {
     out
 }
 
+/// Whether the decision's card is on Home, and not only its row.
+pub fn shows_card(s: &App, id: &str) -> bool {
+    let moves = moves(s);
+    let open = !agenthail_ui::form::touch() || touch::opened(s, &moves).as_deref() == Some(id);
+    open && moves.iter().any(|m| matches!(m, Move::Decision(d) if d.id() == id))
+}
+
 pub fn active(s: &App) -> (Vec<&Project>, Vec<&Project>) {
     let mut all: Vec<(&Project, f64)> = s.ov.d.projects.iter().map(|p| (p, if p.last_active.is_empty() { f64::INFINITY } else { s.ov.d.hours(&p.last_active) })).collect();
     all.sort_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.name.cmp(&b.0.name)));

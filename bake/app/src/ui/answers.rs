@@ -44,6 +44,9 @@ pub fn went(s: &mut App, keys: Vec<String>, said: &str) {
         if s.answer_status.get(&key).is_some_and(|was| s.status_line.get(chat) == Some(was)) {
             s.status_line.remove(chat);
         }
+        if let Some((_, request)) = key.split_once('|') {
+            super::secret::forget_sent(s, request);
+        }
         s.settled.insert(key.clone(), Some(Instant::now()));
         s.answer_status.insert(key, said.to_string());
     }
@@ -71,6 +74,12 @@ pub fn not_confirmed(s: &mut App, chat: &str, request: &str, why: &str) {
 /// A later read still lists it, so it can be answered again.
 pub fn reopened(s: &mut App, key: &str) {
     s.ov.inbox.release(key);
+    if let Some(said) = s.answer_status.remove(key)
+        && let Some((chat, _)) = key.split_once('|')
+        && s.status_line.get(chat) == Some(&said)
+    {
+        s.status_line.remove(chat);
+    }
     if let Some(d) = listing(s, key)
         && s.ov.inbox.notes.get(&d.id()).is_some_and(|(_, note)| note.starts_with(NOT_CONFIRMED))
     {
@@ -108,12 +117,21 @@ pub fn rekey(s: &mut App, old: &str, new: &str) {
     s.ov.inbox.rekey(moved);
 }
 
-/// Tells of an answer that failed or isn't confirmed, once nothing on screen would.
+/// Tells of an answer that failed or isn't confirmed, unless its chat is on screen saying it.
 pub fn tell(s: &mut App, chat: &str, said: &str) {
     let chat = feed::composer::current(&s.rekeyed, chat).to_string();
-    if crate::ui::window::drawn_sessions(s).contains(&chat) {
-        return;
+    let there = crate::ui::window::drawn_sessions(s).contains(&chat) && !page_covered(s) && crate::session(s, &chat).is_some_and(|x| !x.archived && x.moving.is_none());
+    if !(there && crate::composer_note(s, &chat).is_some_and(|line| line.contains(said))) {
+        say(s, &chat, said);
     }
-    let title = super::gone::shown(s, &chat).map(|x| x.title()).unwrap_or_else(|| "A chat".into());
+}
+
+pub fn say(s: &mut App, chat: &str, said: &str) {
+    let title = super::gone::shown(s, feed::composer::current(&s.rekeyed, chat)).map(|x| x.title()).unwrap_or_else(|| "A chat".into());
     s.ov.notice = Some(format!("{title}: {said}"));
+}
+
+/// Whether the sidebar or the panel lies over the page, as on a phone.
+pub fn page_covered(s: &App) -> bool {
+    agenthail_ui::form::one_page() && (s.ov.drawer.open || s.selected().is_some() && s.ov.inspector.is_open())
 }

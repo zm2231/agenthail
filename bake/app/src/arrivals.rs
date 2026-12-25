@@ -220,14 +220,7 @@ fn take_requests(s: &mut App, id: String, requests: Vec<OpenRequest>, fetched_at
     let led = over::request_led(s, &id);
     s.requests_at.insert(id.clone(), fetched_at);
     let reopened = s.reopen_undelivered(&id, &requests, fetched_at);
-    let mut moved = !reopened.is_empty() || over::request_led(s, &id) != led;
-    for request in reopened {
-        if let Some(said) = s.answer_status.remove(&request)
-            && s.status_line.get(&id) == Some(&said)
-        {
-            s.status_line.remove(&id);
-        }
-    }
+    let mut moved = reopened || over::request_led(s, &id) != led;
     if requests.iter().any(|r| !ui::answers::settled(s, &id, &r.id) && ui::answers::status(s, &id, &r.id).is_none()) && s.status_line.get(&id).is_some_and(|l| s.answer_status.values().any(|a| a == l)) {
         moved |= s.status_line.remove(&id).is_some();
     }
@@ -278,10 +271,10 @@ fn answered(s: &mut App, id: String, request: String, result: Result<(), feed::c
             format!("Not answered: {}", error.message)
         }
     };
+    note(s, &id, status.clone());
     if status != "Answered" {
         ui::answers::tell(s, &id, &status);
     }
-    note(s, &id, status.clone());
     s.answer_status.insert(key, status);
     fetch_requests_at(s, &id, &[0, 2000, 6000, 9000]);
     over::inbox::answered(s, &id);

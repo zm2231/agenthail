@@ -57,6 +57,7 @@ fn forget(s: &mut App, request: &str) {
     s.secrets.typed.retain(|key, _| request_of(key) != Some(request));
     s.typed.retain(|key, _| request_of(key) != Some(request));
     s.secrets.asked.remove(request);
+    super::waiting::forget_picks(s, request);
 }
 
 fn blank() -> SecretInput {

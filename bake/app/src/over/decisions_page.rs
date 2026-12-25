@@ -62,6 +62,10 @@ pub fn mine<'a>(s: &'a App, key: &str) -> Vec<&'a Decision> {
     out
 }
 
+pub fn shows_card(s: &App, key: &str, id: &str) -> bool {
+    s.ov.inbox.shown != Shown::Lead && mine(s, key).iter().any(|d| d.id() == id)
+}
+
 pub fn handled<'a>(s: &'a App, key: &str) -> Vec<&'a LeadHandled> {
     let Some(inbox) = &s.ov.inbox.inbox else { return Vec::new() };
     inbox.lead_handling.iter().filter(|h| handled_project(&s.ov.d, h) == key).collect()

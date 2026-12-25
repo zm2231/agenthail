@@ -61,7 +61,7 @@ fn all_heard(s: &App) -> bool {
     listed(s) && s.ov.own() != Own::Looking && s.ov.inbox.inbox.as_ref().is_none_or(|found| !found.pending)
 }
 
-fn opened(s: &App, moves: &[Move]) -> Option<String> {
+pub(super) fn opened(s: &App, moves: &[Move]) -> Option<String> {
     match (&s.ov.home, moves) {
         (Opened::Settled(id, _), _) => id.clone(),
         (Opened::Arriving { scrolled }, [only @ Move::Decision(_)]) if all_heard(s) && !scrolled.get() => Some(only.id()),

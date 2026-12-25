@@ -323,6 +323,8 @@ fn a_secret_question_the_daemon_never_delivered_is_open_again_with_an_empty_fiel
     rt.update(|_, tx| tx.focus("other-ask-s|0", true));
     rt.paste("again");
     settle(&mut rt);
+    press(&mut rt, "pick-east");
+    calm(&mut rt);
     scroll_questions(&mut rt, -800.0);
     press(&mut rt, "pick-submit");
     until(&mut rt, |_| actions.lock().unwrap().len() == 2);
@@ -365,9 +367,8 @@ fn a_secret_answer_in_the_decisions_list_that_never_arrived_can_be_given_again()
     read(&mut rt, later(2));
     assert_eq!(held(&rt), (true, true), "a list read just after may not know of the answer yet");
     read(&mut rt, later(20));
-    assert_eq!(held(&rt), (false, true), "one still listed later never got its answer, so it can be given again");
-    let notes: Vec<&String> = rt.state.ov.inbox.notes.keys().collect();
-    assert_eq!(notes, vec![&ordinary.id()], "and nothing says it was sent");
+    assert_eq!(held(&rt), (false, false), "one still listed later never got its answer, so it can be given again");
+    assert!(rt.state.ov.inbox.notes.is_empty(), "and nothing says it was sent");
 }
 
 fn lone(secret: serde_json::Value) -> serde_json::Value {

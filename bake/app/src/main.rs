@@ -523,12 +523,13 @@ const PANE_REBUILD_SECS: f64 = 1.0;
 const SETTLE_GRACE: std::time::Duration = std::time::Duration::from_secs(6);
 
 impl App {
-    fn reopen_undelivered(&mut self, chat: &str, requests: &[OpenRequest], fetched_at: std::time::Instant) -> Vec<String> {
+    /// Lets questions be answered again that a read long enough after their answer still lists.
+    fn reopen_undelivered(&mut self, chat: &str, requests: &[OpenRequest], fetched_at: std::time::Instant) -> bool {
         let back = |key: &String| self.settled.get(key).copied().flatten().or(self.ov.inbox.held_at(key)).is_some_and(|at| fetched_at >= at + SETTLE_GRACE);
         let reopened: Vec<String> = requests.iter().map(|r| ui::answers::key(self, chat, &r.id)).filter(back).collect();
         self.settled.retain(|key, _| !reopened.contains(key));
         reopened.iter().for_each(|key| ui::answers::reopened(self, key));
-        reopened
+        !reopened.is_empty()
     }
 }
 

@@ -458,3 +458,156 @@ fn a_secret_answer_is_sent_once_and_kept_only_while_it_can_be_sent_again() {
         }
     }
 }
+
+#[test]
+fn an_answer_not_confirmed_is_free_again_by_a_later_read_of_what_waits_without_opening_the_chat() {
+    if !isolated("answers::an_answer_not_confirmed_is_free_again_by_a_later_read_of_what_waits_without_opening_the_chat") {
+        return;
+    }
+    let decisions = Route::project_view("p1", agenthail_ui::nav::ProjectView::Decisions);
+    for (at, by_itself) in [(Route::home(), true), (Route::home(), false), (decisions, false)] {
+        let dir = Dir::new("answers-never-opened");
+        let mut rt = runtime(app(vec![session("a", 0, json!({"attention": {"kind": "question", "reason": "Which region?"}}))], &dir), (1440.0, 900.0));
+        let server = Server::new(vec![listed("a", &["ask-1"])]);
+        rt.update(|s, _| {
+            s.hosts.connected(server.client.clone());
+            crate::over::nav::go(s, at.clone());
+            crate::over::inbox::refresh(s.hosts.client().unwrap(), &s.ov.inbox);
+        });
+        until(&mut rt, |s| s.ov.inbox.inbox.is_some());
+        let d = decision(&rt.state, "a").unwrap();
+        *server.reply.lock().unwrap() = Reply::Lost;
+        rt.update(|s, _| on_the_decision(s, "a", "ask-1"));
+        done(&mut rt);
+        assert!(answers::busy(&rt.state, "a", "ask-1"));
+        if by_itself {
+            // It reads again once it can tell.
+            until(&mut rt, |s| !answers::busy(s, "a", "ask-1"));
+        } else {
+            let later = |secs| Instant::now() + Duration::from_secs(secs);
+            rt.update(|s, _| crate::over::inbox::read_for_test(s, later(2), vec![d.clone()]));
+            settle(&mut rt);
+            assert!(answers::busy(&rt.state, "a", "ask-1"), "a read just after may not know of the answer yet");
+            rt.update(|s, _| crate::over::inbox::failed_for_test(s, later(20)));
+            settle(&mut rt);
+            assert!(answers::busy(&rt.state, "a", "ask-1"), "one that failed says nothing");
+            rt.update(|s, _| crate::over::inbox::read_for_test(s, later(30), vec![d.clone()]));
+            settle(&mut rt);
+            assert!(!answers::busy(&rt.state, "a", "ask-1"), "one that still lists it frees it");
+        }
+        assert!(!rt.state.requests.contains_key("a"), "the chat was never opened");
+        assert!(rt.state.ov.inbox.notes.is_empty() && rt.state.answer_status.is_empty(), "nothing says it was sent");
+        *server.reply.lock().unwrap() = Reply::Ok;
+        rt.update(|s, _| on_the_decision(s, "a", "ask-1"));
+        done(&mut rt);
+        assert_eq!(server.sent(), 2);
+    }
+}
+
+#[test]
+fn a_question_answered_forgets_its_picks_and_no_others() {
+    if !isolated("answers::a_question_answered_forgets_its_picks_and_no_others") {
+        return;
+    }
+    for own in [true, false] {
+        for reply in [Reply::Ok, Reply::Refused] {
+            let dir = Dir::new("answers-picks");
+            let (mut rt, server) = opened(&dir, &["a"], vec![listed("a", &["ask-1", "ask-2"])]);
+            *server.reply.lock().unwrap() = reply;
+            rt.update(|s, _| {
+                for ask in ["ask-1", "ask-2"] {
+                    crate::toggle_pick(s, ask, &["east".into(), "west".into()], "east", false);
+                }
+                if own { on_its_card(s, "a", "ask-1") } else { on_the_decision(s, "a", "ask-1") }
+            });
+            done(&mut rt);
+            let picked = |ask: &str| rt.state.picks.get(ask).is_some_and(|p| !p.is_empty());
+            assert_eq!((picked("ask-1"), picked("ask-2")), (reply == Reply::Refused, true), "own {own}");
+        }
+    }
+}
+
+#[test]
+fn a_failure_is_told_of_where_a_page_leaves_the_card_out() {
+    if !isolated("answers::a_failure_is_told_of_where_a_page_leaves_the_card_out") {
+        return;
+    }
+    use crate::over::decisions_page::Shown;
+    use agenthail_ui::nav::ProjectView;
+    let page = |view| Route::project_view("p1", view);
+    for (at, shown, told) in [(page(ProjectView::Decisions), Shown::default(), false), (page(ProjectView::Decisions), Shown::Lead, true), (page(ProjectView::Work), Shown::default(), true)] {
+        let dir = Dir::new("answers-left-out");
+        let (mut rt, server) = opened(&dir, &["a"], vec![listed("a", &["ask-1"])]);
+        *server.reply.lock().unwrap() = Reply::Refused;
+        server.holds.store(true, Ordering::SeqCst);
+        rt.update(|s, _| {
+            on_the_decision(s, "a", "ask-1");
+            crate::over::nav::go(s, at.clone());
+            s.ov.inbox.shown = shown;
+        });
+        server.holds.store(false, Ordering::SeqCst);
+        done(&mut rt);
+        settle(&mut rt);
+        let card = rt.elements().iter().any(|e| !e.exiting && e.key.as_deref() == Some("ask-card-ask:a"));
+        assert_eq!(card, !told, "{at:?}, {shown:?}");
+        assert_eq!(rt.state.ov.notice.as_ref().is_some_and(|n| n.contains("pick another")), told, "{at:?}, {shown:?}: {:?}", rt.state.ov.notice);
+    }
+}
+
+#[test]
+fn a_phones_home_tells_of_a_failure_when_the_card_is_folded_or_covered() {
+    if !isolated("answers::a_phones_home_tells_of_a_failure_when_the_card_is_folded_or_covered") {
+        return;
+    }
+    agenthail_ui::form::follow_width();
+    for (how, told) in [("open", false), ("folded", true), ("under the sidebar", true)] {
+        let dir = Dir::new("answers-phone");
+        let mut rt = runtime(app(vec![session("a", 0, json!({"attention": {"kind": "question", "reason": "Which region?"}}))], &dir), (390.0, 844.0));
+        let server = Server::new(vec![listed("a", &["ask-1"])]);
+        rt.update(|s, _| {
+            s.hosts.connected(server.client.clone());
+            crate::over::nav::go(s, Route::home());
+            crate::over::inbox::refresh(s.hosts.client().unwrap(), &s.ov.inbox);
+        });
+        until(&mut rt, |s| s.ov.inbox.inbox.is_some());
+        settle(&mut rt);
+        *server.reply.lock().unwrap() = Reply::Refused;
+        server.holds.store(true, Ordering::SeqCst);
+        rt.update(|s, _| {
+            on_the_decision(s, "a", "ask-1");
+            s.ov.home = crate::over::home::Opened::Settled((how != "folded").then(|| "ask:a".into()), None);
+            s.ov.drawer.open = how == "under the sidebar";
+        });
+        server.holds.store(false, Ordering::SeqCst);
+        done(&mut rt);
+        assert_eq!(rt.state.ov.notice.as_ref().is_some_and(|n| n.contains("pick another")), told, "{how}: {:?}", rt.state.ov.notice);
+    }
+}
+
+#[test]
+fn a_comment_not_confirmed_holds_the_question_it_was_on() {
+    if !isolated("answers::a_comment_not_confirmed_holds_the_question_it_was_on") {
+        return;
+    }
+    let dir = Dir::new("answers-comment");
+    let (mut rt, server) = opened(&dir, &["a"], vec![listed("a", &["ask-1", "ask-2"])]);
+    let d = decision(&rt.state, "a").unwrap();
+    *server.reply.lock().unwrap() = Reply::Lost;
+    let comment = |rt: &mut Runtime<App>| {
+        rt.update(|s, _| {
+            s.typed.insert(crate::over::inbox::comment_key("ask-2"), rune::TextEdit::new("Why these two?"));
+            crate::over::inbox::comment(s, "a", "ask-2");
+        });
+        done(rt);
+    };
+    comment(&mut rt);
+    comment(&mut rt);
+    assert_eq!(server.sent(), 1, "it isn't sent again");
+    assert!(!answers::busy(&rt.state, "a", "ask-1") && answers::busy(&rt.state, "a", "ask-2"));
+    let note = |rt: &Runtime<App>| crate::over::inbox::note_of(&rt.state.ov.inbox, &d).unwrap_or_default();
+    assert!(note(&rt).starts_with("Comment sent, not confirmed"));
+    rt.update(|s, _| crate::over::inbox::read_for_test(s, Instant::now() + Duration::from_secs(20), vec![d.clone()]));
+    settle(&mut rt);
+    assert!(!answers::busy(&rt.state, "a", "ask-2"), "the question can be answered");
+    assert!(note(&rt).starts_with("Comment sent, not confirmed"), "but its still being open doesn't say the comment was lost");
+}
