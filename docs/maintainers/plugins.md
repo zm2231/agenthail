@@ -27,6 +27,13 @@ plugin's page doesn't make room for the keyboard yet. The command's keys are use
 network, no timers and no `onHover`; `hover` and `revealOnHover` show what the pointer is over. `open` and `run` work only
 straight from a press or a command, not from a drag.
 
+`@rune/ui` has `row`, `col`, `box`, `spacer`, `text`, `rich` and `virtualList`. Their props are in the README of Rune's
+`rune-psychoscript`, under "In JavaScript": `mono`, `help` for a tooltip, `label` and `role` for screen readers, `focusable`, and
+the rest. Most of them work on the app's own pieces below too, so an `input` can have a `w`, `px` or `py`.
+
+`app.chats` leaves out archived chats. A plugin's own variables are the same in every pane its page is in; what's typed, and
+what's measured, is each pane's own.
+
 `send(chat, words)` sends a message as the person who pressed. A plugin that does says so, for whoever adds it to see:
 `"can": ["send"]` in `plugin.json`. Everything a press, a submit or a command asks for before
 its code returns is done together, or none of it if the code fails or a message can't be sent. What it asks for later, such as
@@ -88,7 +95,10 @@ With anything between the page and the list, such as a section with padding, let
 </col>
 ```
 
-A list inside a row of another list follows a pane's new height only if the outer list has a number or a string for `version`.
+A `virtualList` with `scrollY={false}` scrolls with the page, under whatever is above it, and still draws only what's near.
+
+A list draws its rows again when its `version` changes. Without one, that's whenever anything the page reads does, such as each
+letter typed. With one, a row that reads something `version` leaves out goes on showing what it did.
 
 ## Limits
 
