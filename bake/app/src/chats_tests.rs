@@ -749,8 +749,9 @@ fn one_press_narrows_and_opens_up_the_list_it_asks_for_and_a_page_that_breaks_ha
         const here = list();
         if (broken && here !== null) throw new Error("broken");
         if (gone && here !== null) return null;
-        return <col gap={130}>
+        return <col gap={100}>
             <row key="come" h={30} onPress={() => { gone = true; open("chats"); run("plugin.mine.archived"); }}>Come</row>
+            <row key="round" h={30} onPress={() => { gone = true; open("plugin/mine"); open("chats"); run("plugin.mine.archived"); }}>Round</row>
             <select name="pick" label="Pick" options={[{ value: "a", label: here ? "Of the chats" : "Of the page" }]} onChoose={() => {}} />
             <row key="both" h={30} onPress={() => { chats.narrow({ scope: "all" }); chats.unfold("p4", true); }}>Both</row>
             <row key="mixed" h={30} onPress={() => { chats.narrow({ scope: "archived" }); try { chats.load("more"); } catch {} }}>Mixed</row>
@@ -815,6 +816,14 @@ fn one_press_narrows_and_opens_up_the_list_it_asks_for_and_a_page_that_breaks_ha
     run(&mut rt, "plugin.mine.mend");
     assert!(rt.find("both").is_some());
 
+    // Nor what it drew just before it left and came back.
+    let was = asked(&server);
+    tap(&mut rt, "round");
+    rest(&mut rt);
+    assert!(rt.state.route() == Some(&Route::chats()) && says(&rt, "All statuses"));
+    assert_eq!((asked(&server), listing::request(&rt.state).scope.as_str()), (was, "all"));
+    run(&mut rt, "plugin.mine.mend");
+
     // Nor does a press begun on one of its pages end on the other.
     let (x, y) = rt.find("plugin-select-pick-0-trigger").unwrap();
     rt.pointer_move(x, y);
@@ -858,6 +867,31 @@ fn one_press_narrows_and_opens_up_the_list_it_asks_for_and_a_page_that_breaks_ha
     assert!(listing::state(&rt.state).expanded.is_empty() && asked(&server) == was + 1, "another list starts folded, with nothing more read");
     set(&mut rt, all);
     assert!(listing::state(&rt.state).expanded.is_empty(), "and the first, asked for anew, too");
+
+    // So it does if the list between never came either, and news that reads the list again is as good as a retry.
+    for news in [false, true] {
+        set(&mut rt, 1);
+        server.down.store(true, Ordering::SeqCst);
+        tap(&mut rt, "both");
+        rest(&mut rt);
+        if !news {
+            set(&mut rt, 3);
+        }
+        server.down.store(false, Ordering::SeqCst);
+        if news {
+            rt.update(|s, _| listing::news(s));
+            let start = std::time::Instant::now();
+            while !listing::current(&rt.state) {
+                assert!(start.elapsed() < WAIT, "it's read again");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                rt.frame(DT);
+            }
+            rest(&mut rt);
+        } else {
+            set(&mut rt, all);
+        }
+        assert_eq!((says(&rt, "open p4"), listing::state(&rt.state).expanded.len()), (news, usize::from(news)), "news {news}");
+    }
 
     run(&mut rt, "plugin.mine.fail");
     assert!(says(&rt, "All statuses"), "the app's own page is back");

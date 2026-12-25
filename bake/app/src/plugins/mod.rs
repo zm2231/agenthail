@@ -1380,14 +1380,19 @@ fn drawing<'a>(s: &'a App, at: &Route) -> Option<&'a Plugin> {
     replacing(s, at).or_else(|| crate::features::plugins::plugin(s, at))
 }
 
-/// A page drawn by a plugin in place of the app, unless it can't or draws nothing, when the app draws it again.
-pub fn instead(s: &App, cx: &mut Cx<App>, at: &Route, d: &mut Drawing) -> Option<El> {
-    // Whatever the pane showed before, this drawing says who draws it now.
+/// This pane's page was left, or is about to be drawn again: until one has drawn it, no plugin stands in there.
+pub fn left(s: &App) {
     for plugin in &s.plugins.plugins {
         if let Some(room) = plugin.shared.rooms.borrow().get(&s.chat().id) {
             room.stands_in.set(false);
         }
     }
+}
+
+/// A page drawn by a plugin in place of the app, unless it can't or draws nothing, when the app draws it again.
+pub fn instead(s: &App, cx: &mut Cx<App>, at: &Route, d: &mut Drawing) -> Option<El> {
+    // Whatever the pane showed before, this drawing says who draws it now.
+    left(s);
     if agenthail_ui::form::touch() {
         // Touch layouts make room for the keyboard and for thumbs in ways a plugin's page doesn't yet.
         return None;

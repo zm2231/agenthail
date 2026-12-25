@@ -310,8 +310,10 @@ fn take(s: &mut App, read: Read, request: Request, got: Result<Got, String>) {
                     st.projects.push((p.id.clone(), p.name.clone()));
                 }
             }
-            if read == Read::First {
-                st.expanded = st.opened.take().filter(|(of, _)| *of == request).map(|(_, projects)| projects).unwrap_or_default();
+            // Whichever read brings a list, what was opened up in it before it was here is.
+            let opened = st.opened.take().filter(|(of, _)| *of == request).map(|(_, projects)| projects);
+            if read == Read::First || opened.is_some() {
+                st.expanded = opened.unwrap_or_default();
             }
             if read != Read::More {
                 st.filled.clear();
@@ -337,6 +339,10 @@ fn shown(st: &State) -> Shown {
 }
 
 pub fn poll(s: &mut App) -> bool {
+    // What was opened up in a list nobody asks for any more isn't for the next time someone does.
+    if state(s).opened.as_ref().is_some_and(|(of, _)| *of != request(s)) {
+        state_mut(s).opened = None;
+    }
     let mut changed = false;
     while let Ok((seq, read, request, got)) = state(s).rx.try_recv() {
         if state(s).asked.as_ref().is_none_or(|a| a.0 != seq) {

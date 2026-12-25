@@ -218,6 +218,7 @@ fn left_overlays(s: &mut App) {
 }
 
 pub fn leave(s: &mut App, route: &Route) {
+    crate::plugins::left(s);
     left_overlays(s);
     kinds::of(route).leave(s, route);
 }
