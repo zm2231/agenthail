@@ -1225,3 +1225,66 @@ fn a_tab_not_turned_to_lately_still_counts_and_history_that_cant_be_read_is_told
     reading(&mut rt, &|p| p.earlier.note = None);
     assert_eq!(paths(&rt), ["three.rs"], "one that has been read does");
 }
+
+#[test]
+fn an_edit_taken_back_stays_gone_whichever_tab_remembers_it() {
+    if !isolated("split::an_edit_taken_back_stays_gone_whichever_tab_remembers_it") {
+        return;
+    }
+    // Whether the chat moves to a new id, and whether the tab that saw it taken back is still open.
+    for (moves, open) in [(false, true), (true, true), (false, false), (true, false)] {
+        let dir = Dir::new("split-changes-withdrawn");
+        let mut rt = opened(&dir);
+        edits(&mut rt, "c", &["old.rs", "withdrawn.rs", "last.rs"]);
+        link(&mut rt, "changes/c");
+        rt.update(|s, _| splits::split(s, DockEdge::Right));
+        settle(&mut rt);
+        let other = rt.state.chats.active();
+        rt.update(|s, _| {
+            chat_pane::within(s, FIRST, |s| crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(Route::home())));
+            let pane = s.panes.get_mut("c").unwrap();
+            let seq = pane.transcript.seq + 1;
+            pane.waiting.push(feed::source::Message::Batch(feed::source::Batch { seq, events: vec![feed::wire::Event::Remove("c-withdrawn.rs".into())] }));
+        });
+        settle(&mut rt);
+        assert_eq!(on_page(&rt, other).diff.files().len(), 2);
+        // Another is taken back and made again, so it's there.
+        let old = rt.state.panes["c"].transcript.item("c-old.rs").unwrap().clone();
+        for event in [feed::wire::Event::Remove("c-old.rs".into()), feed::wire::Event::Upsert(old)] {
+            rt.update(|s, _| {
+                let pane = s.panes.get_mut("c").unwrap();
+                let seq = pane.transcript.seq + 1;
+                pane.waiting.push(feed::source::Message::Batch(feed::source::Batch { seq, events: vec![event] }));
+            });
+            settle(&mut rt);
+        }
+        assert_eq!(on_page(&rt, other).diff.files().len(), 2);
+        rt.update(|s, _| {
+            if !open {
+                splits::close(s, other);
+            }
+            if moves {
+                s.rekeyed.insert("c".into(), "c2".into());
+                chat_pane::each(s, |s| crate::over::nav::rekeyed(s, "c", "c2"));
+            }
+            s.panes.remove("c");
+        });
+        settle(&mut rt);
+        let id = if moves { "c2" } else { "c" };
+        rt.update(|s, _| {
+            chat_pane::activate(s, FIRST);
+            let tab = s.chat().nav.tabs().iter().position(|t| t.route() == Some(&Route::changes(id))).unwrap();
+            crate::over::nav::send(s, agenthail_ui::nav::Event::ActivateTab(tab));
+        });
+        settle(&mut rt);
+        let tail: feed::Item = serde_json::from_value(json!({"id": "c-last.rs", "kind": "toolCall", "title": "Edit", "text": json!({"file_path": "/w/last.rs", "old_string": "one\n", "new_string": "one\ntwo\n"}).to_string()})).unwrap();
+        rt.update(move |s, _| {
+            let pane = s.panes.get_mut(id).unwrap();
+            pane.transcript.prepend(vec![tail]);
+            (pane.caught_up, pane.earlier.next) = (true, Some(4));
+        });
+        settle(&mut rt);
+        let paths: Vec<_> = on_page(&rt, FIRST).diff.files().iter().map(|f| f.path().rsplit('/').next().unwrap().to_string()).collect();
+        assert_eq!(paths, ["last.rs", "old.rs"], "moves {moves}, open {open}");
+    }
+}

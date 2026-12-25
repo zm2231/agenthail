@@ -259,17 +259,31 @@ impl Laid {
 /// The edits laid out for each chat, latest first, for as long as something keeps them: a tab nobody has turned to
 /// lately may be the only one to remember some.
 #[derive(Default)]
-pub struct LaidOut(RefCell<Vec<(String, std::rc::Weak<Laid>)>>);
+pub struct LaidOut(RefCell<Vec<Kept>>);
+
+struct Kept {
+    chat: String,
+    laid: std::rc::Weak<Laid>,
+    /// Edits known to have been taken back since, which an older one of these may still hold.
+    withdrawn: Rc<HashSet<EditId>>,
+}
 
 impl LaidOut {
-    fn known(&self, s: &App, id: &str) -> Vec<Rc<Laid>> {
-        self.0.borrow().iter().filter(|(chat, _)| feed::composer::current(&s.rekeyed, chat) == id).filter_map(|(_, l)| l.upgrade()).collect()
+    fn known(&self, s: &App, id: &str) -> (Vec<Rc<Laid>>, Rc<HashSet<EditId>>) {
+        let all = self.0.borrow();
+        let mut of = all.iter().filter(|k| feed::composer::current(&s.rekeyed, &k.chat) == id).peekable();
+        let withdrawn = of.peek().map_or_else(Default::default, |k| k.withdrawn.clone());
+        (of.filter_map(|k| k.laid.upgrade()).collect(), withdrawn)
     }
 
-    fn add(&self, id: &str, laid: &Rc<Laid>) {
+    /// Adds the latest for a chat, first. It holds all that was taken back, so only what something still keeps stays with
+    /// it. A chat nothing keeps edits of is forgotten.
+    fn add(&self, s: &App, id: &str, laid: &Rc<Laid>, withdrawn: Rc<HashSet<EditId>>) {
+        let now = |k: &Kept| feed::composer::current(&s.rekeyed, &k.chat).to_string();
         let mut all = self.0.borrow_mut();
-        all.retain(|(_, l)| l.strong_count() > 0);
-        all.insert(0, (id.to_string(), Rc::downgrade(laid)));
+        let live: HashSet<String> = all.iter().filter(|k| k.laid.strong_count() > 0).map(now).collect();
+        all.retain(|k| k.laid.strong_count() > 0 || now(k) != id && live.contains(&now(k)));
+        all.insert(0, Kept { chat: id.to_string(), laid: Rc::downgrade(laid), withdrawn });
     }
 }
 
@@ -484,13 +498,14 @@ fn laid(s: &App, id: &str) -> Option<Rc<Laid>> {
         return Some(last.clone());
     }
     // What this reading hasn't come back to yet, from those before it.
+    let (known, withdrawn) = s.laid.known(s, id);
     let before = match &last {
         Some(last) => vec![(last.clone(), last.files.len() - last.carried)],
-        None => s.laid.known(s, id).into_iter().map(|l| (l, 0)).collect(),
+        None => known.iter().map(|l| (l.clone(), 0)).collect(),
     };
     let mut had = HashSet::new();
-    let known = before.iter().filter(|_| !whole).flat_map(|(l, from)| (*from..l.files.len()).map(move |at| (l, at)));
-    let carried: Vec<(&Rc<Laid>, usize)> = known.filter(|(l, at)| pane.transcript.item(&l.files[*at].item).is_none() && had.insert(&l.files[*at])).collect();
+    let unread = before.iter().filter(|_| !whole).flat_map(|(l, from)| (*from..l.files.len()).map(move |at| (l, at)));
+    let carried: Vec<(&Rc<Laid>, usize)> = unread.filter(|(l, at)| pane.transcript.item(&l.files[*at].item).is_none() && !withdrawn.contains(&l.files[*at]) && had.insert(&l.files[*at])).collect();
     let edits = edits_key(s, id);
     let made = match last.as_ref().filter(|l| l.edits == edits && l.carried == carried.len()) {
         Some(last) => Laid { from, edits, files: last.files.clone(), diffs: last.diffs.clone(), carried: last.carried, older: last.older.clone() },
@@ -501,9 +516,14 @@ fn laid(s: &App, id: &str) -> Option<Rc<Laid>> {
             Laid { from, edits, files, diffs: Rc::new(diffs), carried: kept, older: Default::default() }
         }
     };
+    // Gone from this reading, or not in the whole of it.
+    let there: HashSet<&EditId> = made.files.iter().collect();
+    let gone: Vec<&EditId> = last.iter().chain(known.iter().filter(|_| whole)).flat_map(|l| &l.files).filter(|f| !there.contains(f) && !withdrawn.contains(f)).collect();
+    let back = withdrawn.iter().any(|f| there.contains(f));
+    let withdrawn = if gone.is_empty() && !back { withdrawn } else { Rc::new(withdrawn.iter().filter(|f| !there.contains(f)).chain(gone).cloned().collect()) };
     let made = Rc::new(made);
     *pane.counted.1.borrow_mut() = Some(made.clone());
-    s.laid.add(id, &made);
+    s.laid.add(s, id, &made, withdrawn);
     Some(made)
 }
 
