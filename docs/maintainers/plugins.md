@@ -1,0 +1,46 @@
+# Plugins
+
+A plugin adds to the Agenthail app while it runs: a page, commands, or its own drawing of a built-in page. It is a folder in
+`~/.agenthail/plugins/<name>/`, named in lowercase letters, digits and dashes. Extensions (extensions.md) are something else:
+they run on a server and show web pages.
+
+```
+plugin.json   {"title": "Right now", "page": true, "replaces": null, "commands": [{"name": "first", "title": "Open the first", "keys": "alt+mod+n"}]}
+ui.tsx        export function render() { return <text>Hello</text>; }
+              export function first() { ... }     one for each command
+```
+
+Saving a file loads the plugin again within a second or so. A version that doesn't build or start leaves the last one running
+and says why. To keep something across versions, export `saveHotState()` and `loadHotState(state)`; one that throws from either
+isn't taken in.
+
+`replaces` names a built-in page: `home`, `chats` or `apps`. The app draws its own again when the plugin goes, breaks, or
+returns `null`. The command's keys are used only while nothing else has them.
+
+## What it can use
+
+`@rune/ui` to draw, and `@agenthail/api` (`bake/app/src/plugins/api.d.ts`) for what it reads and does. There are no files, no
+network, no timers and no `onHover`; `hover` and `revealOnHover` show what the pointer is over. `open` and `run` work only
+straight from a press or a command.
+
+## Layout
+
+A page is laid out like a web page: in an area as large as the pane, that scrolls when the page is taller. Nothing the plugin
+made is changed, so an element with `h="full"` is exactly as tall as the pane, and clips what doesn't fit unless it has
+`scrollY`.
+
+A `virtualList` is as tall as its rows, but never taller than the pane. To keep one in view with a title or a footer, make the
+page `h="full"`: the list gives up the room they need.
+
+```tsx
+<col h="full">
+  <text>Title</text>
+  <virtualList key="rows" count={n} estimatedRowHeight={24} version={v} renderRow={row} scrollToIndex={at} />
+</col>
+```
+
+## Limits
+
+A page may newly draw 4,000 things in a frame, each 200 bytes of text counting as one more. Long lists need `virtualList`, which
+draws only what's in view. Code that runs longer than 50 ms at a time, or 200 ms between two frames, is stopped until the
+plugin's files change.

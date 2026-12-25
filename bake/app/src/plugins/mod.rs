@@ -742,13 +742,12 @@ fn framed(s: &App, cx: &mut Cx<App>, plugin: &Plugin, page: El, chrome: &rune_ki
     cx.with_kit(chrome, |cx| {
         let k = cx.kit();
         let title = crate::over::nav::title(s, &k, crate::over::ui::crumb(&[(&plugin.manifest.title, true)], &k));
-        // The page itself scrolls, rather than something around it: a list in it then gives up room to fit, and what can't
-        // is still reached.
-        let page = page.h_full().scroll(rune::ScrollSpec { stick_bottom: false });
         let page = rune::col()
             .key(s.chat().key("plugin-page"))
             .w_full()
             .h_full()
+            // As a web page does. What the plugin made is left as it is: its size and any scrolling are its own.
+            .scroll(rune::ScrollSpec { stick_bottom: false })
             .on_layout(move |s: &mut App, r: [f32; 4]| {
                 crate::over::ui::keep_width(s, pane, HEIGHT, r[3]);
             })

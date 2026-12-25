@@ -537,7 +537,7 @@ fn a_list_is_as_tall_as_its_rows_and_every_row_can_be_reached() {
     for (name, made) in [
         ("long", "ui.col({}, [ui.text('Title'), list(400), ui.text('Footer')])"),
         ("inline", "ui.col({ w: 'full', h: 'full', scrollY: true }, [list(400, { scrollY: false }), ui.text('Footer')])"),
-        ("inline-full", "ui.col({ h: 'full' }, [list(400, { scrollY: false }), ui.text('Footer')])"),
+        ("bare-inline", "[list(400, { scrollY: false }), ui.text('Footer')]"),
         ("nested", "ui.col({}, [ui.text('Title'), ui.col({}, [list(400)]), ui.text('Footer')])"),
     ] {
         let mut rt = shown(name, made);
@@ -551,7 +551,11 @@ fn a_list_is_as_tall_as_its_rows_and_every_row_can_be_reached() {
         assert!(row(&rt, "Row 399").is_some_and(|r| r[1] < 900.0), "{name}: the last row is in view: {:?}", row(&rt, "Row 399"));
         assert!(row(&rt, "Footer").is_some_and(|r| r[1] < 900.0), "{name}: and the footer: {:?}", row(&rt, "Footer"));
     }
-    for (name, made) in [("tall-full", "ui.col({ h: 'full' }, [ui.box({ h: 1500 }), ui.text('Row 3'), ui.text('Footer')])"), ("tall", "ui.col({}, [ui.box({ h: 1500 }), ui.text('Footer')])")] {
+    for (name, made) in [
+        ("tall", "ui.col({}, [ui.box({ h: 1500 }), ui.text('Footer')])"),
+        ("columns", "ui.row({ w: 'full' }, [ui.col({ grow: 1 }, [ui.box({ h: 1500 }), ui.text('Footer')]), ui.col({ grow: 1 }, [ui.text('Beside')])])"),
+        ("scrolls", "ui.col({ w: 'full', h: 'full', scrollY: true }, [ui.box({ h: 1500 }), ui.text('Footer')])"),
+    ] {
         let mut rt = shown(name, made);
         for _ in 0..20 {
             rt.wheel(700.0, 450.0, -400.0);
@@ -560,8 +564,16 @@ fn a_list_is_as_tall_as_its_rows_and_every_row_can_be_reached() {
         settle(&mut rt);
         assert!(row(&rt, "Footer").is_some_and(|r| r[1] < 900.0), "{name}: the footer can be reached: {:?}", row(&rt, "Footer"));
     }
-    let rt = shown("jumps", "ui.col({}, [ui.text('Title', { h: 60 }), list(400, { key: 'rows', scrollToIndex: 190 })])");
-    assert!(row(&rt, "Row 190").is_some_and(|r| r[1] > 0.0 && r[1] + r[3] <= 900.0), "the row it jumps to is in view: {:?}", row(&rt, "Row 190"));
+    // As plugins.md says to keep a list in view among other things.
+    let rt = shown("jumps", "ui.col({ h: 'full' }, [ui.text('Title'), list(400, { key: 'rows', scrollToIndex: 190 }), ui.text('Footer')])");
+    for words in ["Title", "Row 190", "Footer"] {
+        assert!(row(&rt, words).is_some_and(|r| r[1] > 0.0 && r[1] + r[3] <= 900.0), "{words} is in view: {:?}", row(&rt, words));
+    }
+    let rt = shown("log", "ui.col({ w: 'full', h: 'full', scrollY: true, stickBottom: true }, [ui.box({ h: 1500 }), ui.text('Latest')])");
+    assert!(row(&rt, "Latest").is_some_and(|r| r[1] < 900.0), "a log starts at its end: {:?}", row(&rt, "Latest"));
+    let rt = shown("card", "ui.col({}, [ui.col({ h: 120, justify: 'end' }, [ui.text('In')]), ui.text('Under')])");
+    let (inside, under) = (row(&rt, "In").unwrap(), row(&rt, "Under").unwrap());
+    assert!((under[1] - inside[1] - inside[3]).abs() < 12.0, "a height it chose is kept: {inside:?} {under:?}");
     let rt = shown("wide", "ui.row({ w: 600, h: 'full' }, [list(400, { w: '40%', key: 'one' }), list(400, { w: '40%', key: 'two' })])");
     let two: Vec<f32> = rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Row 0")).map(|e| e.rect[0]).collect();
     assert!(two.len() == 2 && (two[1] - two[0] - 240.0).abs() < 1.0, "each keeps its width: {two:?}");
