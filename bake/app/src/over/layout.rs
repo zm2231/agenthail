@@ -290,6 +290,9 @@ pub fn save_if_touched(s: &App, changed: bool) {
     }
 }
 
+/// What `save_now` says when it stops waiting. What it was saving may still be saved.
+pub const SLOW: &str = "saving took too long";
+
 pub fn save_now(s: &App) -> Result<(), String> {
     if !s.ov.persist {
         return Ok(());
@@ -304,7 +307,7 @@ pub fn save_now(s: &App) -> Result<(), String> {
     let result = writer()
         .send((now, Some(done)))
         .map_err(|_| "the layout writer stopped".to_string())
-        .and_then(|()| wait.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_| "saving took too long".to_string())?);
+        .and_then(|()| wait.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_| SLOW.to_string())?);
     if let Err(error) = &result {
         *FAILED.lock().expect("layout lock") = Some(error.clone());
     }

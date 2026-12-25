@@ -864,5 +864,16 @@ fn messages_that_go_together_are_all_kept_first_or_none_goes() {
         assert!(s.in_flight.is_empty() && s.unsent.list("b").is_empty(), "nothing is left to go");
         assert_eq!(crate::send_together(s, both(), tx), Ok(vec![false, false, true]), "a second one to a chat waits for the first");
         assert_eq!((s.in_flight.len(), s.unsent.list("b").len()), (2, 1));
+        // The disk was too slow to say: they stay, each to go once with its own key.
+        let mut kept: Vec<_> = s.in_flight.iter().map(|(id, list)| (id.clone(), list[0].clone(), false)).collect();
+        assert_eq!(crate::together_kept(s, &mut kept, Err(crate::over::layout::SLOW.into())), Ok(false));
+        assert!(s.in_flight.is_empty(), "nothing goes yet");
+        let now = feed::composer::now_ms();
+        for (id, sent, _) in &kept {
+            assert!(s.unsent.list(id).iter().any(|u| u.key == sent.key && u.redelivering(now)), "{id}: it's tried again as itself");
+        }
+        let to = crate::plugins::said_for_test;
+        assert_eq!(to(&["b", "b", "c"], &[false, true, false]).as_deref(), Some("Sending to b and c. A message to b waits its turn."));
+        assert_eq!(to(&[], &[]), None);
     });
 }

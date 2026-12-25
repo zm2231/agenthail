@@ -914,11 +914,31 @@ fn send_all(s: &mut App, go: Go, tx: &mut Tx) -> Option<Go> {
             s.ov.notice = Some(format!("{why} {STILL_THERE}"));
             return None;
         }
-        Ok(waits) if waits.is_empty() => {}
-        Ok(waits) if waits.contains(&true) => s.ov.notice = Some(format!("It goes to {} after the message before it.", titles.join(" and "))),
-        Ok(_) => s.ov.notice = Some(format!("Sending to {}.", titles.join(" and "))),
+        Ok(waits) => s.ov.notice = said(&titles, &waits).or(s.ov.notice.take()),
     }
     Some(Go { from: go.from, asked: rest, refused: None })
+}
+
+/// Which chats messages are on their way to, and which have one waiting its turn.
+fn said(titles: &[String], waits: &[bool]) -> Option<String> {
+    let to = |waiting: bool| {
+        let mut to: Vec<&str> = Vec::new();
+        for (title, _) in titles.iter().zip(waits).filter(|(_, waits)| **waits == waiting) {
+            if !to.contains(&title.as_str()) {
+                to.push(title);
+            }
+        }
+        (!to.is_empty()).then(|| to.join(" and "))
+    };
+    let going = to(false).map(|to| format!("Sending to {to}."));
+    let waiting = to(true).map(|to| format!("A message to {to} waits its turn."));
+    let said: Vec<String> = going.into_iter().chain(waiting).collect();
+    (!said.is_empty()).then(|| said.join(" "))
+}
+
+#[cfg(test)]
+pub fn said_for_test(titles: &[&str], waits: &[bool]) -> Option<String> {
+    said(&titles.iter().map(|x| x.to_string()).collect::<Vec<_>>(), waits)
 }
 
 /// Runs a command a plugin declared.

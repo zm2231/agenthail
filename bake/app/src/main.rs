@@ -1266,6 +1266,29 @@ pub fn send_reply(s: &mut App, id: &str, text: String, tx: &mut Tx) -> Result<St
     Ok(key)
 }
 
+/// Whether messages that go together can go now that they were `saved`. If they weren't, they're taken back out. If nobody
+/// knows, as the disk is slow, they may yet be saved and so sent after a restart, so they stay and wait like any message
+/// that hasn't gone through.
+pub fn together_kept(s: &mut App, kept: &mut [(String, Unsent, bool)], saved: Result<(), String>) -> Result<bool, String> {
+    let Err(error) = saved else { return Ok(true) };
+    let slow = error == over::layout::SLOW;
+    for (id, pending, waits) in kept.iter() {
+        match (slow, waits) {
+            (true, true) => {}
+            (true, false) => {
+                settle(s, id, &pending.key);
+                s.unsent.add(id, Unsent { maybe_delivered: false, error: error.clone(), ..pending.clone() });
+            }
+            (false, true) => {
+                s.unsent.remove(id, &pending.key);
+            }
+            (false, false) => settle(s, id, &pending.key),
+        }
+    }
+    over::layout::save(s);
+    if slow { Ok(false) } else { Err(format!("It couldn't be saved first ({error}).")) }
+}
+
 /// Sends several messages as one: they're all kept before any goes, or none goes. For each, whether it waits behind an
 /// earlier one.
 pub fn send_together(s: &mut App, messages: Vec<(String, String)>, tx: &mut Tx) -> Result<Vec<bool>, String> {
@@ -1284,16 +1307,9 @@ pub fn send_together(s: &mut App, messages: Vec<(String, String)>, tx: &mut Tx) 
         }
         kept.push((id, pending, waits));
     }
-    if let Err(error) = over::layout::save_now(s) {
-        for (id, pending, waits) in kept {
-            if waits {
-                s.unsent.remove(&id, &pending.key);
-            } else {
-                settle(s, &id, &pending.key);
-            }
-        }
-        over::layout::save(s);
-        return Err(format!("It couldn't be saved first ({error})."));
+    let saved = over::layout::save_now(s);
+    if !together_kept(s, &mut kept, saved)? {
+        return Ok(kept.iter().map(|_| true).collect());
     }
     let waits = kept.iter().map(|(_, _, waits)| *waits).collect();
     for (id, pending, _) in kept.into_iter().filter(|(_, _, waits)| !waits) {
