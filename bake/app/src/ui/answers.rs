@@ -46,7 +46,7 @@ pub fn went(s: &mut App, keys: Vec<String>, said: &str) {
             s.status_line.remove(chat);
         }
         if let Some((_, request)) = key.split_once('|') {
-            super::secret::forget_sent(s, request);
+            if said == "Dismissed" { super::secret::forget(s, request) } else { super::secret::forget_sent(s, request) }
         }
         s.settled.insert(key.clone(), Some(now()));
         s.answer_status.insert(key, said.to_string());
@@ -67,6 +67,7 @@ pub fn answered(s: &mut App, chat: &str, request: &str) {
 pub fn not_confirmed(s: &mut App, chat: &str, request: &str, why: &str) {
     let key = key(s, chat, request);
     s.ov.inbox.hold(key.clone());
+    unknown(s, &key);
     if let Some(d) = listing(s, &key) {
         s.ov.inbox.notes.insert(d.id(), (request_hold(&d.session_id, request), format!("{NOT_CONFIRMED}: {why}")));
     }
@@ -92,12 +93,12 @@ pub fn reopened(s: &mut App, key: &str) {
 
 /// A decision's card couldn't have these answered or dismissed, or can't tell. Their chat says so too, as it may be what's
 /// on screen.
-pub fn failed(s: &mut App, keys: &[String], said: &str, refusal: Option<&feed::catalog::RespondError>) {
+pub fn failed(s: &mut App, keys: &[String], said: &str, unsure: bool) {
     let Some(chat) = keys.first().and_then(|key| key.split_once('|')).map(|(chat, _)| chat.to_string()) else { return };
     for key in keys {
         s.answer_status.insert(key.clone(), said.to_string());
-        if let Some(why) = refusal {
-            refused(s, key, why);
+        if unsure {
+            unknown(s, key);
         }
     }
     crate::note(s, &chat, said.to_string());
@@ -133,9 +134,13 @@ pub fn rekey(s: &mut App, old: &str, new: &str) {
                 newer.open.entry(request).or_insert(at);
             }
         }
+        newer.shut.extend(older.shut);
+        newer.missed.extend(older.missed);
+        newer.sent.extend(older.sent);
+        newer.passed.extend(older.passed);
     }
     s.ov.inbox.telling.iter_mut().filter(|t| t.chat == old).for_each(|t| t.chat = new.to_string());
-    s.ov.inbox.rekey(moved);
+    s.ov.inbox.rekey(moved, &s.rekeyed);
 }
 
 /// Which of a chat's questions are open. Only a whole read of the chat's own questions closes one: what everyone waits on
@@ -146,46 +151,111 @@ pub struct Known {
     whole: Option<Instant>,
     /// Those known to be open, and as of when.
     open: std::collections::HashMap<String, Instant>,
+    /// Those the server said are closed when one was answered, until a read that began later lists them.
+    shut: std::collections::HashMap<String, Instant>,
+    /// When something was last sent for each.
+    sent: std::collections::HashMap<String, Instant>,
+    /// From when to when an answer to each was passed on that may not have got there. Reads that began then prove nothing.
+    passed: std::collections::HashMap<String, Vec<(Instant, Instant)>>,
+    /// Those a whole read left out while something was on its way for them, until it's known what came of that.
+    missed: std::collections::HashMap<String, Instant>,
 }
 
 /// A read that began at `started` lists these questions of the chat. A `whole` one says there are no others.
 pub fn heard(s: &mut App, chat: &str, requests: &[OpenRequest], whole: bool, started: Instant) {
     let chat = feed::composer::current(&s.rekeyed, chat).to_string();
     // The daemon leaves a question out while it passes an answer on, and puts it back if that's refused.
-    let going: Vec<String> = s.ov.inbox.known.get(&chat).into_iter().flat_map(|known| known.open.keys()).filter(|request| sending(s, &chat, request)).cloned().collect();
+    let since = |known: &Known, request: &str| known.sent.get(request).is_some_and(|sent| started >= *sent);
+    let going: Vec<String> = s.ov.inbox.known.get(&chat).into_iter().flat_map(|known| known.open.keys().filter(|request| since(known, request))).filter(|request| sending(s, &chat, request)).cloned().collect();
     let known = s.ov.inbox.known.entry(chat).or_default();
     if known.whole.is_some_and(|newest| started < newest) {
         return;
     }
     if whole {
         known.whole = Some(started);
-        known.open.retain(|request, at| *at > started || going.contains(request));
+        let missed: Vec<String> = going.iter().filter(|id| !requests.iter().any(|r| r.id == **id)).cloned().collect();
+        let passed = &known.passed;
+        known.open.retain(|request, at| *at > started || going.contains(request) || while_passed(passed, request, started));
+        known.missed.extend(missed.into_iter().map(|request| (request, started)));
+        known.shut.retain(|_, at| *at >= started);
     }
     for r in requests {
+        if known.shut.get(&r.id).is_some_and(|at| *at >= started) {
+            continue;
+        }
+        known.shut.remove(&r.id);
+        known.missed.retain(|request, at| *request != r.id || *at > started);
         let at = known.open.entry(r.id.clone()).or_insert(started);
         *at = (*at).max(started);
     }
 }
 
 pub fn closed(s: &App, chat: &str, request: &str) -> bool {
-    s.ov.inbox.known.get(feed::composer::current(&s.rekeyed, chat)).is_some_and(|known| known.whole.is_some() && !known.open.contains_key(request))
+    s.ov.inbox.known.get(feed::composer::current(&s.rekeyed, chat)).is_some_and(|known| known.shut.contains_key(request) || known.whole.is_some() && !known.open.contains_key(request))
 }
 
-/// Whether it's known to be open after `at`.
-pub fn open_since(s: &App, chat: &str, request: &str, at: Instant) -> bool {
-    s.ov.inbox.known.get(feed::composer::current(&s.rekeyed, chat)).and_then(|known| known.open.get(request)).is_some_and(|open| *open > at)
+fn while_passed(passed: &std::collections::HashMap<String, Vec<(Instant, Instant)>>, request: &str, at: Instant) -> bool {
+    passed.get(request).is_some_and(|times| times.iter().any(|(from, to)| (*from..=*to).contains(&at)))
 }
 
-/// An answer to it was refused, so it's open, unless that's because it's closed.
-pub fn refused(s: &mut App, key: &str, why: &feed::catalog::RespondError) {
+/// Whether a read that began at `at` and leaves it out says nothing.
+pub fn unproven(s: &App, chat: &str, request: &str, at: Instant) -> bool {
+    s.ov.inbox.known.get(feed::composer::current(&s.rekeyed, chat)).is_some_and(|known| known.open.get(request).is_some_and(|open| *open > at) || while_passed(&known.passed, request, at))
+}
+
+pub fn sent(s: &mut App, key: &str) {
+    if let Some((chat, request)) = key.split_once('|') {
+        s.ov.inbox.known.entry(chat.to_string()).or_default().sent.insert(request.to_string(), now());
+    }
+}
+
+/// What was sent for it says nothing of whether it's open: it wasn't tried, it was a comment, or the chat has another id now.
+/// So a read that left it out meanwhile counts after all.
+pub fn says_nothing(s: &mut App, key: &str) {
+    if let Some((chat, request)) = key.split_once('|')
+        && let Some(known) = s.ov.inbox.known.get_mut(chat)
+        && let Some(missed) = known.missed.remove(request)
+        && known.open.get(request).is_some_and(|open| *open <= missed)
+    {
+        known.open.remove(request);
+    }
+}
+
+/// Whether an answer may have got there isn't known. The server leaves a question out while it passes one on, so what was
+/// read until now without it says nothing.
+fn unknown(s: &mut App, key: &str) {
+    if let Some((chat, request)) = key.split_once('|') {
+        let known = s.ov.inbox.known.entry(chat.to_string()).or_default();
+        known.missed.remove(request);
+        if let Some(sent) = known.sent.get(request) {
+            known.passed.entry(request.to_string()).or_default().push((*sent, now()));
+        }
+    }
+}
+
+/// The server says it's closed.
+pub fn shut(s: &mut App, key: &str) {
+    if let Some((chat, request)) = key.split_once('|') {
+        let known = s.ov.inbox.known.entry(chat.to_string()).or_default();
+        known.missed.remove(request);
+        known.open.remove(request);
+        known.shut.insert(request.to_string(), now());
+    }
+}
+
+/// What was sent for it was refused, so it's open, unless that's because it's closed. A refusal by an id the chat no longer
+/// has says neither.
+pub fn refused(s: &mut App, key: &str, why: &feed::catalog::RespondError, retired: bool, answer: bool) {
     if let Some((chat, request)) = key.split_once('|') {
         if feed::decisions::gone(why) {
-            if let Some(known) = s.ov.inbox.known.get_mut(chat) {
-                known.open.remove(request);
+            if retired {
+                return if answer { unknown(s, key) } else { says_nothing(s, key) };
             }
-            return;
+            return shut(s, key);
         }
-        s.ov.inbox.known.entry(chat.to_string()).or_default().open.insert(request.to_string(), now());
+        let known = s.ov.inbox.known.entry(chat.to_string()).or_default();
+        known.missed.remove(request);
+        known.open.insert(request.to_string(), now());
     }
 }
 
@@ -199,9 +269,11 @@ pub fn over(s: &App, d: &feed::decisions::Decision) -> bool {
     !d.requests.is_empty() && open_of(s, d).is_empty()
 }
 
-/// A chat's own questions that are open and that no answer went to. The list was sorted out when it was read.
+/// A chat's own questions that are open and that no answer went to. The list was sorted out when it was read, so only what the
+/// server said since counts.
 pub fn open_in<'a>(s: &'a App, chat: &str) -> Vec<&'a OpenRequest> {
-    s.requests.get(chat).into_iter().flatten().filter(|r| !settled(s, chat, &r.id)).collect()
+    let shut = |request: &str| s.ov.inbox.known.get(chat).is_some_and(|known| known.shut.contains_key(request));
+    s.requests.get(chat).into_iter().flatten().filter(|r| !settled(s, chat, &r.id) && !shut(&r.id)).collect()
 }
 
 /// What time it is for reads and answers. Tests can be ahead of the clock.
@@ -223,11 +295,12 @@ pub fn undismissable(s: &App, d: &feed::decisions::Decision) -> std::collections
     s.ov.inbox.unconfirmed.iter().cloned().chain(closed).collect()
 }
 
-/// Lets go of chats that are gone.
-pub fn forget_gone(s: &mut App) {
-    let listed: std::collections::HashSet<&str> = s.sessions.iter().map(|x| x.id.as_str()).chain(s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).map(|d| feed::composer::current(&s.rekeyed, &d.session_id))).collect();
-    let gone: Vec<String> = s.ov.inbox.known.keys().filter(|id| !listed.contains(id.as_str()) && !s.requests.contains_key(*id) && s.ov.d.session(id).is_none()).cloned().collect();
-    gone.iter().for_each(|id| _ = s.ov.inbox.known.remove(id));
+/// The chat was removed.
+pub fn forget_chat(s: &mut App, id: &str) {
+    let id = feed::composer::current(&s.rekeyed, id).to_string();
+    s.requests.remove(&id);
+    s.requests_at.remove(&id);
+    s.ov.inbox.known.remove(&id);
 }
 
 /// Something to tell of that a line on screen may be saying.

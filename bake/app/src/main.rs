@@ -800,7 +800,7 @@ pub fn withdraw_request(s: &mut App, session: &str, request: &str) {
 }
 
 fn settle_request(s: &mut App, session: &str, request: &str, run: impl FnOnce(&Client, &str, &str) -> Result<(), feed::catalog::RespondError> + Send + 'static) {
-    let id = session.to_string();
+    let id = feed::composer::current(&s.rekeyed, session).to_string();
     let Some(client) = s.hosts.client().cloned() else {
         note(s, &id, "Fixture mode: not sent".into());
         return;
@@ -810,6 +810,7 @@ fn settle_request(s: &mut App, session: &str, request: &str, run: impl FnOnce(&C
     }
     let key = ui::answers::key(s, &id, request);
     s.answering = Some(key.clone());
+    ui::answers::sent(s, &key);
     s.settled.insert(key, None);
     note(s, &id, "Answering…".into());
     let (out, request) = (s.outbox.clone(), request.to_string());

@@ -42,6 +42,7 @@ pub(crate) fn take(s: &mut App, message: Bg, tx: &mut Tx, arrived: &mut bool) ->
         Bg::Removed(gone) => {
             over::search::removed(s, &gone);
             follow_rekeys(s, gone.iter().filter_map(|r| Some((r.id.clone(), r.rekeyed_to.clone()?))));
+            gone.iter().filter(|r| !r.unlisted && r.rekeyed_to.is_none()).for_each(|r| ui::answers::forget_chat(s, &r.id));
             over::earlier::removed(s, &gone);
             over::listing::removed(s, &gone);
             over::worktrees::changed(s);
@@ -256,6 +257,7 @@ fn stopped(s: &mut App, id: &str, result: Result<feed::composer::Stop, feed::cat
 
 fn answered(s: &mut App, id: String, request: String, result: Result<(), feed::catalog::RespondError>) {
     s.answering = None;
+    let retired = feed::composer::current(&s.rekeyed, &id) != id;
     let id = feed::composer::current(&s.rekeyed, &id).to_string();
     let key = ui::answers::key(s, &id, &request);
     if let Some(done_at) = s.settled.get_mut(&key) {
@@ -277,7 +279,7 @@ fn answered(s: &mut App, id: String, request: String, result: Result<(), feed::c
         }
         Err(error) => {
             s.settled.remove(&key);
-            ui::answers::refused(s, &key, &error);
+            ui::answers::refused(s, &key, &error, retired, true);
             format!("Not answered: {}", error.message)
         }
     };

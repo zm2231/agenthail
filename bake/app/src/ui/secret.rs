@@ -53,7 +53,7 @@ impl Secrets {
     }
 }
 
-fn forget(s: &mut App, request: &str) {
+pub(crate) fn forget(s: &mut App, request: &str) {
     s.secrets.typed.retain(|key, _| request_of(key) != Some(request));
     s.typed.retain(|key, _| request_of(key) != Some(request));
     s.secrets.asked.remove(request);
@@ -154,7 +154,7 @@ pub(crate) fn listed(s: &mut App, session: &str, requests: &[OpenRequest], fetch
     let closed: Vec<String> = s.secrets.asked.iter().filter(|(request, asked)| current(&asked.session) == current(session) && !requests.iter().any(|r| r.id == **request) && !in_decisions(s).any(|(id, _)| id == request.as_str())).map(|(request, _)| request.clone()).collect();
     for request in closed {
         // The daemon leaves out a question while it passes on an answer, and puts it back if that's refused.
-        if !super::answers::sending(s, session, &request) && !super::answers::open_since(s, session, &request, fetched_at) {
+        if !super::answers::sending(s, session, &request) && !super::answers::unproven(s, session, &request, fetched_at) {
             forget(s, &request);
         }
     }
@@ -167,8 +167,16 @@ pub(crate) fn away(s: &mut App) {
     }
 }
 
+/// Its answer was sent. A comment being written isn't part of that.
 pub(crate) fn forget_sent(s: &mut App, request: &str) {
+    let key = crate::over::inbox::comment_key(request);
+    let kept = s.typed.remove(&key).map(|comment| (comment, s.secrets.asked.remove(request)));
     forget(s, request);
+    if let Some((comment, asked)) = kept {
+        s.typed.insert(key, comment);
+        // Without whose question it is, it would be cleaned up while no list has the question.
+        asked.map(|asked| s.secrets.asked.insert(request.to_string(), asked));
+    }
 }
 
 pub(crate) fn refused(s: &mut App, request: &str) {
