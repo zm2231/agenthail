@@ -41,7 +41,7 @@ pub struct Answered(std::collections::VecDeque<Settled>);
 
 impl Answered {
     pub fn note(&mut self, w: &World, d: &Decision, outcome: &str) {
-        let said = format!("{outcome}: {}", decision_card::title_of(w, d));
+        let said = format!("{outcome}: {}", decision_card::title_was(w, d));
         self.0.push_front(Settled { project: project_of(w, d), said, at: time::OffsetDateTime::now_utc() });
         self.0.truncate(ANSWERED_KEPT);
     }
@@ -57,7 +57,7 @@ fn handled_project(w: &World, h: &LeadHandled) -> String {
 
 pub fn mine<'a>(s: &'a App, key: &str) -> Vec<&'a Decision> {
     let Some(inbox) = &s.ov.inbox.inbox else { return Vec::new() };
-    let mut out: Vec<&Decision> = inbox.decisions.iter().filter(|d| project_of(&s.ov.d, d) == key).collect();
+    let mut out: Vec<&Decision> = inbox.decisions.iter().filter(|d| project_of(&s.ov.d, d) == key && !crate::ui::answers::over(s, d)).collect();
     out.sort_by(|a, b| a.rank().cmp(&b.rank()).then_with(|| a.since.cmp(&b.since)));
     out
 }

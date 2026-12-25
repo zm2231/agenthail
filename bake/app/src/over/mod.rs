@@ -323,14 +323,15 @@ pub fn request_led(s: &App, id: &str) -> bool {
 
 pub fn requested_needs(s: &mut App, focused: Option<Target>) {
     let mut needs = s.ov.listed.clone();
-    for (id, requests) in &s.requests {
+    for id in s.requests.keys() {
         if !request_led(s, id) {
             continue;
         }
         let target = Target::Session(id.clone());
-        let open: Vec<&feed::catalog::OpenRequest> = requests.iter().filter(|r| !crate::ui::answers::settled(s, id, &r.id)).collect();
+        let open: Vec<&feed::catalog::OpenRequest> = crate::ui::answers::open_in(s, id);
         let held = |r: &feed::catalog::OpenRequest| open.iter().any(|o| o.id == r.id);
         let listed = need_acts::first_for(s, id);
+        // As listed, closed ones too, as this is about what the list says that isn't so any more.
         let approved = match listed.map(|d| d.requests.iter().filter(|r| r.kind == "approval").collect::<Vec<_>>()).filter(|p| !p.is_empty()) {
             Some(permissions) => permissions.into_iter().all(held),
             None => open.iter().any(|r| r.kind == "approval"),
@@ -342,7 +343,7 @@ pub fn requested_needs(s: &mut App, focused: Option<Target>) {
         let for_you = |r: &feed::catalog::OpenRequest| r.kind == "ask" || r.kind != "approval" && listed.map_or(questioned, |d| d.requests.iter().any(|l| l.id == r.id));
         let asked: Vec<&feed::catalog::OpenRequest> = open.iter().copied().filter(|r| r.replaced_by.is_empty() && for_you(r)).collect();
         let unmoved = match listed {
-            Some(d) => asked.iter().any(|r| r.kind != "ask") && !need_acts::stale(s, d),
+            Some(d) => asked.iter().any(|r| r.kind != "ask") && !need_acts::stale(s, d) && crate::ui::answers::open_of(s, d).len() == d.requests.len(),
             None => !asked.is_empty() && asked.iter().all(|r| r.kind != "ask"),
         };
         if questioned && unmoved {

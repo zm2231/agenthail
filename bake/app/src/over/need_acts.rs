@@ -18,14 +18,18 @@ fn current(s: &App, session: &str, d: &Decision) -> bool {
     if !crate::over::request_led(s, session) {
         return true;
     }
-    let held: Vec<&feed::catalog::OpenRequest> = s.requests.get(session).into_iter().flatten().filter(|r| !crate::ui::answers::settled(s, session, &r.id)).collect();
+    if crate::ui::answers::over(s, d) {
+        return false;
+    }
+    let held: Vec<&feed::catalog::OpenRequest> = crate::ui::answers::open_in(s, session);
+    let listed = crate::ui::answers::open_of(s, d);
     let sorted = |ids: Vec<&str>| -> Vec<String> {
         let mut ids: Vec<String> = ids.into_iter().map(String::from).collect();
         ids.sort();
         ids
     };
-    sorted(held.iter().filter(|r| r.kind == "ask").map(|r| r.id.as_str()).collect()) == sorted(d.requests.iter().filter(|r| r.kind == "ask").map(|r| r.id.as_str()).collect())
-        && d.requests.iter().filter(|r| r.kind != "ask").all(|r| held.iter().any(|h| h.id == r.id))
+    sorted(held.iter().filter(|r| r.kind == "ask").map(|r| r.id.as_str()).collect()) == sorted(listed.iter().filter(|r| r.kind == "ask").map(|r| r.id.as_str()).collect())
+        && listed.iter().filter(|r| r.kind != "ask").all(|r| held.iter().any(|h| h.id == r.id))
 }
 
 pub fn stale(s: &App, d: &Decision) -> bool {

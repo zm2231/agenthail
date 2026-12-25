@@ -677,8 +677,8 @@ fn a_newer_card_with_only_a_question_shows_it_over_an_approval_that_has_gone() {
 }
 
 #[test]
-fn a_decision_holding_a_question_and_a_permission_acts_only_while_its_card_holds_both() {
-    if !isolated("lead_ask::a_decision_holding_a_question_and_a_permission_acts_only_while_its_card_holds_both") {
+fn a_decision_holding_a_question_and_a_permission_acts_on_those_its_card_holds() {
+    if !isolated("lead_ask::a_decision_holding_a_question_and_a_permission_acts_on_those_its_card_holds") {
         return;
     }
     let dir = Dir::new("lead-ask-mixed");
@@ -702,13 +702,13 @@ fn a_decision_holding_a_question_and_a_permission_acts_only_while_its_card_holds
     let only: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
     send(&rt, Bg::Requests("lead".into(), vec![only], std::time::Instant::now()));
     settle(&mut rt);
-    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Question, false)), true), "with the permission gone, neither acts on the decision that still holds it");
+    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Question, true)), false), "with the permission gone, both act on what's left of the decision");
 
     let other: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "perm-2", "kind": "approval", "tool": "Bash", "title": "Run git tag", "actions": [{"id": "allow", "title": "Allow"}]})).unwrap();
     let still: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
     send(&rt, Bg::Requests("lead".into(), vec![still, other], std::time::Instant::now()));
     settle(&mut rt);
-    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Question, false)), true), "a different permission doesn't bring back the listed one's row");
+    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Question, true)), false), "a different permission doesn't bring back the listed one's row");
     assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Question, "Rubio first?".to_string())]);
 }
 

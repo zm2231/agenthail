@@ -23,7 +23,7 @@ fn kind<'a>(s: &App, d: &'a Decision) -> Kind<'a> {
     if d.is_review() {
         return Kind::Review;
     }
-    let open: Vec<&OpenRequest> = d.requests.iter().filter(|r| !crate::ui::answers::closed(s, &d.session_id, &r.id)).collect();
+    let open: Vec<&OpenRequest> = crate::ui::answers::open_of(s, d);
     match waiting::shown_of(s, &d.session_id, &open).filter(|_| d.answerable) {
         Some(request) => Kind::Question(request, open),
         None => Kind::Turn,
@@ -58,8 +58,13 @@ fn shortened(d: &Decision) -> Option<String> {
     feed::derive::stopped::title(&d.reason_text())
 }
 
-pub fn title_of(w: &World, d: &Decision) -> String {
+/// What a decision that was just settled asked, open or not.
+pub fn title_was(w: &World, d: &Decision) -> String {
     heading(w, d, d.requests.first().filter(|_| d.answerable && !d.is_review()))
+}
+
+pub fn title_of(s: &App, d: &Decision) -> String {
+    heading(&s.ov.d, d, crate::ui::answers::open_of(s, d).first().copied().filter(|_| d.answerable && !d.is_review()))
 }
 
 fn asks_only(request: &OpenRequest, title: &str) -> bool {
@@ -302,10 +307,9 @@ pub fn menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
         }));
     }
     if !d.is_review() {
-        let st = &s.ov.inbox;
         let blocked = !inbox::dismissable(s, d, None);
         let dd = d.clone();
-        m = m.separator().item(MenuItem::new(dismiss_label(d, &st.unconfirmed)).key("decision-dismiss").description("Take it off your list without answering").disabled(blocked).on_select(move |s: &mut App| {
+        m = m.separator().item(MenuItem::new(dismiss_label(d, &crate::ui::answers::undismissable(s, d))).key("decision-dismiss").description("Take it off your list without answering").disabled(blocked).on_select(move |s: &mut App| {
             s.ov.inbox.menu = None;
             inbox::not_now(s, &dd);
         }));

@@ -446,7 +446,7 @@ pub fn trouble(s: &App) -> Option<String> {
 /// A move as a plugin reads it.
 pub fn about(s: &App, m: &Move) -> serde_json::Value {
     match m {
-        Move::Decision(d) => serde_json::json!({ "id": m.id(), "title": decision_card::title_of(&s.ov.d, d), "who": decision_card::who(&s.ov.d, d), "project": decision_card::project_name(&s.ov.d, d), "since": d.since, "ago": s.ov.d.ago(&d.since) }),
+        Move::Decision(d) => serde_json::json!({ "id": m.id(), "title": decision_card::title_of(s, d), "who": decision_card::who(&s.ov.d, d), "project": decision_card::project_name(&s.ov.d, d), "since": d.since, "ago": s.ov.d.ago(&d.since) }),
         Move::Need(n) => serde_json::json!({ "id": m.id(), "title": crate::over::preview(&n.title), "who": n.who, "project": n.project, "since": n.at, "ago": s.ov.d.ago(&n.at) }),
     }
 }

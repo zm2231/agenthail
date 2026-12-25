@@ -78,7 +78,7 @@ pub(crate) fn question_in(body: &str) -> Option<String> {
 }
 
 pub(crate) fn open_requests<'a>(s: &'a App, x: &Session) -> Vec<&'a OpenRequest> {
-    s.requests.get(&x.id).map(|r| r.iter().filter(|r| !super::answers::settled(s, &x.id, &r.id)).collect()).unwrap_or_default()
+    super::answers::open_in(s, &x.id)
 }
 
 pub(crate) fn shown_of<'a>(s: &App, owner: &str, open: &[&'a OpenRequest]) -> Option<&'a OpenRequest> {
@@ -613,7 +613,7 @@ fn pager_target(s: &App, route: &Route) -> Option<(Route, OpenRequest, bool)> {
         }
         Route::Decision(d) => {
             let d = s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|x| x.id() == d.id())?.clone();
-            let open: Vec<&OpenRequest> = d.requests.iter().collect();
+            let open = super::answers::open_of(s, &d);
             let request = shown_of(s, &d.session_id, &open)?.clone();
             let busy = crate::over::inbox::held(s, &d, &request.id);
             (Route::Decision(Box::new(d)), request, busy)

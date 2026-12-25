@@ -535,6 +535,10 @@ pub fn request_hold(session: &str, request: &str) -> String {
     format!("{session}|{request}")
 }
 
+pub fn is_request_hold(hold: &str) -> bool {
+    hold.split('|').count() == 2
+}
+
 pub fn hold_host(hold: &str) -> &str {
     match hold.split('|').collect::<Vec<_>>().as_slice() {
         ["parked" | "review", host, ..] => host,
@@ -638,15 +642,6 @@ impl Inbox {
 
     pub fn covered(&self, id: &str) -> Vec<(String, String)> {
         self.decisions.iter().filter(|d| d.id() == id || d.under.iter().any(|u| u == id)).map(|d| (d.id(), d.since.clone())).collect()
-    }
-
-    /// Takes out the decisions whose every question `gone` names. Whether there were any.
-    pub fn drop_closed(&mut self, gone: impl Fn(&str, &str) -> bool) -> bool {
-        let over = |d: &Decision| !d.is_review() && !d.requests.is_empty() && d.requests.iter().all(|r| gone(&d.session_id, &r.id));
-        let before = self.decisions.len();
-        self.decisions.retain(|d| !over(d));
-        self.parts.iter_mut().for_each(|p| p.decisions.retain(|d| !over(d)));
-        self.decisions.len() != before
     }
 
     pub fn settled(&mut self, id: &str, answered: Option<&str>, covered: &[(String, String)], shown: &[(String, String, Vec<String>)]) {

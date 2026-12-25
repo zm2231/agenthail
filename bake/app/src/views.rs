@@ -286,7 +286,7 @@ fn decision_views(s: &App) -> (Lists, Lists) {
     let inbox = s.ov.inbox.inbox.as_ref().map(|i| i.decisions.as_slice()).unwrap_or_default();
     let mut shown: Vec<&OpenRequest> = Vec::new();
     if let Some(d) = s.ov.inbox.open.as_deref().and_then(|id| inbox.iter().find(|d| d.id() == id)) {
-        shown.extend(d.requests.iter());
+        shown.extend(crate::ui::answers::open_of(s, d));
     }
     for (_, id) in crate::ui::window::shown(s) {
         if let Some(x) = crate::session(s, &id) {
@@ -294,9 +294,9 @@ fn decision_views(s: &App) -> (Lists, Lists) {
         }
     }
     if let Some(key) = s.route().and_then(|at| at.project_key()) {
-        shown.extend(crate::over::crew_asks(s, key).into_iter().flat_map(|d| d.requests.iter()));
+        shown.extend(crate::over::crew_asks(s, key).into_iter().flat_map(|d| crate::ui::answers::open_of(s, d)));
     }
-    let rest = inbox.iter().filter(|d| !d.requests.iter().any(|r| shown.iter().any(|x| x.id == r.id))).map(|d| d.requests.iter().flat_map(views).collect()).collect();
+    let rest = inbox.iter().filter(|d| !d.requests.iter().any(|r| shown.iter().any(|x| x.id == r.id))).map(|d| crate::ui::answers::open_of(s, d).into_iter().flat_map(views).collect()).collect();
     (shown.into_iter().map(views).collect(), rest)
 }
 
