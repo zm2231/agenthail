@@ -24,7 +24,9 @@ network, no timers and no `onHover`; `hover` and `revealOnHover` show what the p
 straight from a press or a command, not from a drag.
 
 `send(chat, words)` sends a message as the person who pressed. A plugin that does says so, for whoever adds it to see:
-`"can": ["send"]` in `plugin.json`. If the plugin's code fails, nothing it asked for in that go is done.
+`"can": ["send"]` in `plugin.json`. Everything a press, a submit or a command asks for before
+its code returns is done together, or none of it if the code fails or a message can't be sent. What it asks for later, such as
+after an `await`, isn't done.
 
 ## Text boxes
 

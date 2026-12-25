@@ -644,15 +644,23 @@ fn rows_belong_to_the_pane_their_list_is_in() {
 }
 
 const SAY: &str = r#"
-import { app, send, typed } from "@agenthail/api";
+import { app, open, run, send, typed } from "@agenthail/api";
 export function render() {
     const words = typed("find");
     return <col w="full" pad={16} gap={8}>
         <input name="find" placeholder="Find" />
         <text>{`Finding: ${words}`}</text>
         {app.chats.filter((c) => c.title.includes(words)).map((c) => <text key={c.id}>{`Found ${c.title}`}</text>)}
-        <input name="say" placeholder="Say" onSubmit={(e) => { send("b", e.text); if (e.text === "bad") throw new Error("no"); }} />
-        <row key="drag" w={120} h={30} onDrag={() => { try { send("b", "dragged"); } catch {} }}>Drag</row>
+        <input name="say" placeholder="Say" onSubmit={(e) => {
+            console.error("only a note");
+            if (e.text === "both") send("b", e.text);
+            if (e.text === "both") send("gone", e.text);
+            else try { send("b", e.text); } catch {}
+            if (e.text === "both") { open("session/a"); run("closeTab"); }
+            if (e.text === "bad") throw new Error("no");
+            if (e.text === "hello there") Promise.resolve().then(() => { try { send("b", "later"); } catch {} });
+        }} />
+        <row key="drag" w={120} h={30} onDrag={() => { try { send("b", "dragged"); } catch {} Promise.resolve().then(() => { try { send("b", "dragged later"); } catch {} }); }}>Drag</row>
     </col>;
 }
 "#;
@@ -725,7 +733,7 @@ fn a_message_goes_only_when_allowed_and_is_never_lost() {
     };
     stays(&mut rt, "hello", "isn't connected");
     stays(&mut rt, "bad", "couldn't do that");
-    stays(&mut rt, &"x".repeat(100_001), "couldn't do that");
+    stays(&mut rt, &"x".repeat(100_001), "too long to send");
     relisted(&mut rt, &["a"]);
     rt.update(|s, _| s.sessions = s.ov.live.shared_sessions());
     stays(&mut rt, "too late", "isn't here any more");
@@ -793,6 +801,14 @@ fn an_allowed_message_goes_out_once_as_the_person_who_pressed() {
     enter(&mut rt);
     wait(&mut rt, 200);
     assert!(bodies.try_recv().is_err(), "code that fails after asking sends nothing");
+    rt.update(|s, _| *s.plugins.box_for_test("says", 0, "say") = rune::TextEdit::new("both"));
+    rt.update(|s, _| s.plugins.box_for_test("says", 0, "say").focused = true);
+    settle(&mut rt);
+    enter(&mut rt);
+    wait(&mut rt, 200);
+    assert!(bodies.try_recv().is_err(), "one that can't go keeps the other from going");
+    assert_eq!((rt.state.route(), rt.state.plugins.typed_for_test("says", 0, "say").as_deref()), (Some(&page("says")), Some("both")), "and nothing else is done");
+    assert!(rt.state.ov.notice.as_deref().is_some_and(|n| n.contains("isn't here any more")), "{:?}", rt.state.ov.notice);
     rt.update(|s, _| *s.plugins.box_for_test("says", 0, "say") = rune::TextEdit::new("hello there"));
     rt.update(|s, _| s.plugins.box_for_test("says", 0, "say").focused = true);
     settle(&mut rt);
