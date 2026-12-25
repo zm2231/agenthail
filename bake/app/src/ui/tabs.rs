@@ -74,6 +74,11 @@ pub fn seen(s: &mut App) {
 }
 
 pub fn rekeyed(s: &mut App, from: &str, to: &str) {
+    for mut route in s.tabs.titles.keys().filter(|route| route.chat() == Some(from)).cloned().collect::<Vec<_>>() {
+        let title = s.tabs.titles.remove(&route).unwrap_or_default();
+        route.rekey(from, to);
+        s.tabs.titles.entry(route).or_insert(title);
+    }
     let strip = &mut s.chat_mut().strip;
     for route in strip.closed.iter_mut().map(|(r, _, _)| r).chain(strip.closed_titles.iter_mut().map(|(r, _)| r)) {
         route.rekey(from, to);

@@ -1499,14 +1499,14 @@ fn a_views_page_is_told_by_its_title_from_the_start_and_costs_a_long_chat_nothin
     assert_eq!(crate::ui::panel::beside_words(&rt.state, &Route::changes("a")), "Open Changes beside the chat");
 
     link(&mut rt, "view/a/sales");
-    let seen = |rt: &Runtime<App>| rt.state.panes["a"].views.get().map(|v| v.as_ptr());
+    let seen = |rt: &Runtime<App>| rt.state.panes["a"].views.get().cloned();
     let was = seen(&rt);
     assert!(was.is_some());
     for _ in 0..5 {
         rt.update(|_, _| ());
         rt.frame(DT);
     }
-    assert_eq!(seen(&rt), was, "nothing is looked for again while nothing arrives");
+    assert!(std::rc::Rc::ptr_eq(&seen(&rt).unwrap(), &was.unwrap()), "nothing is looked for again while nothing arrives");
 
     // A view asked for past the most there may be goes with its tab.
     let here = rt.state.chat().id;
@@ -1537,4 +1537,72 @@ fn a_views_page_is_told_by_its_title_from_the_start_and_costs_a_long_chat_nothin
     crate::ui::tabs::load(&mut again, &saved, &json!(null));
     assert_eq!(crate::ui::tabs::route_title(&again, &Route::chat_view("a", "sales")), title);
     assert_eq!(crate::ui::tabs::route_title(&again, &Route::changes("gone")), "Changes \u{b7} Its name");
+    for (from, to) in [("a", "a2"), ("gone", "gone2")] {
+        crate::over::nav::rekeyed(&mut again, from, to);
+    }
+    let titles = |s: &App| [Route::chat_view("a2", "sales"), Route::changes("gone2")].map(|at| crate::ui::tabs::route_title(s, &at));
+    assert_eq!(titles(&again), [title, "Changes \u{b7} Its name"], "and follows the chat to a new id");
+    let saved = crate::ui::tabs::saved(&again);
+    let mut later = app(Vec::new(), &dir);
+    crate::ui::tabs::load(&mut later, &saved, &json!(null));
+    assert_eq!(titles(&later), titles(&again));
+}
+
+#[test]
+fn a_view_that_failed_is_tried_again_when_a_newer_one_comes_and_words_cost_it_nothing() {
+    if !isolated("split::a_view_that_failed_is_tried_again_when_a_newer_one_comes_and_words_cost_it_nothing") {
+        return;
+    }
+    use crate::views::{Key as View, Place, State};
+    use std::io::{BufRead, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let client = feed::catalog::Client::new(&format!("http://{}", listener.local_addr().unwrap()), "t");
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = asked.clone();
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let mut line = String::new();
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let _ = reader.read_line(&mut line);
+            if line.contains("/views/") || line.contains("view") {
+                count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            while reader.read_line(&mut line).unwrap_or(0) > 2 {}
+            let _ = write!(stream, "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+        }
+    });
+    let asked = move || asked.load(std::sync::atomic::Ordering::SeqCst);
+    let dir = Dir::new("split-view-failed");
+    let mut rt = opened(&dir);
+    link(&mut rt, "view/a/sales");
+    rt.update(|s, _| s.hosts.connected(client));
+    let key = View::new("a", "sales", Place::here(&rt.state));
+    let failed = |rt: &mut Runtime<App>, times: usize| {
+        let start = std::time::Instant::now();
+        while asked() < times || !matches!(rt.state.views.state(&key), State::Failed(_)) {
+            assert!(start.elapsed() < WAIT, "asked {} of {times}", asked());
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            rt.frame(DT);
+        }
+        for _ in 0..30 {
+            rt.frame(DT);
+        }
+        assert_eq!(asked(), times, "the same one isn't asked for again by itself");
+    };
+    failed(&mut rt, 1);
+    shows_a_view(&mut rt, "a", 1);
+    failed(&mut rt, 2);
+    shows_a_view(&mut rt, "a", 2);
+    failed(&mut rt, 3);
+
+    let seen = |rt: &Runtime<App>| rt.state.panes["a"].views.get().cloned();
+    let (was, had) = (seen(&rt), rt.state.panes["a"].blocks.len());
+    let words: feed::Item = serde_json::from_value(json!({"id": "said", "kind": "message", "role": "assistant", "text": "Here it is"})).unwrap();
+    rt.update(|s, _| {
+        let pane = s.panes.get_mut("a").unwrap();
+        pane.waiting.push(feed::source::Message::Batch(feed::source::Batch { seq: pane.transcript.seq + 1, events: vec![feed::wire::Event::Upsert(words)] }));
+    });
+    settle(&mut rt);
+    assert!(was.is_some() && rt.state.panes["a"].blocks.len() > had);
+    assert!(std::rc::Rc::ptr_eq(&seen(&rt).unwrap(), &was.unwrap()), "words bring no views");
 }

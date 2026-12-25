@@ -101,7 +101,7 @@ pub struct Pane {
     pub shown: HashMap<String, usize>,
     pub generation: u64,
     /// The latest of each view its blocks show, newest first. Made when first asked for, until the blocks change.
-    pub views: std::cell::OnceCell<Vec<feed::item::ViewRef>>,
+    pub views: std::cell::OnceCell<std::rc::Rc<[feed::item::ViewRef]>>,
     pub counted: crate::ui::session::Counted,
     pub waiting: Vec<feed::source::Message>,
     pub applied_at: Option<f64>,
@@ -193,6 +193,10 @@ pub fn take_behind_moved() -> bool {
     BEHIND_MOVED.take()
 }
 
+fn views_in(blocks: &[Block]) -> impl Iterator<Item = &feed::item::ViewRef> {
+    blocks.iter().filter_map(|b| if let Kind::View { view, .. } = &b.kind { Some(view) } else { None })
+}
+
 impl Pane {
     pub fn new() -> Self {
         Self {
@@ -250,7 +254,10 @@ impl Pane {
             };
             revs.push(rev);
         }
-        self.views.take();
+        // Words and tools come in far more often than views do.
+        if views_in(&self.blocks[start..]).ne(views_in(&tail)) {
+            self.views.take();
+        }
         self.blocks.truncate(start);
         self.revs.truncate(start);
         self.blocks.extend(tail);

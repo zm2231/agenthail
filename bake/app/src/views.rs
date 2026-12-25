@@ -65,6 +65,8 @@ struct Page {
     loaded: Option<feed::views::Page>,
     wanted: u64,
     fetching: Option<u64>,
+    /// The version wanted when it was last asked for.
+    tried: u64,
     shown_version: u64,
     height: Option<f32>,
     #[cfg(target_vendor = "apple")]
@@ -85,6 +87,7 @@ impl Page {
             loaded: None,
             wanted: 0,
             fetching: None,
+            tried: 0,
             shown_version: 0,
             height: None,
             #[cfg(target_vendor = "apple")]
@@ -342,7 +345,7 @@ fn known<'a>(s: &'a App, session: &str) -> &'a [feed::item::ViewRef] {
                 out.push(view.clone());
             }
         }
-        out
+        out.into()
     })
 }
 
@@ -362,6 +365,11 @@ pub fn pump(s: &mut App) -> bool {
             Page::new()
         });
         page.wanted = page.wanted.max(*version);
+        // A newer one is worth another go. The same one waits to be asked for.
+        if page.wanted > page.tried && page.fetching.is_none() && matches!(page.state, State::Failed(_)) {
+            page.state = State::Loading;
+            changed = true;
+        }
     }
     // One whose tab was closed stops with it, whatever it was doing.
     let over: Vec<Key> = s.views.pages.keys().filter(|k| !k.place.stands(s)).cloned().collect();
@@ -401,7 +409,7 @@ pub fn pump(s: &mut App) -> bool {
         let Some(client) = s.hosts.client().cloned() else { continue };
         let fetch = s.views.issue();
         if let Some(page) = s.views.pages.get_mut(&key) {
-            page.fetching = Some(fetch);
+            (page.fetching, page.tried) = (Some(fetch), page.wanted);
         }
         let out = s.views.done.0.clone();
         std::thread::spawn(move || {
