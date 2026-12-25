@@ -1266,6 +1266,43 @@ pub fn send_reply(s: &mut App, id: &str, text: String, tx: &mut Tx) -> Result<St
     Ok(key)
 }
 
+/// Sends several messages as one: they're all kept before any goes, or none goes. For each, whether it waits behind an
+/// earlier one.
+pub fn send_together(s: &mut App, messages: Vec<(String, String)>, tx: &mut Tx) -> Result<Vec<bool>, String> {
+    let Some(client) = s.hosts.client().cloned() else { return Err("Agenthail isn't connected.".into()) };
+    if let Some(why) = messages.iter().find_map(|(id, _)| session(s, id).and_then(feed::notice::read_only)) {
+        return Err(why);
+    }
+    let mut kept: Vec<(String, Unsent, bool)> = Vec::new();
+    for (id, text) in messages {
+        let pending = fresh(s, &id, text, Vec::new());
+        let waits = waiting_earlier(s, &id) || sending(s, &id);
+        if waits {
+            s.unsent.add(&id, Unsent { maybe_delivered: false, error: "an earlier message isn't confirmed yet".into(), ..pending.clone() });
+        } else {
+            s.in_flight.entry(id.clone()).or_default().push(pending.clone());
+        }
+        kept.push((id, pending, waits));
+    }
+    if let Err(error) = over::layout::save_now(s) {
+        for (id, pending, waits) in kept {
+            if waits {
+                s.unsent.remove(&id, &pending.key);
+            } else {
+                settle(s, &id, &pending.key);
+            }
+        }
+        over::layout::save(s);
+        return Err(format!("It couldn't be saved first ({error})."));
+    }
+    let waits = kept.iter().map(|(_, _, waits)| *waits).collect();
+    for (id, pending, _) in kept.into_iter().filter(|(_, _, waits)| !waits) {
+        s.confirming.remove(&id);
+        launch(s, client.clone(), id, pending, false, tx);
+    }
+    Ok(waits)
+}
+
 fn dispatch(s: &mut App, id: &str, pending: Unsent, resent: bool, tx: &mut Tx) {
     let Some(client) = s.hosts.client().cloned() else { return };
     let id = id.to_string();
@@ -1280,6 +1317,10 @@ fn dispatch(s: &mut App, id: &str, pending: Unsent, resent: bool, tx: &mut Tx) {
         over::layout::save(s);
         return;
     }
+    launch(s, client, id, pending, resent, tx);
+}
+
+fn launch(s: &mut App, client: feed::catalog::Client, id: String, pending: Unsent, resent: bool, tx: &mut Tx) {
     ui::chat_pane::at_chat(s, &id, |s| transcript::to_latest(s, &id, tx));
     let out = s.outbox.clone();
     std::thread::spawn(move || {

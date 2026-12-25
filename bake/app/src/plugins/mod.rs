@@ -58,6 +58,7 @@ const SEEN: usize = 4 * MOST_DRAWN;
 const NOT_SENDING: &str = "To send messages, a plugin says so in plugin.json: \"can\": [\"send\"].";
 const STILL_THERE: &str = "What you wrote is still where you wrote it.";
 const NOT_BY_HAND: &str = "This works only straight from a press, a command or an input's onSubmit.";
+const LATER: &str = "The plugin's code is async, and has to do this straight away.";
 const TOO_LONG: &str = "It's too long to send.";
 const TOO_MANY: &str = "It asked for too much at once.";
 /// The props whose functions a person sets off. Only what these do before they return counts as the person's doing.
@@ -324,7 +325,7 @@ fn limit_drawing(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
         ctx.obj_set_str(ui, name, counted);
     }
     // The text box is the app's, made as `BOX` below. Its props are read as everything else's are.
-    let made = Rc::downgrade(shared);
+    let (made, module) = (Rc::downgrade(shared), JsObj::pin(ctx, ui));
     let input = ctx.new_local_fn("input", move |ctx, args| {
         let mut given = args.get(0);
         if let Some(shared) = made.upgrade()
@@ -332,8 +333,7 @@ fn limit_drawing(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
         {
             given = props(ctx, given, &shared)?;
         }
-        let ui = args.this();
-        let draw = ctx.obj_get_str(ui, BOX).unwrap_or(Val::UNDEFINED);
+        let draw = module.as_ref().and_then(|ui| ui.get(ctx, BOX)).unwrap_or(Val::UNDEFINED);
         ctx.call_fn_val(draw, Val::UNDEFINED, &[given])
     });
     ctx.obj_set_str(ui, "input", input);
@@ -411,7 +411,7 @@ fn props(ctx: &mut Ctx, given: Val, shared: &Rc<Shared>) -> Result<Val, Val> {
             return Err(JsError::runtime(NO_HOVER).to_val(ctx));
         }
         if BY_HAND.contains(&name.as_str()) && ctx.is_fn(value) {
-            value = by_hand(ctx, value, shared);
+            value = by_hand(ctx, value, name == "onSubmit", shared);
         }
         if name == "renderRow" && ctx.is_fn(value) {
             value = counting(ctx, value, shared);
@@ -422,7 +422,7 @@ fn props(ctx: &mut Ctx, given: Val, shared: &Rc<Shared>) -> Result<Val, Val> {
 }
 
 /// `f`, run because a person did something. What it asks for before it returns is one go, and nothing if it fails.
-fn by_hand(ctx: &mut Ctx, f: Val, shared: &Rc<Shared>) -> Val {
+fn by_hand(ctx: &mut Ctx, f: Val, submits: bool, shared: &Rc<Shared>) -> Val {
     let (held, shared) = (JsFn::pin(ctx, f), Rc::downgrade(shared));
     ctx.new_local_fn("byHand", move |ctx, args| {
         let given: Vec<Val> = (0..args.len()).map(|i| args.get(i)).collect();
@@ -430,8 +430,17 @@ fn by_hand(ctx: &mut Ctx, f: Val, shared: &Rc<Shared>) -> Val {
         let Some(from) = shared.from.get() else { return ctx.call_fn_val(f, Val::UNDEFINED, &given) };
         let was = shared.go.replace(Some(Go { from, asked: Vec::new(), refused: None }));
         let out = ctx.call_fn_val(f, Val::UNDEFINED, &given);
-        let go = shared.go.replace(was);
-        if out.is_ok() {
+        let mut go = shared.go.replace(was);
+        // One that answers later may still fail then, when it's too late to take anything back.
+        let later = out.as_ref().is_ok_and(|x| ctx.is_object(*x) && ctx.obj_get_str(*x, "then").is_some_and(|then| ctx.is_fn(then)));
+        if let Some(go) = go.as_mut()
+            && later
+            && (submits || !go.asked.is_empty())
+        {
+            go.refused = Some(LATER);
+        }
+        // What it was refused is said even if its code minded and failed.
+        if out.is_ok() || go.as_ref().is_some_and(|go| go.refused.is_some()) {
             shared.asked.borrow_mut().extend(go);
         }
         out
@@ -892,33 +901,24 @@ fn answer(s: &mut App, from: Id, what: What, tx: &mut Tx) {
 fn send_all(s: &mut App, go: Go, tx: &mut Tx) -> Option<Go> {
     let (sends, rest): (Vec<What>, Vec<What>) = go.asked.into_iter().partition(|what| matches!(what, What::Send { .. }));
     let sends: Vec<(String, String)> = sends.into_iter().filter_map(|what| if let What::Send { chat, words } = what { Some((feed::composer::current(&s.rekeyed, &chat).to_string(), words)) } else { None }).collect();
-    let refused = go.refused.map(|why| format!("Nothing was sent. {why}")).or_else(|| sends.iter().find_map(|(id, _)| not_sendable(s, id)));
-    let refused = refused.or_else(|| {
-        let saved = if sends.is_empty() { Ok(()) } else { crate::over::layout::save_now(s) };
-        saved.err().map(|why| format!("Nothing was sent, as it couldn't be saved first ({why})."))
-    });
-    if let Some(why) = refused {
-        s.ov.notice = Some(format!("{why} {STILL_THERE}"));
-        return None;
-    }
-    for (id, words) in sends {
-        let title = crate::session(s, &id).map(|x| x.title()).unwrap_or_default();
-        let waits = crate::waiting_earlier(s, &id) || crate::sending(s, &id);
-        s.ov.notice = Some(match crate::send_reply(s, &id, words, tx) {
-            Ok(_) if waits => format!("It goes to {title} after the message before it."),
-            Ok(_) => format!("Sending to {title}."),
-            Err(why) => format!("Not sent to {title}. {why}"),
-        });
+    let refused = go.refused.map(|why| format!("Nothing was done. {why}"));
+    let refused = refused.or_else(|| sends.iter().any(|(id, _)| crate::session(s, id).is_none()).then(|| "Nothing was sent, as that chat isn't here any more.".into()));
+    let titles: Vec<String> = sends.iter().filter_map(|(id, _)| Some(crate::session(s, id)?.title())).collect();
+    let sent = match refused {
+        Some(why) => Err(why),
+        None if sends.is_empty() => Ok(Vec::new()),
+        None => crate::send_together(s, sends, tx).map_err(|why| format!("Nothing was sent. {why}")),
+    };
+    match sent {
+        Err(why) => {
+            s.ov.notice = Some(format!("{why} {STILL_THERE}"));
+            return None;
+        }
+        Ok(waits) if waits.is_empty() => {}
+        Ok(waits) if waits.contains(&true) => s.ov.notice = Some(format!("It goes to {} after the message before it.", titles.join(" and "))),
+        Ok(_) => s.ov.notice = Some(format!("Sending to {}.", titles.join(" and "))),
     }
     Some(Go { from: go.from, asked: rest, refused: None })
-}
-
-fn not_sendable(s: &App, id: &str) -> Option<String> {
-    let Some(chat) = crate::session(s, id) else { return Some("Nothing was sent, as that chat isn't here any more.".into()) };
-    if let Some(why) = feed::notice::read_only(chat) {
-        return Some(format!("Nothing was sent to {}. {why}", chat.title()));
-    }
-    s.hosts.client().is_none().then(|| "Nothing was sent, as Agenthail isn't connected.".into())
 }
 
 /// Runs a command a plugin declared.
@@ -934,12 +934,14 @@ pub fn call(s: &mut App, plugin: &str, function: &str) -> bool {
     let found = plugin.script.module().and_then(|module| {
         plugin.script.with_ctx(|ctx| {
             let f = module.get(ctx, function).filter(|f| ctx.is_fn(*f))?;
-            let f = by_hand(ctx, f, &plugin.shared);
+            let f = by_hand(ctx, f, false, &plugin.shared);
             JsFn::pin(ctx, f)
         })?
     });
     let found = found.ok_or_else(|| ScriptError::new(ErrorKind::Missing, format!("{ENTRY} doesn't export {function}")));
     let ran = found.and_then(|f| plugin.shared.during(pane, || plugin.script.eval_fn(&f, &[])));
+    // It may have changed what the page draws from.
+    plugin.script.fire(CHANGED, []);
     if let Err(error) = ran {
         let said = format!("{} couldn't do that.", plugin.manifest.title);
         eprintln!("agenthail: plugin {}: {}", plugin.name, error.message);

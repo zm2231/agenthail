@@ -645,14 +645,20 @@ fn rows_belong_to_the_pane_their_list_is_in() {
 
 const SAY: &str = r#"
 import { app, open, run, send, typed } from "@agenthail/api";
+import { input } from "@rune/ui";
+let counted = 0;
+export function count() { counted += 1; }
 export function render() {
     const words = typed("find");
     return <col w="full" pad={16} gap={8}>
-        <input name="find" placeholder="Find" />
+        {input({ name: "find", placeholder: "Find" })}
+        <text>{`Counted ${counted}`}</text>
         <text>{`Finding: ${words}`}</text>
         {app.chats.filter((c) => c.title.includes(words)).map((c) => <text key={c.id}>{`Found ${c.title}`}</text>)}
         <input name="say" placeholder="Say" onSubmit={(e) => {
             console.error("only a note");
+            if (e.text === "async") return (async () => { send("b", e.text); throw new Error("too late"); })();
+            if (e.text[0] === "y") send("b", e.text);
             if (e.text === "both") send("b", e.text);
             if (e.text === "both") send("gone", e.text);
             else try { send("b", e.text); } catch {}
@@ -733,6 +739,8 @@ fn a_message_goes_only_when_allowed_and_is_never_lost() {
     };
     stays(&mut rt, "hello", "isn't connected");
     stays(&mut rt, "bad", "couldn't do that");
+    stays(&mut rt, "async", "is async");
+    stays(&mut rt, &"y".repeat(100_002), "too long to send");
     stays(&mut rt, &"x".repeat(100_001), "too long to send");
     relisted(&mut rt, &["a"]);
     rt.update(|s, _| s.sessions = s.ov.live.shared_sessions());
@@ -774,7 +782,7 @@ fn an_allowed_message_goes_out_once_as_the_person_who_pressed() {
         }
     });
     let dir = Dir::new("plugin-sent");
-    let (mut rt, _) = with(&dir, "says", json!({ "title": "Says", "page": true, "can": ["send"] }), SAY);
+    let (mut rt, _) = with(&dir, "says", json!({ "title": "Says", "page": true, "can": ["send"], "commands": [{ "name": "count", "title": "Count" }] }), SAY);
     rt.update(move |s, _| {
         let endpoint = feed::host::Endpoint::new(&base, feed::host::TokenSource::Given("t".into()));
         let client = endpoint.client().unwrap();
@@ -817,6 +825,44 @@ fn an_allowed_message_goes_out_once_as_the_person_who_pressed() {
     assert!(sent.contains("\"hello there\"") && sent.contains("\"b\"") && sent.contains("\"person\""), "{sent}");
     wait(&mut rt, 300);
     assert!(bodies.try_recv().is_err(), "once");
+    assert!(says(&rt, "Counted 0"));
+    rt.update(|s, tx| crate::commands::run(s, "plugin.says.count", tx).then_some(()).unwrap());
+    settle(&mut rt);
+    assert!(says(&rt, "Counted 1"), "what a command changes is drawn");
     assert_eq!(rt.state.plugins.typed_for_test("says", 0, "say").as_deref(), Some(""));
     assert_eq!(rt.state.route(), Some(&page("says")), "and the page stays");
+}
+
+#[test]
+fn messages_that_go_together_are_all_kept_first_or_none_goes() {
+    if !isolated("plugins::messages_that_go_together_are_all_kept_first_or_none_goes") {
+        return;
+    }
+    let dir = Dir::new("plugin-together");
+    let mut rt = runtime(app(sessions(&["a", "b"]), &dir), (1440.0, 900.0));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let both = || vec![("a".to_string(), "one".to_string()), ("b".to_string(), "two".to_string()), ("b".to_string(), "three".to_string())];
+    rt.update(move |s, tx| {
+        let endpoint = feed::host::Endpoint::new(&base, feed::host::TokenSource::Given("t".into()));
+        let client = endpoint.client().unwrap();
+        s.hosts = feed::host::Hosts::at(endpoint);
+        s.hosts.connected(client);
+        // Its folder can't be made where there's a file, so nothing can be saved.
+        s.ov.persist = true;
+        let home = std::env::temp_dir().join(format!("no-home-{}", std::process::id()));
+        std::fs::write(&home, "a file").unwrap();
+        let was = std::env::var_os("HOME");
+        unsafe { std::env::set_var("HOME", &home) };
+        let refused = crate::send_together(s, both(), tx);
+        match was {
+            Some(was) => unsafe { std::env::set_var("HOME", was) },
+            None => unsafe { std::env::remove_var("HOME") },
+        }
+        s.ov.persist = false;
+        assert!(refused.as_ref().is_err_and(|why| why.contains("couldn't be saved")), "{refused:?}");
+        assert!(s.in_flight.is_empty() && s.unsent.list("b").is_empty(), "nothing is left to go");
+        assert_eq!(crate::send_together(s, both(), tx), Ok(vec![false, false, true]), "a second one to a chat waits for the first");
+        assert_eq!((s.in_flight.len(), s.unsent.list("b").len()), (2, 1));
+    });
 }
