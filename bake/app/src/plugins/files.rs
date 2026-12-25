@@ -25,6 +25,8 @@ pub enum News {
     /// It couldn't be read or doesn't build, with why.
     Refused(String, String),
     Gone(String),
+    /// All that are off and still have their folders.
+    Off(BTreeSet<String>),
 }
 
 /// Every file of a plugin with its size and when it was saved, to tell a change without reading them again.
@@ -44,11 +46,17 @@ pub fn watch(dir: PathBuf) -> (Receiver<News>, Arc<()>) {
 
 fn follow(dir: &Path, tx: &Sender<News>, still: &Weak<()>) {
     let mut seen: BTreeMap<String, Result<Print, String>> = BTreeMap::new();
+    let mut resting = BTreeSet::new();
     while still.strong_count() > 0 {
         let off = off(dir);
-        let names: Vec<String> = folders(dir).into_iter().filter(|name| off.as_ref().is_some_and(|off| !off.contains(name))).collect();
+        let (names, off): (Vec<String>, Vec<String>) = folders(dir).into_iter().partition(|name| off.as_ref().is_some_and(|off| !off.contains(name)));
+        let off = BTreeSet::from_iter(off);
         let gone: Vec<String> = seen.keys().filter(|name| !names.contains(name)).cloned().collect();
         let mut news: Vec<News> = Vec::new();
+        if off != resting {
+            resting.clone_from(&off);
+            news.push(News::Off(off));
+        }
         for name in gone {
             seen.remove(&name);
             news.push(News::Gone(name));
@@ -89,13 +97,16 @@ pub struct Installed {
     pub name: String,
     pub title: String,
     pub on: bool,
-    manifest: Result<Manifest, String>,
+    running: bool,
+    /// What runs if it does, or else what its files say.
+    manifest: Option<Manifest>,
+    refused: bool,
 }
 
 impl Installed {
     /// What it adds and may do.
     pub fn about(&self) -> String {
-        let Ok(m) = &self.manifest else { return "Its plugin.json can't be read.".into() };
+        let Some(m) = &self.manifest else { return "It isn't running, as its plugin.json can't be read.".into() };
         let mut does: Vec<String> = Vec::new();
         if m.page {
             does.push("adds a page".into());
@@ -111,19 +122,27 @@ impl Installed {
         }
         let said = does.join(", ");
         let mut letters = said.chars();
-        letters.next().map(|first| first.to_uppercase().collect::<String>() + letters.as_str() + ".").unwrap_or_default()
+        let said = letters.next().map(|first| first.to_uppercase().collect::<String>() + letters.as_str() + ".");
+        let refused = match (self.refused, self.running) {
+            (false, _) => None,
+            (true, true) => Some("This is the last version that worked: its files have changed since and couldn't be loaded.".to_string()),
+            (true, false) => Some("It isn't running, as its files couldn't be loaded.".to_string()),
+        };
+        [said, refused].into_iter().flatten().collect::<Vec<_>>().join(" ")
     }
 }
 
 pub fn installed(dir: &Path) -> Vec<Installed> {
     let off = off(dir);
-    let read = |name: &String| std::fs::read_to_string(dir.join(name).join("plugin.json")).map_err(|e| e.to_string()).and_then(|text| serde_json::from_str::<Manifest>(&text).map_err(|e| e.to_string()));
+    let mut standing = super::standing();
+    let read = |name: &String| serde_json::from_slice::<Manifest>(&std::fs::read(dir.join(name).join("plugin.json")).ok()?).ok();
     folders(dir)
         .into_iter()
         .map(|name| {
-            let manifest = read(&name);
-            let title = manifest.as_ref().map_or_else(|_| name.clone(), |m| m.title.clone());
-            Installed { title, on: off.as_ref().is_some_and(|off| !off.contains(&name)), name, manifest }
+            let super::Standing { running, refused } = standing.remove(&name).unwrap_or_default();
+            let (runs, manifest) = (running.is_some(), running.or_else(|| read(&name)));
+            let title = manifest.as_ref().map_or_else(|| name.clone(), |m| m.title.clone());
+            Installed { title, on: off.as_ref().is_some_and(|off| !off.contains(&name)), running: runs, name, manifest, refused }
         })
         .collect()
 }

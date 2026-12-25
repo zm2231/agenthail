@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
@@ -184,6 +184,10 @@ pub struct State {
     pub plugins: Vec<Plugin>,
     watching: Option<(Receiver<News>, Arc<()>)>,
     news: VecDeque<News>,
+    /// The ones a person turned off, whose folders are still there.
+    off: BTreeSet<String>,
+    /// The ones whose files as they are now couldn't be loaded.
+    refused: BTreeSet<String>,
     /// What plugins read, and a mark of what they were read from.
     now: RefCell<Option<(u64, Rc<Data>)>>,
     /// The text boxes of every plugin's page in every pane. Kept here, so a new version of a plugin finds them as they were.
@@ -199,6 +203,36 @@ impl State {
     pub fn typed_for_test(&self, plugin: &'static str, pane: Id, name: &str) -> Option<String> {
         Some(self.typed.get(&(plugin, pane))?.get(name)?.text.clone())
     }
+}
+
+/// How a plugin stands in the app's window, for Settings to tell of what runs rather than of files not in use.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Standing {
+    pub running: Option<Manifest>,
+    /// Its files as they are now couldn't be loaded.
+    pub refused: bool,
+}
+
+static STANDING: Mutex<BTreeMap<String, Standing>> = Mutex::new(BTreeMap::new());
+
+pub fn standing() -> BTreeMap<String, Standing> {
+    STANDING.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+fn tell_standing(s: &State) {
+    let mut all: BTreeMap<String, Standing> = s.refused.iter().map(|name| (name.clone(), Standing { running: None, refused: true })).collect();
+    for plugin in &s.plugins {
+        all.entry(plugin.name.to_string()).or_default().running = Some(plugin.manifest.clone());
+    }
+    *STANDING.lock().unwrap_or_else(|e| e.into_inner()) = all;
+}
+
+pub fn is_off(s: &App, name: &str) -> bool {
+    s.plugins.off.contains(name)
+}
+
+pub fn is_refused(s: &App, name: &str) -> bool {
+    s.plugins.refused.contains(name)
 }
 
 pub fn dir() -> Option<PathBuf> {
@@ -974,9 +1008,14 @@ fn take(s: &mut App) -> bool {
         agenthail_ui::wake::due(Instant::now() + Duration::from_millis(1));
     }
     match next {
-        News::Gone(name) => s.plugins.plugins.retain(|p| p.name != name),
+        News::Off(names) => s.plugins.off = names,
+        News::Gone(name) => {
+            s.plugins.refused.remove(&name);
+            s.plugins.plugins.retain(|p| p.name != name);
+        }
         News::Refused(name, why) => refuse(s, &name, &why),
         News::Built(name, built) => {
+            s.plugins.refused.remove(&name);
             let plugin = load(&name, *built, now(s));
             let at = s.plugins.plugins.iter().position(|p| p.name == name);
             match (plugin.script.error(), at) {
@@ -990,6 +1029,8 @@ fn take(s: &mut App) -> bool {
                     if let Some(why) = why {
                         refuse(s, &name, &why.message);
                     }
+                    // It's in, and its page says what's wrong with it.
+                    s.plugins.refused.remove(&name);
                     s.plugins.plugins.push(plugin);
                     s.plugins.plugins.sort_by_key(|p| p.name);
                 }
@@ -997,11 +1038,13 @@ fn take(s: &mut App) -> bool {
         }
     }
     crate::commands::set_added(s.plugins.plugins.iter().flat_map(commands).collect());
+    tell_standing(&s.plugins);
     true
 }
 
 fn refuse(s: &mut App, name: &str, why: &str) {
     eprintln!("agenthail: plugin {name} not loaded: {why}");
+    s.plugins.refused.insert(name.to_string());
     let why: String = why.lines().next().unwrap_or_default().chars().take(LONGEST_LINE).collect();
     s.ov.notice = Some(format!("The plugin {name} wasn't loaded. {why}"));
 }

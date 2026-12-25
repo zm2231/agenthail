@@ -17,7 +17,23 @@ pub struct Form {
     trouble: Option<String>,
 }
 
+#[cfg(test)]
+pub static HIDDEN_FOR_TEST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Whether a person can see the list. It's read again as soon as they can.
+fn seen(s: &Prefs) -> bool {
+    #[cfg(test)]
+    let open = !HIDDEN_FOR_TEST.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(test))]
+    let open = super::visible() || std::env::args().any(|a| a == "--window");
+    open && s.tab == super::GENERAL_TAB
+}
+
 pub fn poll(s: &mut Prefs) -> bool {
+    if !seen(s) {
+        s.plugins.looked = None;
+        return false;
+    }
     if s.plugins.looked.is_some_and(|at| !agenthail_ui::wake::due(at + LOOK_EVERY)) {
         return false;
     }

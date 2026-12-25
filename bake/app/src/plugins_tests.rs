@@ -1021,3 +1021,53 @@ fn a_plugin_turned_off_goes_with_its_files_kept_and_comes_back() {
     crate::plugins::turn(&folder, "my-home", true).unwrap();
     until(&mut rt, "until one is turned on", |rt| says(rt, "3 chats, 0 waiting"));
 }
+
+#[test]
+fn settings_tells_of_the_version_that_runs_and_looks_only_while_seen() {
+    if !isolated("plugins::settings_tells_of_the_version_that_runs_and_looks_only_while_seen") {
+        return;
+    }
+    let folder = crate::plugins::dir().unwrap();
+    let sends = json!({ "title": "Mine", "page": true, "can": ["send"] });
+    write(&folder, "mine", sends.clone(), UI);
+    let dir = Dir::new("plugin-told");
+    let mut rt = runtime(app(sessions(&["a", "b", "c"]), &dir), (1440.0, 900.0));
+    let at = folder.clone();
+    rt.update(move |s, _| {
+        crate::plugins::start(s, at);
+        crate::over::nav::go(s, Route::at("plugin", vec!["mine".into()]));
+    });
+    until(&mut rt, "its page", |rt| says(rt, "3 chats, 0 waiting"));
+    let about = || crate::plugins::installed(&crate::plugins::dir().unwrap())[0].about();
+    let runs = "Adds a page, can send messages when you tell it to.";
+    let old = format!("{runs} This is the last version that worked: its files have changed since and couldn't be loaded.");
+    assert_eq!(about(), runs);
+    std::fs::write(folder.join("mine/plugin.json"), "{ not json").unwrap();
+    until(&mut rt, "a manifest nobody can read", |_| about() == old);
+    write(&folder, "mine", json!({ "title": "Quiet", "page": true }), "export function render( {");
+    until(&mut rt, "one that doesn't build", |rt| rt.state.ov.notice.as_ref().is_some_and(|n| n.contains("mine")) && about() == old);
+    assert!(says(&rt, "3 chats, 0 waiting"), "the old one still runs");
+    write(&folder, "mine", json!({ "title": "Quiet", "page": true }), UI);
+    until(&mut rt, "one that works says only what it does", |_| about() == "Adds a page.");
+    crate::plugins::turn(&folder, "mine", false).unwrap();
+    until(&mut rt, "its page says it's off", |rt| says(rt, "This plugin is off. You can turn it on in Settings, under General."));
+    write(&folder, "mine", sends, "export function render( {");
+    assert_eq!(about(), runs, "one that's off is told by its files");
+    crate::plugins::turn(&folder, "mine", true).unwrap();
+    until(&mut rt, "one that never ran", |_| about() == format!("{runs} It isn't running, as its files couldn't be loaded."));
+    assert!(says(&rt, "This plugin isn't running, as its files couldn't be loaded."));
+
+    let hidden = |on| crate::settings::PLUGINS_HIDDEN_FOR_TEST.store(on, std::sync::atomic::Ordering::Relaxed);
+    hidden(true);
+    let mut settings = super::text_scale::settings_on(crate::settings::GENERAL_TAB);
+    let listed = |rt: &Runtime<crate::settings::Prefs>| rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("Mine"));
+    settings.frame(3.0);
+    settings.frame(DT);
+    assert!(!listed(&settings), "nobody sees it, so nothing is read");
+    hidden(false);
+    settings.frame(DT);
+    settings.frame(DT);
+    assert!(listed(&settings), "and it's read once they do");
+    std::fs::remove_dir_all(folder.join("mine")).unwrap();
+    until(&mut rt, "gone for good", |rt| says(rt, "This plugin isn't installed."));
+}

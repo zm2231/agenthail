@@ -15,7 +15,7 @@ and says why. To keep something across versions, export `saveHotState()` and `lo
 isn't taken in.
 
 Settings, under General, lists plugins with what each does and may do, and turns them on and off. `off.json` beside the
-folders keeps which are off.
+folders keeps which are off. For one that runs it tells of the running version, and says when newer files couldn't be loaded.
 
 `replaces` names a built-in page: `home`, `chats` or `apps`. The app draws its own again when the plugin goes, breaks, or
 returns `null`, and always on a phone or tablet, where a

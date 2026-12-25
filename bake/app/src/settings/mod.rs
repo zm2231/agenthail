@@ -48,6 +48,8 @@ pub enum Read {
 }
 
 pub use overview::sessions_changed;
+#[cfg(test)]
+pub use plugins::HIDDEN_FOR_TEST as PLUGINS_HIDDEN_FOR_TEST;
 pub use place::{back, keep, leave, moved, nudge, open, open_from_menu, open_usage, redraw, visible};
 use place::WINDOW;
 #[cfg(test)]
