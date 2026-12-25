@@ -98,11 +98,11 @@ fn clause(label: String, color: rune::Color, key: &str, on: impl Fn(&mut App, &m
     row().key(key.to_string()).items_center().radius(radius::PILL).hover(theme::hover()).on_press(on).child(parts::words(label, META, color, k))
 }
 
-fn listed(s: &App) -> bool {
+pub fn listed(s: &App) -> bool {
     !s.ov.d.projects.is_empty() || s.ov.live.reads() > 0 || s.ov.live.kept() || s.fixtures.is_some()
 }
 
-fn working(s: &App) -> usize {
+pub fn working(s: &App) -> usize {
     s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None))
 }
 
@@ -183,17 +183,14 @@ fn looking(s: &App, moves: &[Move]) -> bool {
 }
 
 fn notes(s: &App, k: &Kit) -> Vec<El> {
-    let unread = s.ov.own() == Own::Failed;
-    let here = agenthail_ui::form::touch().then(crate::pairing::here);
-    s.ov.inbox.inbox.iter().flat_map(|found| found.notes_beside(unread, here.as_deref())).enumerate().map(|(i, note)| parts::words(note, META, theme::ink2(), k).wrap().key(format!("home-note-{i}"))).collect()
+    said_beside(s).into_iter().enumerate().map(|(i, note)| parts::words(note, META, theme::ink2(), k).wrap().key(format!("home-note-{i}"))).collect()
 }
 
 fn problem(s: &App, k: &Kit) -> Option<El> {
-    let again = if s.ov.inbox.reading() || s.link.opening() { " Trying again." } else { "" };
-    (s.ov.own() == Own::Failed).then(|| crate::over::decisions_page::problem(format!("Couldn't read what needs you on {}.{again}", crate::pairing::here()), k))
+    trouble(s).map(|said| crate::over::decisions_page::problem(said, k))
 }
 
-fn nothing(s: &App) -> &'static str {
+pub fn nothing(s: &App) -> &'static str {
     let partial = s.ov.inbox.inbox.as_ref().is_some_and(|found| !found.notes.is_empty() || found.pending);
     if partial || agenthail_ui::form::touch() && !crate::pairing::covered(s) { "Nothing needs you on the computers that answered." } else { "Nothing needs you." }
 }
@@ -219,11 +216,7 @@ fn your_move(s: &App, moves: &[Move], k: &Kit, main_kit: &Kit) -> El {
     let fit = fitting(s, moves);
     let shown = if open { moves.len() } else { fit };
     let cards = moves[..shown].iter().map(|m| {
-        let card = match m {
-            Move::Decision(d) => decision_card::card(s, d, Some(crate::ui::waiting::QUESTIONS_MAX), k, main_kit),
-            Move::Need(n) => overview::need_card(n, k),
-        };
-        measured_card(s, card, m.id())
+        measured_card(s, card(s, m, k, main_kit), m.id())
     });
     c = c.child(col().key("home-cards").w_full().gap(space::S12).children(cards));
     if moves.len() > fit {
@@ -233,7 +226,7 @@ fn your_move(s: &App, moves: &[Move], k: &Kit, main_kit: &Kit) -> El {
     c
 }
 
-fn digest_line(s: &App, p: &Project) -> Vec<(String, Target)> {
+pub fn digest_line(s: &App, p: &Project) -> Vec<(String, Target)> {
     let lines = s.ov.d.digest(p, s.ov.d.window(s.ov.looked.get(&p.key).map(String::as_str)));
     let rows = digest_rows(&lines, false);
     rows.shown.iter().take(DIGEST_ITEMS).map(|l| (format!("{} \u{201c}{}\u{201d}", catchup::verb(l), ui::short_title(&l.text, 60)), l.target.clone())).collect()
@@ -432,6 +425,42 @@ fn body(s: &App, k: &Kit, main_kit: &Kit) -> El {
         .child(your_move(s, &moves, k, main_kit))
         .child(projects(s, &active, &quiet, k));
     col().key("home-page").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).chain_on_layout_tx(height(s, VIEW_H.into())).child(body)
+}
+
+pub fn toolbar(s: &App, k: &Kit) -> (El, El) {
+    (title(s, k), actions(s, k))
+}
+
+/// What other computers said about what needs the person there.
+pub fn said_beside(s: &App) -> Vec<String> {
+    let here = agenthail_ui::form::touch().then(crate::pairing::here);
+    s.ov.inbox.inbox.iter().flat_map(|found| found.notes_beside(s.ov.own() == Own::Failed, here.as_deref())).collect()
+}
+
+/// That this computer's couldn't be read, if so.
+pub fn trouble(s: &App) -> Option<String> {
+    let again = if s.ov.inbox.reading() || s.link.opening() { " Trying again." } else { "" };
+    (s.ov.own() == Own::Failed).then(|| format!("Couldn't read what needs you on {}.{again}", crate::pairing::here()))
+}
+
+/// A move as a plugin reads it.
+pub fn about(s: &App, m: &Move) -> serde_json::Value {
+    match m {
+        Move::Decision(d) => serde_json::json!({ "id": m.id(), "title": decision_card::title_of(&s.ov.d, d), "who": decision_card::who(&s.ov.d, d), "project": decision_card::project_name(&s.ov.d, d), "since": d.since, "ago": s.ov.d.ago(&d.since) }),
+        Move::Need(n) => serde_json::json!({ "id": m.id(), "title": crate::over::preview(&n.title), "who": n.who, "project": n.project, "since": n.at, "ago": s.ov.d.ago(&n.at) }),
+    }
+}
+
+/// The card for the move with this id.
+pub fn card_of(s: &App, id: &str, k: &Kit, main_kit: &Kit) -> Option<El> {
+    moves(s).iter().find(|m| m.id() == id).map(|m| card(s, m, k, main_kit))
+}
+
+fn card(s: &App, m: &Move, k: &Kit, main_kit: &Kit) -> El {
+    match m {
+        Move::Decision(d) => decision_card::card(s, d, Some(crate::ui::waiting::QUESTIONS_MAX), k, main_kit),
+        Move::Need(n) => overview::need_card(n, k),
+    }
 }
 
 pub fn page(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {

@@ -22,6 +22,10 @@ const COMMANDS: &[Command] = &[
     })
     .keys("mod+f")
     .group(Group::Sessions),
+    Command::new("showWorking", "Chats that are working", |s, _| {
+        crate::over::sessions::open(s, |list| list.status = Some("working".into()));
+        true
+    }),
 ];
 
 impl Kind for Chats {

@@ -5,7 +5,7 @@
 mod files;
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
 use std::rc::{Rc, Weak};
@@ -53,6 +53,8 @@ const DEEPEST: usize = 32;
 /// How tall a page is taken to be until it has been drawn once, and where that's kept.
 const TALL: usize = 900;
 const HEIGHT: &str = "plugin-height";
+/// What the sizes a plugin measures are kept under in its pane.
+const MEASURED: &str = "plugin-height/";
 const SEEN: usize = 4 * MOST_DRAWN;
 /// With one, moving the pointer over a page could do what a person never chose to.
 const NOT_SENDING: &str = "To send messages, a plugin says so in plugin.json: \"can\": [\"send\"].";
@@ -103,7 +105,7 @@ pub enum Can {
 }
 
 enum What {
-    Open(String),
+    Open { at: String, tab: bool },
     Run(String),
     Send { chat: String, words: String },
 }
@@ -121,6 +123,8 @@ struct Go {
 #[derive(Default)]
 struct Shared {
     now: RefCell<Rc<Data>>,
+    /// What needs the person, read each time the page is drawn as it changes between rebuilds.
+    needs: RefCell<Data>,
     object: RefCell<Option<JsObj>>,
     /// What a person's press, submit or command has it asking for now, and what earlier ones did.
     go: RefCell<Option<Go>>,
@@ -144,6 +148,11 @@ struct Room {
     pane: Cell<Id>,
     /// What's typed in the page's text boxes, by name.
     typed: RefCell<HashMap<String, TextEdit>>,
+    /// The cards of what needs a person that the page asked for, and those made for it, by their needs' ids.
+    wanted: RefCell<BTreeSet<String>>,
+    cards: RefCell<HashMap<String, El>>,
+    /// How tall what the page measures was when it was last laid out.
+    heights: RefCell<BTreeMap<String, f32>>,
 }
 
 pub struct Plugin {
@@ -170,8 +179,8 @@ pub struct State {
     pub plugins: Vec<Plugin>,
     watching: Option<(Receiver<News>, Arc<()>)>,
     news: VecDeque<News>,
-    /// What plugins read, as of the rebuild at this clock.
-    now: RefCell<Option<(f64, Rc<Data>)>>,
+    /// What plugins read, and a mark of what they were read from.
+    now: RefCell<Option<(u64, Rc<Data>)>>,
     /// The text boxes of every plugin's page in every pane. Kept here, so a new version of a plugin finds them as they were.
     typed: HashMap<(&'static str, Id), HashMap<String, TextEdit>>,
 }
@@ -216,6 +225,7 @@ fn colour(name: &str, _: bool) -> Option<rune::Color> {
         "ink2" => theme::ink2(),
         "ink3" => theme::ink3(),
         "raised" => theme::raised(),
+        "selected" => theme::selected(),
         "hover" => theme::hover(),
         "line" => theme::line(),
         "accent" => theme::accent(),
@@ -240,10 +250,11 @@ fn api(host: &mut Host, shared: &Rc<Shared>, can: &[Can]) -> JsResult<()> {
     let app = ctx.new_object(2);
     let object = JsObj::pin(ctx, app).expect("an object");
     fill(ctx, &object, &shared.now.borrow());
+    fill(ctx, &object, &shared.needs.borrow());
     *shared.object.borrow_mut() = Some(object);
     ctx.obj_set_str(module, "app", app);
-    type Made = fn(String) -> What;
-    let calls: [(&str, Made); 2] = [("open", What::Open), ("run", What::Run)];
+    type Made = fn(String, bool) -> What;
+    let calls: [(&str, Made); 2] = [("open", |at, tab| What::Open { at, tab }), ("run", |command, _| What::Run(command))];
     for (name, what) in calls {
         // A plugin's script holds this, and this mustn't hold the script.
         let shared = Rc::downgrade(shared);
@@ -251,7 +262,8 @@ fn api(host: &mut Host, shared: &Rc<Shared>, can: &[Can]) -> JsResult<()> {
             if let Some(shared) = shared.upgrade()
                 && let Data::String(text) = Data::from_val(ctx, args.get(0))
             {
-                let _ = shared.ask(what(text));
+                let tab = ctx.is_object(args.get(1)) && ctx.obj_get_str(args.get(1), "tab").and_then(|x| x.as_bool()) == Some(true);
+                let _ = shared.ask(what(text, tab));
             }
             Ok(Val::UNDEFINED)
         });
@@ -286,6 +298,23 @@ fn api(host: &mut Host, shared: &Rc<Shared>, can: &[Can]) -> JsResult<()> {
         Ok(ctx.new_str(&words.unwrap_or_default()))
     });
     ctx.obj_set_str(module, "typed", typed);
+    let laid = Rc::downgrade(shared);
+    let height = ctx.new_local_fn("height", move |ctx, args| {
+        let Some(shared) = laid.upgrade() else { return Ok(Val::UNDEFINED) };
+        let room = shared.room();
+        Ok(match ctx.as_str(args.get(0)).map(|x| x.to_string()) {
+            Some(name) => room.heights.borrow().get(&name).map_or(Val::UNDEFINED, |h| Val::from(*h as usize)),
+            None => Val::from(room.tall.get()),
+        })
+    });
+    ctx.obj_set_str(module, "height", height);
+    let sized = Rc::downgrade(shared);
+    let scaled = ctx.new_local_fn("scaled", move |ctx, args| {
+        let kit = sized.upgrade().and_then(|shared| shared.kit.borrow().clone());
+        let Some(points) = args.get(0).as_f64() else { return Err(JsError::type_error("scaled(points) takes a number").to_val(ctx)) };
+        Ok(Val::from(kit.map_or(points, |k| f64::from(k.text_size(points as f32)))))
+    });
+    ctx.obj_set_str(module, "scaled", scaled);
     host.register_module("@agenthail/api", module);
     Ok(())
 }
@@ -324,6 +353,25 @@ fn limit_drawing(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
         });
         ctx.obj_set_str(ui, name, counted);
     }
+    // These are the app's own, each made by a node of another name. Their props are read as everything else's are.
+    for (name, made_by) in OWN {
+        let (made, module) = (Rc::downgrade(shared), JsObj::pin(ctx, ui));
+        let own = ctx.new_local_fn(name, move |ctx, args| {
+            let mut given: Vec<Val> = (0..args.len()).map(|i| args.get(i)).collect();
+            if let Some(shared) = made.upgrade() {
+                let more: usize = given.iter().map(|x| children(ctx, *x)).sum();
+                shared.draw(ctx, 2 + more)?;
+                for x in &mut given {
+                    if ctx.is_object(*x) && !ctx.is_array(*x) {
+                        *x = props(ctx, *x, &shared)?;
+                    }
+                }
+            }
+            let draw = module.as_ref().and_then(|ui| ui.get(ctx, made_by)).unwrap_or(Val::UNDEFINED);
+            ctx.call_fn_val(draw, Val::UNDEFINED, &given)
+        });
+        ctx.obj_set_str(ui, name, own);
+    }
     // The text box is the app's, made as `BOX` below. Its props are read as everything else's are.
     let (made, module) = (Rc::downgrade(shared), JsObj::pin(ctx, ui));
     let input = ctx.new_local_fn("input", move |ctx, args| {
@@ -341,6 +389,7 @@ fn limit_drawing(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
 }
 
 const BOX: &str = "textBox";
+const OWN: [(&str, &str); 5] = [("button", "appButton"), ("need", "needCard"), ("avatar", "nameAvatar"), ("icon", "appIcon"), ("measured", "measuredBox")];
 
 type Ctx<'a> = rune_psychoscript::HostCtx<'a>;
 
@@ -401,10 +450,35 @@ fn pieces(ctx: &Ctx, x: Val) -> usize {
     (0..n).filter_map(|i| ctx.array_get(x, i)).map(piece).sum()
 }
 
+/// `type="body"` and the like are the app's own text styles, and any `size` follows the text size a person chose.
+fn text_style(ctx: &mut Ctx, fields: &mut Vec<(String, Val)>, shared: &Rc<Shared>) -> Result<(), Val> {
+    let Some(kit) = shared.kit.borrow().clone() else { return Ok(()) };
+    if let Some((_, size)) = fields.iter_mut().find(|(name, _)| name == "size")
+        && let Some(points) = size.as_f64()
+    {
+        *size = Val::from(f64::from(kit.text_size(points as f32)));
+    }
+    let Some(at) = fields.iter().position(|(name, _)| name == "type") else { return Ok(()) };
+    let (_, named) = fields.remove(at);
+    let named = ctx.as_str(named).map(|x| x.to_string()).unwrap_or_default();
+    let styles = [("page", theme::PAGE), ("title", theme::TITLE), ("strong", theme::BODY_STRONG), ("body", theme::BODY), ("meta", theme::META)];
+    let Some((_, style)) = styles.iter().find(|(name, _)| *name == named) else {
+        return Err(JsError::runtime(format!("there's no text type {named:?}: there's {}", styles.map(|(name, _)| name).join(", "))).to_val(ctx));
+    };
+    let style = kit.text(*style);
+    for (name, value) in [("size", style.size), ("weight", style.weight), ("lineHeight", style.line_height), ("tracking", style.tracking)] {
+        if value != 0.0 && !fields.iter().any(|(had, _)| had == name) {
+            fields.push((name.into(), Val::from(f64::from(value))));
+        }
+    }
+    Ok(())
+}
+
 /// Props as they are now, so what was looked at here is what's drawn, with a list's rows counted as they're drawn.
 fn props(ctx: &mut Ctx, given: Val, shared: &Rc<Shared>) -> Result<Val, Val> {
     let mut fields = Vec::new();
     ctx.obj_for_each(given, |name, value| fields.push((name.to_string(), value)));
+    text_style(ctx, &mut fields, shared)?;
     let copy = ctx.new_object(fields.len());
     for (name, mut value) in fields {
         if name == "onHover" && !value.is_nullish() {
@@ -497,6 +571,84 @@ fn counting(ctx: &mut Ctx, f: Val, shared: &Rc<Shared>) -> Val {
     })
 }
 
+/// `<need id={…} />`: the app's own card for something that needs a person, with its answers. A plugin says where it goes and
+/// nothing more: it can't read what's picked there, or answer.
+fn need(shared: &Weak<Shared>, args: &mut NodeArgs) -> Result<El, String> {
+    let shared = shared.upgrade().ok_or("the plugin is gone")?;
+    let id = args.string("id").ok_or("a need takes the id of one of app.needs.list")?.to_string();
+    if shared.in_row.get() {
+        return Err("a need can't be in a virtualList's row".into());
+    }
+    let room = shared.room();
+    if !room.wanted.borrow_mut().insert(id.clone()) {
+        return Err("a need can only be on the page once".into());
+    }
+    Ok(room.cards.borrow_mut().remove(&id).unwrap_or_else(rune::el))
+}
+
+fn kit(shared: &Weak<Shared>) -> Result<Rc<Kit>, String> {
+    shared.upgrade().and_then(|shared| shared.kit.borrow().clone()).ok_or_else(|| "this can only be drawn on a page".into())
+}
+
+fn avatar(shared: &Weak<Shared>, args: &mut NodeArgs) -> Result<El, String> {
+    let name = args.string("name").ok_or("an avatar takes a name")?;
+    Ok(crate::marks::monogram(name, &*kit(shared)?))
+}
+
+const ICONS: [(&str, &'static rune::Icon); 10] = {
+    use agenthail_ui::icons as own;
+    use rune_theme_opencode::icons as kit;
+    [
+        ("chevron-right", &kit::CHEVRON_RIGHT),
+        ("chevron-down", &kit::CHEVRON_DOWN),
+        ("plus", &kit::PLUS),
+        ("search", &kit::MAGNIFYING_GLASS),
+        ("branch", &kit::BRANCH),
+        ("home", &own::HOME),
+        ("message", &own::MESSAGE),
+        ("clock", &own::CLOCK),
+        ("activity", &own::ACTIVITY),
+        ("pencil", &own::PENCIL),
+    ]
+};
+
+fn icon_named(name: &str) -> Result<&'static rune::Icon, String> {
+    let found = ICONS.iter().find(|(known, _)| *known == name).map(|(_, icon)| *icon);
+    found.ok_or_else(|| format!("there's no icon called {name:?}: there's {}", ICONS.map(|(name, _)| name).join(", ")))
+}
+
+/// `<button label="Add project" icon="plus" onPress={…} />`: the app's own.
+fn button(shared: &Weak<Shared>, args: &mut NodeArgs) -> Result<El, String> {
+    let label = args.string("label").or(args.content()).ok_or("a button needs a label")?.to_string();
+    let mut button = rune_kit::Button::new(label).control_size(rune_kit::ControlSize::Small);
+    if let Some(name) = args.string("icon") {
+        button = button.icon(icon_named(name)?);
+    }
+    let k = kit(shared)?;
+    let made = crate::ui::quiet_button(button, &k).control_size(rune_kit::ControlSize::Small).build(&k);
+    Ok(args.on_press(made, "onPress"))
+}
+
+fn app_icon(shared: &Weak<Shared>, args: &mut NodeArgs) -> Result<El, String> {
+    let icon = icon_named(args.string("name").unwrap_or_default())?;
+    // A size given is scaled already, as every `size` is.
+    let size = args.number("size").map_or_else(|| kit(shared).map(|k| k.text_size(14.0)), |size| Ok(size as f32))?;
+    Ok(rune::icon(icon, size).color(args.color("color").unwrap_or_else(theme::ink3)))
+}
+
+/// `<measured name="head">…</measured>`: `height("head")` is how tall that was, for a page that shows only what fits.
+fn measured(shared: &Weak<Shared>, args: &mut NodeArgs) -> Result<El, String> {
+    let name = args.string("name").filter(|x| !x.is_empty()).ok_or("what's measured needs a name")?.to_string();
+    let shared = shared.upgrade().ok_or("the plugin is gone")?;
+    let (pane, key) = (shared.room().pane.get(), format!("{MEASURED}{}", name));
+    let children = std::mem::take(&mut args.children);
+    Ok(rune::col().w_full().children(children).on_layout_tx(move |s: &mut App, r: [f32; 4], tx: &mut Tx| {
+        if !crate::over::ui::keep_width(s, pane, &key, r[3]) {
+            tx.live_only();
+        }
+    }))
+}
+
 /// `<input name="say" onSubmit={…} />`: a text box of the app's own. What's in it is the app's, by its name.
 fn input(plugin: &'static str, shared: &Weak<Shared>, args: &mut NodeArgs) -> Result<El, String> {
     let shared = shared.upgrade().ok_or("the plugin is gone")?;
@@ -578,7 +730,7 @@ impl Shared {
         let mut go = self.go.borrow_mut();
         let Some(go) = go.as_mut() else { return Err(NOT_BY_HAND) };
         let fits = match &what {
-            What::Open(text) | What::Run(text) => text.len() <= LONGEST_ASKED,
+            What::Open { at: text, .. } | What::Run(text) => text.len() <= LONGEST_ASKED,
             What::Send { chat, words } => chat.len() <= LONGEST_ASKED && words.len() <= LONGEST_SENT,
         };
         if !fits || go.asked.len() >= MOST_ASKED {
@@ -612,11 +764,17 @@ fn load(name: &str, built: Built, now: Rc<Data>) -> Plugin {
     let shared = Rc::new(Shared { now: RefCell::new(now), ..Shared::default() });
     let (made, routed, said) = (shared.clone(), shared.clone(), name.to_string());
     let (plugin, boxes, can) = (known(name), Rc::downgrade(&shared), built.manifest.can.clone());
+    let [buttons_in, needs_in, avatars_in, icons_in, measures_in] = std::array::from_fn(|_| Rc::downgrade(&shared));
     let known_props = |name: &str| ["name", "label", "placeholder", "lines", "onSubmit"].contains(&name);
     let options = ScriptOptions::new()
         .palette(Rc::new(colour))
         .time_limit(GO)
         .memory_limit(MEMORY)
+        .node(HostNode::new("needCard", move |args| need(&needs_in, args)).props(|name| name == "id"))
+        .node(HostNode::new("appButton", move |args| button(&buttons_in, args)).props(|name| ["label", "icon", "onPress"].contains(&name)))
+        .node(HostNode::new("nameAvatar", move |args| avatar(&avatars_in, args)).props(|name| name == "name"))
+        .node(HostNode::new("appIcon", move |args| app_icon(&icons_in, args)).props(|name| ["name", "size", "color"].contains(&name)))
+        .node(HostNode::new("measuredBox", move |args| measured(&measures_in, args)).props(|name| name == "name"))
         .node(HostNode::new(BOX, move |args| input(plugin, &boxes, args)).props(known_props))
         .setup(move |host| api(host, &made, &can))
         .event_router(move |tag, event, tx| routed.during(tag as Id, || event.run(tx)))
@@ -631,7 +789,7 @@ fn load(name: &str, built: Built, now: Rc<Data>) -> Plugin {
 
 impl Plugin {
     /// Its page in pane `pane`, nothing if it has none now, or why it can't be drawn.
-    fn page(&self, s: &App, cx: &Cx<App>, pane: Id) -> Result<Option<El>, ScriptError> {
+    fn page(&self, s: &App, cx: &mut Cx<App>, pane: Id, chrome: &rune_kit::KitTheme) -> Result<Option<El>, ScriptError> {
         if let Some(why) = self.script.error() {
             return Err(why);
         }
@@ -650,10 +808,16 @@ impl Plugin {
         room.tall.set(tall);
         room.drawn.set(0);
         room.pane.set(pane);
-        self.shared.kit.replace(Some(cx.kit()));
+        let (main_kit, kit) = (cx.kit(), cx.with_kit(chrome, |cx| cx.kit()));
+        self.shared.kit.replace(Some(kit.clone()));
+        let heights: BTreeMap<String, f32> = s.chat().sizes.iter().filter_map(|(key, h)| Some((key.strip_prefix(MEASURED)?.to_string(), *h))).collect();
         self.shared.room.replace(room.clone());
         let mut version = std::hash::DefaultHasher::new();
-        (self.script.version(), tall).hash(&mut version);
+        (self.script.version(), tall, kit.text_size(1.0).to_bits()).hash(&mut version);
+        for (name, h) in &heights {
+            (name, h.to_bits()).hash(&mut version);
+        }
+        room.heights.replace(heights);
         if let Some(typed) = s.plugins.typed.get(&(self.name, pane)) {
             let mut names: Vec<_> = typed.iter().collect();
             names.sort_by_key(|(name, _)| *name);
@@ -662,7 +826,27 @@ impl Plugin {
             }
             room.typed.replace(typed.clone());
         }
-        let made = self.script.with_event_tag(pane as u64, || self.render_fn().and_then(|f| self.script.render_fn::<App>(&self.drawn_as, version.finish(), dark, &f, &[])));
+        let version = version.finish();
+        // Cards show what the app knows this moment, so a page with any is drawn again whenever the window is. One it asks for
+        // that wasn't ready is made, and the page drawn once more.
+        let mut wanted = room.wanted.take();
+        let mut made = Ok(None);
+        for again in 0..2 {
+            let ready: HashMap<String, El> = wanted.iter().filter_map(|id| Some((id.clone(), crate::over::home::card_of(s, id, &kit, &main_kit)?))).collect();
+            room.cards.replace(ready);
+            room.drawn.set(0);
+            let (version, drawn_as) = if wanted.is_empty() { (version, self.drawn_as.clone()) } else { (FRESH.fetch_add(1, Ordering::Relaxed), format!("{}-cards-{again}", self.drawn_as)) };
+            made = self.script.with_event_tag(pane as u64, || self.render_fn().and_then(|f| self.script.render_fn::<App>(&drawn_as, version, dark, &f, &[])));
+            let asked = room.wanted.borrow().clone();
+            if made.is_err() || asked.is_subset(&wanted) {
+                break;
+            }
+            wanted.extend(asked);
+            if again == 0 {
+                room.wanted.take();
+            }
+        }
+        room.cards.take();
         *self.broke.borrow_mut() = made.as_ref().err().map(|why| {
             eprintln!("agenthail: plugin {}: {}", self.name, why.message);
             Broke { why: why.clone(), version: self.script.version() }
@@ -700,16 +884,18 @@ impl Plugin {
     /// Gives it what's true now, if that has changed.
     fn refresh(&self, s: &App) {
         let now = now(s);
-        if Rc::ptr_eq(&self.shared.now.borrow(), &now) {
-            return;
-        }
-        let same = **self.shared.now.borrow() == *now;
+        let (now, needs) = (now, needs(s));
+        let same = **self.shared.now.borrow() == *now && *self.shared.needs.borrow() == needs;
         self.shared.now.replace(now.clone());
+        self.shared.needs.replace(needs.clone());
         if same {
             return;
         }
         if let Some(object) = self.shared.object.borrow().as_ref() {
-            self.script.with_ctx(|ctx| fill(ctx, object, &now));
+            self.script.with_ctx(|ctx| {
+                fill(ctx, object, &now);
+                fill(ctx, object, &needs);
+            });
         }
         self.script.fire(CHANGED, []);
     }
@@ -814,15 +1000,24 @@ fn commands(plugin: &Plugin) -> Vec<Command> {
     plugin.manifest.commands.iter().map(made).collect()
 }
 
+/// Counts drawings of pages with cards, as each is new.
+static FRESH: AtomicU64 = AtomicU64::new(0);
+
 /// What plugins can read, as `app` in `@agenthail/api`. Made once for each rebuild, when one first draws from it.
 fn now(s: &App) -> Rc<Data> {
+    let mut as_of = std::hash::DefaultHasher::new();
+    (s.built_at.to_bits(), s.ov.own() == feed::decisions::Own::Heard, crate::ui::connect::catalog_shown(s), crate::over::home::listed(s)).hash(&mut as_of);
+    let mut looked: Vec<_> = s.ov.looked.iter().collect();
+    looked.sort();
+    looked.hash(&mut as_of);
+    let as_of = as_of.finish();
     if let Some((at, now)) = &*s.plugins.now.borrow()
-        && at.total_cmp(&s.built_at).is_eq()
+        && *at == as_of
     {
         return now.clone();
     }
     let made = Rc::new(read(s));
-    s.plugins.now.replace(Some((s.built_at, made.clone())));
+    s.plugins.now.replace(Some((as_of, made.clone())));
     made
 }
 
@@ -840,8 +1035,42 @@ fn read(s: &App) -> Data {
             serde_json::json!({ "id": x.id, "title": x.title(), "agent": x.surface, "project": x.project.as_ref().map(|p| &p.name), "state": state, "needs": needs, "lastActive": x.last_active })
         })
         .collect();
-    let projects: Vec<_> = s.ov.d.projects.iter().map(|p| serde_json::json!({ "key": p.key, "name": p.name })).collect();
-    Data::from_json(&serde_json::json!({ "chats": chats, "projects": projects }))
+    let ago = |at: &str| s.ov.d.ago(at);
+    let hours = |at: &str| (!at.is_empty()).then(|| s.ov.d.hours(at));
+    let when = |at: &str| serde_json::json!({ "at": at, "ago": ago(at), "hours": hours(at) });
+    let project = |p: &crate::over::Project| {
+        let recent: Vec<_> = crate::over::home::digest_line(s, p).into_iter().map(|(said, target)| serde_json::json!({ "said": said, "open": address(&crate::over::target_route(&target)) })).collect();
+        serde_json::json!({
+            "key": p.key,
+            "name": p.name,
+            "needs": s.ov.needs_in(&p.key).unwrap_or_default(),
+            "working": crate::over::overview::working(s, p),
+            "active": (!p.last_active.is_empty()).then(|| when(&p.last_active)),
+            "shipped": s.ov.d.last_shipped(&p.key).map(|at| when(&at)),
+            "recent": recent,
+        })
+    };
+    let projects: Vec<_> = s.ov.d.projects.iter().map(project).collect();
+    let listed = crate::over::home::listed(s);
+    let (working, current) = (crate::over::home::working(s), crate::ui::connect::catalog_shown(s));
+    Data::from_json(&serde_json::json!({ "chats": chats, "projects": projects, "listed": listed, "working": working, "current": current }))
+}
+
+/// A page's address as `open` takes it.
+fn address(at: &Route) -> String {
+    at.url("x").trim_start_matches("x://").to_string()
+}
+
+/// `app.needs`: what waits on the person, whether that's known, and what to say about it.
+fn needs(s: &App) -> Data {
+    use feed::decisions::Own;
+    let state = match s.ov.own() {
+        Own::Heard => "known",
+        Own::Failed => "failed",
+        Own::Looking => "looking",
+    };
+    let list: Vec<_> = crate::over::home::moves(s).iter().map(|m| crate::over::home::about(s, m)).collect();
+    Data::from_json(&serde_json::json!({ "needs": { "state": state, "list": list, "nothing": crate::over::home::nothing(s), "notes": crate::over::home::said_beside(s), "problem": crate::over::home::trouble(s) } }))
 }
 
 pub fn poll(s: &mut App, at: f64, tx: &mut Tx) -> bool {
@@ -875,15 +1104,18 @@ pub fn poll(s: &mut App, at: f64, tx: &mut Tx) -> bool {
 fn answer(s: &mut App, from: Id, what: What, tx: &mut Tx) {
     let in_use = s.chats.active() == from;
     match what {
-        What::Open(at) => {
+        What::Open { at, tab } => {
             let Some(link) = crate::link::parse(&format!("{}://{at}", crate::link::SCHEME)) else {
                 eprintln!("agenthail: a plugin asked for a page there isn't: {at}");
                 return;
             };
             chat_pane::within(s, from, |s| {
-                if in_use {
+                let landing = crate::over::nav::facts(s).landing(&link);
+                if let (true, true, Some(at)) = (in_use, tab, &landing) {
+                    crate::ui::window::asked(s, |s| crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(at.clone())));
+                } else if in_use {
                     crate::ui::window::asked(s, |s| crate::link::follow(s, link, tx));
-                } else if let Some(at) = crate::over::nav::facts(s).landing(&link) {
+                } else if let Some(at) = landing {
                     // Another pane has been turned to since, so this one goes there alone.
                     crate::over::nav::go_here(s, at);
                 }
@@ -977,18 +1209,18 @@ pub fn get<'a>(s: &'a App, name: &str) -> Option<&'a Plugin> {
 /// A page drawn by a plugin in place of the app, unless it can't or draws nothing, when the app draws it again.
 pub fn instead(s: &App, cx: &mut Cx<App>, at: &Route, chrome: &rune_kit::KitTheme) -> Option<El> {
     let plugin = s.plugins.plugins.iter().find(|p| p.manifest.replaces.as_deref() == Some(at.kind()) && at.parts().is_empty())?;
-    let page = plugin.page(s, cx, s.chat().id).ok()??;
-    Some(framed(s, cx, plugin, page, chrome))
+    let page = plugin.page(s, cx, s.chat().id, chrome).ok()??;
+    Some(framed(s, cx, plugin, page, chrome, Some(at)))
 }
 
 /// A plugin's own page, or what's wrong with it.
 pub fn draw(s: &App, cx: &mut Cx<App>, plugin: &Plugin, chrome: &rune_kit::KitTheme) -> El {
-    let page = match plugin.page(s, cx, s.chat().id) {
+    let page = match plugin.page(s, cx, s.chat().id, chrome) {
         Ok(Some(page)) => page,
         Ok(None) => rune::el(),
         Err(why) => broken(plugin, &why, &cx.kit()),
     };
-    framed(s, cx, plugin, page, chrome)
+    framed(s, cx, plugin, page, chrome, None)
 }
 
 fn broken(plugin: &Plugin, why: &ScriptError, k: &rune_kit::Kit) -> El {
@@ -1003,7 +1235,7 @@ fn broken(plugin: &Plugin, why: &ScriptError, k: &rune_kit::Kit) -> El {
         .child(rune::text("It's tried again when its files change.").font(k.text(theme::BODY)).color(theme::ink2()))
 }
 
-fn framed(s: &App, cx: &mut Cx<App>, plugin: &Plugin, page: El, chrome: &rune_kit::KitTheme) -> El {
+fn framed(s: &App, cx: &mut Cx<App>, plugin: &Plugin, page: El, chrome: &rune_kit::KitTheme, instead_of: Option<&Route>) -> El {
     let (main_kit, pane) = (cx.kit(), s.chat().id);
     cx.with_kit(chrome, |cx| {
         let k = cx.kit();
@@ -1018,7 +1250,11 @@ fn framed(s: &App, cx: &mut Cx<App>, plugin: &Plugin, page: El, chrome: &rune_ki
                 crate::over::ui::keep_width(s, pane, HEIGHT, r[3]);
             })
             .child(page);
-        let page = Page::new(page).title(title).actions(crate::over::ui::needs_button(s, &k));
+        let page = match instead_of.and_then(|at| crate::kinds::of(at).toolbar(s, &k)) {
+            // What's above the page is still the app's.
+            Some((title, actions)) => Page::new(page).title(title).actions(actions),
+            None => Page::new(page).title(title).actions(crate::over::ui::needs_button(s, &k)),
+        };
         crate::over::ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, &main_kit)
     })
 }

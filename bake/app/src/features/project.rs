@@ -10,6 +10,10 @@ pub struct Project;
 pub const FEATURE: Feature = Feature { pages: &[&Project], commands: COMMANDS, ..Feature::NONE };
 
 const COMMANDS: &[Command] = &[
+    Command::new("addProject", "Add a project", |s, _| {
+        crate::over::projects::add(s);
+        true
+    }),
     Command::new("showDecisions", "Decisions for this project", |s, _| crate::over::open_decisions(s)).fixed_keys("shift+mod+e"),
     Command::new("togglePin", "Pin or unpin the current project", |s, _| {
         if let Some(key) = keys::current_project(s) {

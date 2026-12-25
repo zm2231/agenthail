@@ -42,6 +42,10 @@ impl Kind for Home {
         rune_kit::KitCx::with_kit(cx, d.chrome, |cx| crate::over::home::page(s, cx, &k))
     }
 
+    fn toolbar(&self, s: &App, k: &rune_kit::Kit) -> Option<(El, El)> {
+        Some(crate::over::home::toolbar(s, k))
+    }
+
     fn leave(&self, s: &mut App, _: &Route) {
         if let Some(at) = crate::quiet::stamp(s) {
             s.ov.looked_now = Some(at);

@@ -15,19 +15,58 @@ declare module "@agenthail/api" {
         lastActive: string;
     }
 
+    /** A moment, with how long ago it was: "now", "5m", "3h" or "2d". */
+    export interface When {
+        at: string;
+        ago: string;
+        hours: number;
+    }
+
     export interface Project {
         key: string;
         name: string;
+        /** How many things need the person. */
+        needs: number;
+        working: number;
+        active: When | null;
+        shipped: When | null;
+        /** Up to two things that happened since the person last looked at it, and the address of each. */
+        recent: readonly { said: string; open: string }[];
+    }
+
+    /** Something that waits on the person. `<need id={need.id} />` draws the app's own card for it, with its answers. */
+    export interface Need {
+        id: string;
+        title: string;
+        who: string;
+        project: string;
+        since: string;
+        ago: string;
     }
 
     /** What's true now. Read it while drawing: the page is drawn again whenever it changes. */
     export const app: {
         readonly chats: readonly Chat[];
         readonly projects: readonly Project[];
+        /** Whether the projects have been read yet. */
+        readonly listed: boolean;
+        /** How many chats are working, and whether that's how it is now rather than when last seen. */
+        readonly working: number;
+        readonly current: boolean;
+        readonly needs: {
+            readonly state: "looking" | "known" | "failed";
+            /** Most pressing first. */
+            readonly list: readonly Need[];
+            /** What to say when the list is empty. */
+            readonly nothing: string;
+            /** What other computers said, and what's wrong with this one's answer. */
+            readonly notes: readonly string[];
+            readonly problem: string | null;
+        };
     };
 
-    /** Opens a page by its address, as in its link: `session/<id>`, `project/<key>/work`, `chats`, `plugin/<name>`. Only works straight from a press or a command, not later or by itself. */
-    export function open(address: string): void;
+    /** Opens a page by its address, as in its link: `session/<id>`, `project/<key>/work`, `chats`, `plugin/<name>`. `tab` opens it in a tab of its own. Only works straight from a press or a command, not later or by itself. */
+    export function open(address: string, how?: { tab?: boolean }): void;
 
     /**
      * Sends a message to a chat, by its id. Needs `"can": ["send"]` in plugin.json, and only works straight from a press, a
@@ -38,6 +77,13 @@ declare module "@agenthail/api" {
 
     /** What's typed in this page's input with that name. Read it while drawing: the page is drawn again as a person types. */
     export function typed(name: string): string;
+
+    /** How tall `<measured name="…">` was when last laid out, or the page itself without a name. */
+    export function height(name: string): number | undefined;
+    export function height(): number;
+
+    /** Points at the text size the person chose. Any `size` is scaled already. */
+    export function scaled(points: number): number;
 
     /** Runs one of the app's commands by its id, such as `newSession`. Only works straight from a press or a command. */
     export function run(command: string): void;

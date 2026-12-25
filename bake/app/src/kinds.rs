@@ -103,6 +103,11 @@ pub trait Kind: Sync {
         self.project(s, at)
     }
 
+    /// What's above it: beside the tabs, and at the end. Kept when a plugin draws the page instead.
+    fn toolbar(&self, _: &App, _: &rune_kit::Kit) -> Option<(El, El)> {
+        None
+    }
+
     /// Its rows at the top of the sidebar.
     fn listed(&self, _: &App) -> Vec<Listed> {
         Vec::new()

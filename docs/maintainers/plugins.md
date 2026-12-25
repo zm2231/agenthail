@@ -29,6 +29,20 @@ its code returns is done together, or none of it if the code fails or a message 
 after an `await`, isn't done, and an `async` function can't ask for anything or be an `onSubmit`: it could still fail once a
 message had gone.
 
+## The app's own pieces
+
+These look and work as they do everywhere else in the app:
+
+| | |
+|---|---|
+| `<text type="page\|title\|strong\|body\|meta">` | A text style of the app's. Any `size` follows the text size a person chose; `scaled(n)` does the same for heights. |
+| `<button label icon onPress />` | |
+| `<icon name size color />`, `<avatar name />` | An unknown icon name says which there are. |
+| `<need id />` | The card for one of `app.needs.list`, with its answers. The plugin says where it goes; it can't read what's picked or answer. Once a page, and not in a `virtualList`'s row. |
+| `<measured name>…</measured>` | `height(name)` is how tall it was, for a page that shows only what fits. |
+
+`bake/plugins/home` is Home made of these. It draws the same page as the app's own, and the app's tests for Home run on both.
+
 ## Text boxes
 
 ```tsx
