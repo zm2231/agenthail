@@ -1115,6 +1115,12 @@ impl Client {
         }
     }
 
+    /// Whether the service takes both for the same one asking, about this chat: the same computer, token and terminal.
+    pub fn asks_as(&self, other: &Client, session: &str) -> bool {
+        let pin = |client: &Client| client.picks.as_ref().map_or_else(|| crate::holders::pins().get(session), |picks| picks.get(session).copied());
+        self.base == other.base && self.token == other.token && pin(self) == pin(other)
+    }
+
     pub fn action(&self, name: &str, payload: Value) -> std::result::Result<Value, RespondError> {
         self.action_keyed(name, payload, &request_key())
     }

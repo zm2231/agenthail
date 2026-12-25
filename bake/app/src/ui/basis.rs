@@ -207,12 +207,14 @@ fn composer(s: &App, request: &OpenRequest, session: &str, busy: bool, k: &Kit) 
     let on_view = s.asks.comment_views.get(&id).map(|v| v.name.clone());
     let typed = s.typed.get(&key).is_some_and(|t| !t.text.trim().is_empty());
     let (session_id, request_id) = (session.to_string(), request.id.clone());
-    let send: Option<super::waiting::Submit> = (!busy).then(|| {
+    // One that may be there already isn't sent again unasked, unless that can't post it twice.
+    let again = super::answers::unsettled(s, session, &request.id).filter(|_| !busy);
+    let send: Option<super::waiting::Submit> = (!busy && again != Some(false)).then(|| {
         let (session_id, request_id) = (session_id.clone(), request_id.clone());
         Box::new(move |s: &mut App, _: String| crate::over::inbox::comment(s, &session_id, &request_id)) as super::waiting::Submit
     });
-    let button = Button::new("Comment").variant(ButtonVariant::Neutral).build(k).key("basis-comment");
-    let button = if busy || !typed { button.opacity(0.5) } else { button.on_press(move |s: &mut App| crate::over::inbox::comment(s, &session_id, &request_id)) };
+    let button = Button::new(if again.is_some() { "Send again" } else { "Comment" }).variant(ButtonVariant::Neutral).build(k).key("basis-comment");
+    let button = if busy || !typed { button.opacity(0.5) } else { button.on_press(move |s: &mut App| crate::over::inbox::comment_again(s, &session_id, &request_id)) };
     let mut c = col().w_full().gap(6.0).child(note("Comment on a part above, or write a general comment. An open comment holds the decision until the asker revises it. To dismiss it, write the reason here first.".into(), k));
     if let Some(q) = quote {
         let clear = id.clone();
@@ -223,6 +225,8 @@ fn composer(s: &App, request: &OpenRequest, session: &str, busy: bool, k: &Kit) 
     if let Some(v) = on_view {
         c = c.child(note(format!("On the view {v}"), k));
     }
+    let told = again.map(|once| if once { "This comment was sent, not confirmed. Sending it again can't post it twice." } else { "This comment was sent, not confirmed, so it may be there already. Sending it again can post it twice." });
+    c = c.children(told.map(|t| note(t.into(), k).key("basis-comment-unsettled")));
     c.child(row().w_full().gap(8.0).items_center().child(col().grow(1.0).min_w(0.0).child(super::waiting::own_words(s, key, "Comment, or the reason you dismiss it", send, k))).child(button))
 }
 

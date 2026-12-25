@@ -141,17 +141,33 @@ fn drop_words(s: &mut App, asked: &str) {
     s.typed.retain(|key, _| asked_of(key) != asked);
     s.asks.quotes.remove(asked);
     s.asks.comment_views.remove(asked);
+    s.asks.unsettled.retain(|u| asked_of(&u.words.key) != asked);
     super::waiting::forget_picks(s, asked);
 }
 
 /// The chat was removed, and what was typed for its questions with it.
 pub(crate) fn forget_chat(s: &mut App, chat: &str) {
     let secret = s.secrets.typed.keys().map(|key| asked_of(key).to_string());
-    let all: Vec<String> = with_words(s).into_iter().chain(secret).filter(|asked| asked.split_once('|').is_some_and(|(of, _)| of == chat)).collect();
+    let sent = s.asks.unsettled.iter().map(|u| asked_of(&u.words.key).to_string());
+    let all: Vec<String> = with_words(s).into_iter().chain(secret).chain(sent).filter(|asked| asked.split_once('|').is_some_and(|(of, _)| of == chat)).collect();
     for asked in &all {
         drop_words(s, asked);
         forget(s, asked);
     }
+}
+
+/// What the comment in the box `old` is about, where the one it's joined with in `new` is about something else: a comment
+/// quotes one part and is on one view, so the words have to say it.
+fn joined_about(s: &mut App, old: &str, new: &str) -> Option<String> {
+    let (was, now) = (super::answers::comment_box(s, asked_of(old)), super::answers::comment_box(s, asked_of(new)));
+    if was.key != old || (&was.quote, &was.view) == (&now.quote, &now.view) {
+        return None;
+    }
+    s.asks.quotes.remove(asked_of(old));
+    s.asks.comment_views.remove(asked_of(old));
+    let view = was.view.map(|v| format!("{} v{}", v.name, v.version));
+    let about: Vec<String> = was.quote.map(|q| format!("“{q}”")).into_iter().chain(view).collect();
+    (!about.is_empty()).then(|| format!("On {}: ", about.join(", ")))
 }
 
 /// A chat has a new id. Words in the same box under both ids are put together.
@@ -161,7 +177,9 @@ pub(crate) fn rekey(s: &mut App, moved: &dyn Fn(&str) -> Option<String>) {
     }
     for (old, new) in moving(&s.typed, moved) {
         let Some(was) = s.typed.remove(&old) else { continue };
-        let both = s.typed.get(&new).map(|now| now.text.trim()).filter(|now| !now.is_empty() && *now != was.text.trim() && !was.text.trim().is_empty()).map(|now| format!("{}\n{now}", was.text.trim()));
+        let there = s.typed.get(&new).map(|now| now.text.trim().to_string()).filter(|now| !now.is_empty() && !was.text.trim().is_empty());
+        let about = there.as_ref().and_then(|_| joined_about(s, &old, &new));
+        let both = there.filter(|now| *now != was.text.trim() || about.is_some()).map(|now| format!("{}{}\n{now}", about.unwrap_or_default(), was.text.trim()));
         match both {
             Some(both) => _ = s.typed.insert(new, rune::TextEdit::new(both)),
             None if was.text.trim().is_empty() => _ = s.typed.entry(new).or_insert(was),

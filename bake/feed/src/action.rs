@@ -151,7 +151,9 @@ impl Client {
         self.action("dismiss-decision", payload).and_then(crate::catalog::confirmed).map(drop)
     }
 
-    pub fn comment_decision(&self, session: &str, request: &str, text: &str, quote: &str, view: Option<&crate::basis::ViewPin>) -> Outcome<()> {
+    /// The same comment with the same `key` isn't posted twice: the service answers with what became of it. It knows a key by
+    /// who asks and by all that's in the request.
+    pub fn comment_decision(&self, session: &str, request: &str, text: &str, quote: &str, view: Option<&crate::basis::ViewPin>, key: &str) -> Outcome<()> {
         let mut payload = json!({"sessionId": session, "requestId": request, "message": text.trim()});
         if !quote.trim().is_empty() {
             payload["quote"] = json!(quote.trim());
@@ -159,7 +161,7 @@ impl Client {
         if let Some(view) = view {
             payload["view"] = json!(view);
         }
-        self.action("decision-comment", payload).and_then(crate::catalog::confirmed).map(drop)
+        self.action_keyed("decision-comment", payload, key).and_then(crate::catalog::confirmed).map(drop)
     }
 
     pub fn limit_resume(&self, session: &str) -> Outcome<()> {
@@ -311,7 +313,7 @@ mod tests {
             (Box::new(|c| c.dismiss_decision(Dismiss::Stopped { session: "s1" })), json!({"action": "dismiss-decision", "sessionId": "s1"})),
             (Box::new(|c| c.dismiss_decision(Dismiss::Request { session: "s1", request: "ask-1" })), json!({"action": "dismiss-decision", "sessionId": "s1", "requestId": "ask-1"})),
             (Box::new(|c| c.dismiss_decision_because(Dismiss::Request { session: "s1", request: "ask-1" }, " not now ")), json!({"action": "dismiss-decision", "sessionId": "s1", "requestId": "ask-1", "message": "not now"})),
-            (Box::new(|c| c.comment_decision("s1", "ask-1", "why?", "12 unreadable", Some(&crate::basis::ViewPin { session_id: "s1".into(), name: "method".into(), version: 3 }))), json!({"action": "decision-comment", "sessionId": "s1", "requestId": "ask-1", "message": "why?", "quote": "12 unreadable", "view": {"sessionId": "s1", "name": "method", "version": 3}})),
+            (Box::new(|c| c.comment_decision("s1", "ask-1", "why?", "12 unreadable", Some(&crate::basis::ViewPin { session_id: "s1".into(), name: "method".into(), version: 3 }), "k-1")), json!({"action": "decision-comment", "sessionId": "s1", "requestId": "ask-1", "message": "why?", "quote": "12 unreadable", "view": {"sessionId": "s1", "name": "method", "version": 3}})),
             (Box::new(|c| c.dismiss_decision(Dismiss::Parked { work_item: "w-1", host: "" })), json!({"action": "dismiss-decision", "workItem": "w-1", "host": ""})),
             (Box::new(|c| c.limit_resume("s1")), json!({"action": "limit-resume", "sessionId": "s1"})),
             (Box::new(|c| c.limit_switch("s1", None)), json!({"action": "limit-switch", "sessionId": "s1"})),

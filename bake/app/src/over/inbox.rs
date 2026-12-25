@@ -318,6 +318,12 @@ pub fn read_for_test(s: &mut crate::App, started: Instant, decisions: Vec<Decisi
 }
 
 #[cfg(test)]
+pub fn host_read_for_test(s: &mut crate::App, started: Instant, host: &str, decisions: Vec<Decision>) {
+    let page = feed::decisions::Page { decisions, ..Default::default() };
+    let _ = s.ov.inbox.tx.send(Done::Inbox(started, feed::decisions::Read::Part(feed::decisions::Part::of(host, host, "own", Ok(page)))));
+}
+
+#[cfg(test)]
 pub fn acted_for_test(s: &mut crate::App, d: &Decision, outcome: &str, (done, gone): (&[String], &[String]), result: Result<(), (RespondError, &str)>) {
     let hold = |request: &str| request_hold(&d.session_id, request);
     let kept: HashSet<String> = d.requests.iter().filter(|r| !done.contains(&r.id) && !gone.contains(&r.id)).map(|r| hold(&r.id)).collect();
@@ -469,6 +475,11 @@ fn drain_done(s: &mut crate::App) -> bool {
                     }
                     _ => {}
                 }
+                // Whether a comment was posted isn't known when its key was another's.
+                if let Err((e, _)) = &mut result {
+                    e.maybe_delivered |= outcome == COMMENTED && e.code == answers::KEY_TAKEN;
+                }
+                let error = result.as_ref().err().map(|(e, _)| e.clone());
                 // What was done, and what was closed before it got there: neither is open, but only what was done took its words.
                 let mut over = done.clone();
                 over.extend(closed.iter().filter(|_| !retired).cloned());
@@ -568,10 +579,13 @@ fn drain_done(s: &mut crate::App) -> bool {
                 if partly {
                     settle_part(s, &acted_id, &over, &done);
                 }
-                // Words go with what was taken, or may have been.
+                if outcome == COMMENTED {
+                    words.iter().for_each(|w| answers::commented(s, w, error.as_ref()));
+                }
+                // Words go with what was taken, or may have been. A comment that may have been stays in its box, to ask about.
                 let went = |w: &&answers::Words| {
                     let of = |holds: &[String]| holds.iter().filter_map(|hold| hold.split_once('|')).any(|(chat, request)| answers::key(s, chat, request) == answers::asked_of(&w.key));
-                    !of(&closed) && (settled || unsure && of(&ended) || of(&done))
+                    !of(&closed) && (settled || unsure && outcome != COMMENTED && of(&ended) || of(&done))
                 };
                 let went: Vec<answers::Words> = words.iter().filter(went).cloned().collect();
                 answers::took(s, &went);
@@ -782,6 +796,90 @@ fn still_offered(s: &crate::App, part: &mut feed::decisions::Part, started: Inst
     chats
 }
 
+/// Takes what's on its way, and what isn't confirmed, along to another computer: no answer to it comes there.
+pub fn carry(s: &mut crate::App, next: &mut crate::App, moved: Option<&feed::moved::Move>) {
+    let id = |id: &str| moved.map_or_else(|| id.to_string(), |m| m.id(id));
+    let host = |host: &str| moved.map_or_else(|| host.to_string(), |m| m.host(host, ""));
+    let named = |key: &str| key.split_once('|').map_or_else(|| key.to_string(), |(chat, request)| request_hold(&id(chat), request));
+    let there = |d: &Decision| {
+        let mut d = d.clone();
+        (d.session_id, d.project_id, d.host) = (id(&d.session_id), id(&d.project_id), host(&d.host));
+        for c in &mut d.covers {
+            (c.session_id, c.project_id, c.host) = (id(&c.session_id), id(&c.project_id), host(&c.host));
+        }
+        d
+    };
+    let title = |d: &Decision| crate::over::decision_card::title_was(&s.ov.d, d);
+    let all: Vec<Decision> = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).cloned().collect();
+    let mut tells = Vec::new();
+    next.ov.inbox.telling = std::mem::take(&mut s.ov.inbox.telling);
+    next.ov.inbox.telling.iter_mut().for_each(|t| t.about(&id));
+
+    // What was already unsure stays so, with what its card says. Before the list there is read, only the holds tell.
+    let there_of = |was: &str| all.iter().find(|d| d.id() == was).map_or_else(|| was.to_string(), |d| there(d).id());
+    let held = |hold: &str| match hold.split('|').collect::<Vec<_>>().as_slice() {
+        [kind @ ("parked" | "review"), of, rest @ ..] => [&[*kind, &host(of)], rest].concat().join("|"),
+        ["state", chat, rest @ ..] => [&["state", &id(chat)], rest].concat().join("|"),
+        _ => named(hold),
+    };
+    for hold in &s.ov.inbox.unconfirmed {
+        let now = held(hold);
+        if let Some(said) = s.answer_status.get(hold) {
+            answers::failed(next, std::slice::from_ref(&now), said);
+        }
+        if is_request_hold(hold) {
+            answers::unknown(next, &now, s.ov.inbox.held_at(hold));
+        }
+        next.ov.inbox.hold(now);
+    }
+    for (was, (hold, note)) in s.ov.inbox.notes.iter().filter(|(was, (hold, _))| s.ov.inbox.unconfirmed.contains(hold) || s.ov.inbox.reply_unknown.contains(*was)) {
+        next.ov.inbox.notes.insert(there_of(was), (held(hold), note.clone()));
+    }
+    for (was, (d, title, words)) in std::mem::take(&mut s.ov.inbox.words) {
+        next.ov.inbox.words.insert(there_of(&was), (there(&d), title, words));
+    }
+    let own = s.answering.take().map(|a| (None, a));
+    let going: Vec<(Option<String>, answers::Attempt)> = own.into_iter().chain(s.ov.inbox.going.drain().map(|(id, a)| (Some(id), a))).collect();
+    for (of, a) in going {
+        let d = all.iter().find(|d| match &of {
+            Some(of) => d.id() == *of,
+            None => a.keys.iter().any(|key| d.holds(key)),
+        });
+        let said = format!("{}: {}", if a.comment { "Comment sent, not confirmed" } else { answers::NOT_CONFIRMED }, feed::moved::NO_ANSWER_CAME);
+        let keys: Vec<String> = a.keys.iter().map(|key| named(key)).collect();
+        let mut holds = keys.clone();
+        if let Some((d, now)) = d.map(|d| (d, there(d))) {
+            if keys.is_empty() {
+                holds = if d.is_review() { vec![now.hold_key()] } else { now.open_dismissals(&HashSet::new()).iter().map(|t| now.hold_of(t)).collect() };
+            }
+            next.ov.inbox.notes.insert(now.id(), (holds.first().cloned().unwrap_or_else(|| now.hold_key()), said.clone()));
+        }
+        for key in keys.iter().filter(|_| !a.comment) {
+            answers::unknown(next, key, a.since);
+        }
+        holds.into_iter().for_each(|hold| next.ov.inbox.hold(hold));
+        if !a.comment {
+            answers::failed(next, &keys, &said);
+        }
+        let chat = a.keys.first().and_then(|key| key.split_once('|')).map(|(chat, _)| chat.to_string());
+        let name = chat.as_ref().and_then(|chat| crate::session(s, chat)).map(|x| x.title()).or_else(|| d.map(title)).unwrap_or_else(|| "A chat".into());
+        tells.push((d.map(|d| there(d).id()).into_iter().chain(chat.map(|chat| id(&chat))).collect(), name, said));
+    }
+    // Replies: the words of all, and which may have got there.
+    next.ov.inbox.reply_unknown = s.ov.inbox.reply_unknown.iter().map(|was| there_of(was)).collect();
+    next.ov.inbox.replies = std::mem::take(&mut s.ov.inbox.replies).into_iter().map(|(was, words)| (there_of(&was), words)).collect();
+    for d in all.iter().filter(|d| s.ov.inbox.replying.contains(&d.id())) {
+        let now = there(d);
+        let said = format!("Sent to {}, not confirmed: {} Send as new sends it as a new message.", title_of(s, d), feed::moved::NO_ANSWER_CAME);
+        next.ov.inbox.reply_unknown.insert(now.id());
+        next.ov.inbox.notes.insert(now.id(), (now.hold_key(), said.clone()));
+        tells.push((vec![now.id(), now.session_id.clone()], title(d), said));
+    }
+    for (about, title, said) in tells {
+        answers::tell(next, about, title, &said);
+    }
+}
+
 pub fn brief_line(project: &str) -> String {
     format!("brief:{project}")
 }
@@ -944,7 +1042,15 @@ fn reason_for<'a>(reasons: &'a HashMap<String, String>, target: &feed::action::D
     }
 }
 
+/// Sends what's in the question's comment box, unless it may be there already and could be posted twice.
 pub fn comment(s: &mut crate::App, session: &str, request: &str) {
+    if answers::unsettled(s, session, request) != Some(false) {
+        comment_again(s, session, request);
+    }
+}
+
+/// As `comment`, for a person who was told so.
+pub fn comment_again(s: &mut crate::App, session: &str, request: &str) {
     let Some(d) = dismissed(s, session, Some(request)).cloned() else { return };
     let words = answers::comment_box(s, &answers::key(s, &d.session_id, request));
     let text = words.text.clone();
@@ -954,9 +1060,11 @@ pub fn comment(s: &mut crate::App, session: &str, request: &str) {
     }
     let (quote, view) = (words.quote.clone().unwrap_or_default(), words.view.clone());
     let (asked, request) = (request, request.to_string());
+    let free = !s.ov.inbox.acting.contains(&d.id()) && !answers::busy(s, &d.session_id, asked);
+    let key = s.hosts.client().cloned().filter(|_| free).map(|client| answers::commenting(s, &d.session_id, asked, &client)).unwrap_or_default();
     let sent = answers::Attempt { comment: true, words: vec![words], ..Default::default() };
     act(s, &d, COMMENTED, &[asked], Vec::new(), sent, move |client, d| {
-        client.comment_decision(&d.session_id, &request, &text, &quote, view.as_ref()).map_err(|e| (e, request_hold(&d.session_id, &request)))?;
+        client.comment_decision(&d.session_id, &request, &text, &quote, view.as_ref(), &key).map_err(|e| (e, request_hold(&d.session_id, &request)))?;
         Ok(None)
     });
 }

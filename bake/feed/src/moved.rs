@@ -3,6 +3,8 @@ use serde_json::{Map, Value};
 const SEPARATOR: &str = "::";
 const THIS_COMPUTER: &str = "local";
 pub const UNCONFIRMED: &str = "Not confirmed: the phone changed computers before an answer came.";
+/// Why, for what says itself that it isn't confirmed.
+pub const NO_ANSWER_CAME: &str = "the phone changed computers before an answer came.";
 
 #[derive(Clone, Copy, Debug)]
 pub struct Move<'a> {

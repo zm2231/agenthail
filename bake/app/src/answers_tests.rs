@@ -16,6 +16,8 @@ enum Reply {
     Refused,
     /// It may have got there.
     Lost,
+    /// The computer it goes to can't be reached.
+    Away,
 }
 
 /// A server that has questions, answers as it's told to, and can be made to hold what it's asked.
@@ -28,14 +30,21 @@ struct Server {
     holds: Arc<AtomicBool>,
     /// Questions it refuses anything for.
     refuses: Arc<Mutex<Vec<String>>>,
+    base: String,
+    /// Does what it's asked, and doesn't say so yet.
+    silent: Arc<AtomicBool>,
+    /// The comments it posted, and what it has of each key: who asked, for what, and whether it knows how that ended.
+    posted: Arc<Mutex<Vec<serde_json::Value>>>,
+    keys: Arc<Mutex<std::collections::HashMap<(String, String), (serde_json::Value, bool)>>>,
 }
 
 impl Server {
     fn new(open: Vec<serde_json::Value>) -> Server {
         use std::io::{BufRead, BufReader, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let client = feed::catalog::Client::new(&format!("http://{}", listener.local_addr().unwrap()), "t");
-        let server = Server { client, open: Arc::new(Mutex::new(open)), sent: Arc::default(), reply: Arc::new(Mutex::new(Reply::Ok)), holds: Arc::default(), refuses: Arc::default() };
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let client = feed::catalog::Client::new(&base, "t");
+        let server = Server { client, base, silent: Arc::default(), posted: Arc::default(), keys: Arc::default(), open: Arc::new(Mutex::new(open)), sent: Arc::default(), reply: Arc::new(Mutex::new(Reply::Ok)), holds: Arc::default(), refuses: Arc::default() };
         let theirs = server.clone();
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
@@ -46,6 +55,7 @@ impl Server {
                     let _ = reader.read_line(&mut line);
                     let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
                     let mut length = 0usize;
+                    let (mut key, mut who) = (String::new(), String::new());
                     loop {
                         let mut header = String::new();
                         if reader.read_line(&mut header).unwrap_or(0) < 3 {
@@ -53,6 +63,13 @@ impl Server {
                         }
                         if let Some((_, n)) = header.trim_end().split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("content-length")) {
                             length = n.trim().parse().unwrap_or(0);
+                        }
+                        if let Some((name, value)) = header.trim_end().split_once(':') {
+                            match name.to_ascii_lowercase().as_str() {
+                                "idempotency-key" => key = value.trim().into(),
+                                "authorization" => who = value.trim().into(),
+                                _ => {}
+                            }
                         }
                     }
                     let mut body = vec![0; length];
@@ -64,13 +81,34 @@ impl Server {
                     while server.holds.load(Ordering::SeqCst) {
                         std::thread::sleep(Duration::from_millis(2));
                     }
-                    let (status, reply) = server.answer(&path, &body, acts);
+                    let (status, reply) = server.posts(&body, acts, (who, key)).unwrap_or_else(|| server.answer(&path, &body, acts));
+                    while acts && server.silent.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(2));
+                    }
                     let reply = reply.to_string();
                     let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
                 });
             }
         });
         server
+    }
+
+    /// A comment, posted once for each key, as internal/daemon/action_idempotency.go does.
+    fn posts(&self, body: &[u8], acts: bool, key: (String, String)) -> Option<(u16, serde_json::Value)> {
+        let action: serde_json::Value = serde_json::from_slice(body).ok().filter(|a: &serde_json::Value| acts && a["action"] == "decision-comment")?;
+        let reply = *self.reply.lock().unwrap();
+        let mut keys = self.keys.lock().unwrap();
+        match keys.get(&key) {
+            Some((was, _)) if *was != action => return Some((409, json!({"error": {"code": "action_idempotency_mismatch", "message": "used already"}}))),
+            Some((_, false)) => return Some((409, json!({"error": {"code": "action_outcome_unknown", "message": "it was interrupted"}}))),
+            Some(_) if reply == Reply::Ok => return Some((200, json!({"ok": true}))),
+            None if matches!(reply, Reply::Ok | Reply::Lost) => {
+                self.posted.lock().unwrap().push(action.clone());
+                keys.insert(key, (action, true));
+            }
+            _ => {}
+        }
+        None
     }
 
     fn answer(&self, path: &str, body: &[u8], acts: bool) -> (u16, serde_json::Value) {
@@ -88,6 +126,7 @@ impl Server {
                     (200, json!({"ok": true}))
                 }
                 Reply::Refused => (400, json!({"error": {"code": "invalid_request", "message": "pick another"}})),
+                Reply::Away => (503, json!({"error": {"code": "host_unreachable", "message": "it is unreachable"}})),
                 Reply::Lost => (504, json!({"error": {"code": "timeout", "message": "no reply yet"}})),
             };
         }
@@ -1079,7 +1118,8 @@ fn a_box_keeps_what_was_typed_after_it_was_sent_with_its_quote_and_view() {
         });
         done(&mut rt);
         let s = &rt.state;
-        assert_eq!([s.typed.contains_key(&comment), s.asks.quotes.contains_key("a|ask-1"), s.asks.comment_views.contains_key("a|ask-1")], [!went; 3]);
+        // One that may have got there stays, to ask about.
+        assert_eq!([s.typed.contains_key(&comment), s.asks.quotes.contains_key("a|ask-1"), s.asks.comment_views.contains_key("a|ask-1")], [reply != Reply::Ok; 3]);
     }
 }
 
@@ -1208,6 +1248,7 @@ fn a_failure_with_no_question_is_told_of_too() {
 fn as_decisions(mut row: serde_json::Value) -> serde_json::Value {
     for (n, r) in row["requests"].as_array_mut().unwrap().iter_mut().enumerate() {
         r["kind"] = json!("ask");
+        r["tool"] = json!("");
         r["ask"] = json!({"decision": {"ledgerKey": "project:p1", "questionId": format!("Q{n}"), "revision": 1, "current": true}});
     }
     row
@@ -1361,6 +1402,308 @@ fn words_follow_their_chat_to_a_new_id_and_two_boxes_become_one() {
     done(&mut rt);
     assert_eq!(said(&rt, "a2|ask-1|0"), None, "what was sent under the old id goes from the new one");
     assert_eq!(rt.state.typed.len(), 2);
+}
+
+/// Lets what isn't confirmed be settled by a read that still lists it.
+fn freed(rt: &mut Runtime<App>, rows: Vec<serde_json::Value>) {
+    answers::AHEAD.set(answers::AHEAD.get() + Duration::from_secs(20));
+    let rows = rows.into_iter().map(|row| serde_json::from_value(row).unwrap()).collect();
+    rt.update(|s, _| crate::over::inbox::read_for_test(s, answers::now(), rows));
+    rt.frame(DT);
+}
+
+fn comments(rt: &mut Runtime<App>, chat: &str) {
+    rt.update(|s, _| crate::over::inbox::comment(s, chat, "ask-1"));
+}
+
+/// What the button says and what's beside it.
+fn button(rt: &Runtime<App>) -> (bool, Option<String>) {
+    let says = |t: &str| rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some(t));
+    let line = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).find(|t| t.starts_with("This comment was sent"));
+    (says("Send again"), line.map(|t| t.to_string()))
+}
+
+#[test]
+fn an_unconfirmed_comment_sent_again_is_posted_once() {
+    if !isolated("answers::an_unconfirmed_comment_sent_again_is_posted_once") {
+        return;
+    }
+    let row = || as_decisions(listed("a", &["ask-1"]));
+    let comment = crate::over::inbox::comment_key("a|ask-1");
+    for change in ["nothing", "the text", "the quote"] {
+        let dir = Dir::new("answers-comment-again");
+        let (mut rt, server) = opened(&dir, &["a"], vec![row()]);
+        let (x, y) = rt.find("question-line").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        calm(&mut rt);
+        rt.update(|s, _| {
+            s.typed.insert(comment.clone(), rune::TextEdit::new("Why?"));
+            s.asks.quotes.insert("a|ask-1".into(), "a part".into());
+        });
+        *server.reply.lock().unwrap() = Reply::Lost;
+        comments(&mut rt, "a");
+        done(&mut rt);
+        assert_eq!((server.posted.lock().unwrap().len(), answers::comment_box(&rt.state, "a|ask-1").text.as_str()), (1, "Why?"), "it got there, and nobody knows");
+        *server.reply.lock().unwrap() = Reply::Ok;
+        freed(&mut rt, vec![row()]);
+        calm(&mut rt);
+        assert_eq!(button(&rt), (true, Some("This comment was sent, not confirmed. Sending it again can't post it twice.".into())));
+        rt.update(|s, _| match change {
+            "the text" => _ = s.typed.insert(comment.clone(), rune::TextEdit::new("Why not?")),
+            "the quote" => _ = s.asks.quotes.insert("a|ask-1".into(), "another".into()),
+            _ => {}
+        });
+        calm(&mut rt);
+        assert_eq!(button(&rt).0, change == "nothing", "{change} changed");
+        comments(&mut rt, "a");
+        done(&mut rt);
+        assert_eq!(server.sent(), 2);
+        assert_eq!(server.posted.lock().unwrap().len(), if change == "nothing" { 1 } else { 2 }, "{change} changed");
+        assert_eq!(answers::comment_box(&rt.state, "a|ask-1"), answers::Words::new(comment.clone(), ""), "it's known to be there");
+        // The same words later are another comment.
+        rt.update(|s, _| {
+            s.typed.insert(comment.clone(), rune::TextEdit::new("Why?"));
+            s.asks.quotes.insert("a|ask-1".into(), if change == "the quote" { "another" } else { "a part" }.into());
+        });
+        if change == "nothing" {
+            comments(&mut rt, "a");
+            done(&mut rt);
+            assert_eq!(server.posted.lock().unwrap().len(), 2);
+        }
+    }
+}
+
+#[test]
+fn a_comment_that_could_be_posted_twice_goes_only_with_send_again() {
+    if !isolated("answers::a_comment_that_could_be_posted_twice_goes_only_with_send_again") {
+        return;
+    }
+    for why in ["another caller", "a new id", "a month later", "the service lost it", "the key was another's", "out of reach"] {
+        let dir = Dir::new("answers-comment-twice");
+        let row = |chat: &str| as_decisions(listed(chat, &["ask-1"]));
+        let (mut rt, server) = opened(&dir, &["a"], vec![row("a")]);
+        let (x, y) = rt.find("question-line").unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        calm(&mut rt);
+        rt.update(|s, _| _ = s.typed.insert(crate::over::inbox::comment_key("a|ask-1"), rune::TextEdit::new("Why?")));
+        *server.reply.lock().unwrap() = Reply::Lost;
+        comments(&mut rt, "a");
+        done(&mut rt);
+        freed(&mut rt, vec![row("a")]);
+        *server.reply.lock().unwrap() = Reply::Ok;
+        let mut chat = "a";
+        match why {
+            "another caller" => rt.update(|s, _| s.hosts.connected(feed::catalog::Client::new(&server.base, "another"))),
+            "a new id" => {
+                chat = "a2";
+                server.open.lock().unwrap()[0]["sessionId"] = json!("a2");
+                rt.update(|s, _| {
+                    s.sessions = vec![session("a2", 0, json!({"attention": {"kind": "question", "reason": "Which region?"}}))].into();
+                    crate::follow_rekeys(s, [("a".into(), "a2".into())]);
+                });
+            }
+            "a month later" => answers::AHEAD.set(Duration::from_secs(31 * 24 * 3600)),
+            "the service lost it" | "the key was another's" => {
+                let lost = why == "the service lost it";
+                server.keys.lock().unwrap().values_mut().for_each(|(was, known)| if lost { *known = false } else { *was = json!("something else") });
+                comments(&mut rt, "a");
+                done(&mut rt);
+                assert_eq!((server.sent(), server.posted.lock().unwrap().len()), (2, 1));
+            }
+            _ => {
+                // Not reaching it this time says nothing of the time before.
+                *server.reply.lock().unwrap() = Reply::Away;
+                comments(&mut rt, "a");
+                done(&mut rt);
+                assert_eq!(server.sent(), 2);
+                assert_eq!(answers::unsettled(&rt.state, "a", "ask-1"), Some(true));
+                continue;
+            }
+        }
+        freed(&mut rt, vec![row(chat)]);
+        let before = server.sent();
+        calm(&mut rt);
+        let (again, line) = button(&rt);
+        assert!(again && line.is_some_and(|l| l.contains("may be there already")), "{why}: it says so");
+        comments(&mut rt, chat);
+        a_moment(&mut rt);
+        assert!(!answers::sending(&rt.state, chat, "ask-1") && server.sent() == before, "{why}: Return doesn't send it");
+        // Refused, that says nothing of the first one.
+        *server.reply.lock().unwrap() = Reply::Refused;
+        rt.update(|s, _| crate::over::inbox::comment_again(s, chat, "ask-1"));
+        done(&mut rt);
+        assert_eq!(answers::unsettled(&rt.state, chat, "ask-1"), Some(false), "{why}");
+        *server.reply.lock().unwrap() = Reply::Ok;
+        let before = server.sent();
+        rt.update(|s, _| crate::over::inbox::comment_again(s, chat, "ask-1"));
+        done(&mut rt);
+        assert_eq!((server.sent(), server.posted.lock().unwrap().len()), (before + 1, 2), "{why}: a person who was told can");
+        assert_eq!(answers::comment_box(&rt.state, &format!("{chat}|ask-1")).text, "", "{why}");
+    }
+    answers::AHEAD.set(Duration::ZERO);
+}
+
+#[test]
+fn whats_on_its_way_isnt_confirmed_after_changing_computers() {
+    if !isolated("answers::whats_on_its_way_isnt_confirmed_after_changing_computers") {
+        return;
+    }
+    let computer = |id: &str| serde_json::from_value(json!({"hostID": id, "hostName": id, "endpoint": "http://127.0.0.1:1", "token": "made-up"})).unwrap();
+    let parked = json!({"key": "parked:work-a", "kind": "parked", "group": "waiting", "sessionId": "a", "projectId": "p1", "workItem": "work-a", "workTitle": "Finish the report", "reason": "Waiting on you", "since": "2026-11-27T08:58:00Z", "requests": []});
+    let review = json!({"key": "review:p1:W1", "kind": "review", "group": "review", "sessionId": "a", "projectId": "p1", "ledgerKey": "p1", "workItem": "W1", "workTitle": "Finish the report", "reason": "Ready to check", "since": "2026-11-27T08:58:00Z", "submit": 1, "requests": []});
+    let asks = as_decisions(listed("a", &["ask-1"]));
+    let mine = || Response::picks(Vec::new(), [("Which region?".to_string(), "the north".to_string())].into());
+    for what in ["its own card", "the decision", "a comment", "a dismissal", "parked", "a verdict", "a reply"] {
+        for back in [false, true] {
+            feed::computers::open(vec![computer("desk"), computer("attic")], Some("desk"));
+            let row = match what {
+                "parked" | "a reply" => &parked,
+                "a verdict" => &review,
+                _ => &asks,
+            };
+            let dir = Dir::new("answers-on-its-way");
+            let mut rt = runtime(app(vec![session("a", 0, json!({"capabilities": {"send": true}}))], &dir), (1440.0, 900.0));
+            let server = Server::new(vec![row.clone()]);
+            rt.update(|s, _| {
+                s.pair.at = Some("desk".into());
+                s.hosts.connected(server.client.clone());
+                crate::over::inbox::refresh(s.hosts.client().unwrap(), &s.ov.inbox);
+                crate::fetch_requests(s, "a");
+            });
+            until(&mut rt, |s| decision(s, "a").is_some() && s.requests.contains_key("a"));
+            let d = decision(&rt.state, "a").unwrap();
+            let (words, comment) = ("a|ask-1|0".to_string(), crate::over::inbox::comment_key("a|ask-1"));
+            server.holds.store(true, Ordering::SeqCst);
+            rt.update(|s, _| {
+                s.typed.insert(words, rune::TextEdit::new("the north"));
+                s.typed.insert(comment, rune::TextEdit::new("Why?"));
+                match what {
+                    "its own card" => crate::answer_request(s, "a", "ask-1", mine()),
+                    "the decision" => crate::over::inbox::answer(s, &d, "ask-1", mine()),
+                    "a comment" => crate::over::inbox::comment(s, "a", "ask-1"),
+                    "a verdict" => crate::over::inbox::review(s, &d, feed::review::Verdict::Approve, ""),
+                    "a reply" => {
+                        s.ov.inbox.replies.insert(d.id(), rune::TextEdit::new("Carry on"));
+                        crate::over::inbox::reply(s, &d);
+                    }
+                    _ => crate::over::inbox::not_now(s, &d),
+                }
+            });
+            until(&mut rt, |_| server.sent() == 1);
+            rt.update(|s, _| crate::pairing::switch::to(s, "attic"));
+            let (mut chat, mut host) = ("desk::a", "desk");
+            if back {
+                // Before anything is read there.
+                rt.update(|s, _| crate::pairing::switch::to(s, "desk"));
+                (chat, host) = ("a", "");
+            }
+            let question = matches!(what, "its own card" | "the decision" | "a comment" | "a dismissal");
+            assert!(rt.state.ov.inbox.acting.is_empty() && rt.state.answering.is_none(), "{what}");
+            assert_eq!(answers::unsure(&rt.state, chat, "ask-1"), question, "{what}, back {back}");
+            if question {
+                assert_eq!((rt.state.typed[&format!("{chat}|ask-1|0")].text.as_str(), answers::comment_box(&rt.state, &format!("{chat}|ask-1")).text.as_str()), ("the north", "Why?"), "{what}: the words stay");
+            }
+            // Told once, wherever a person is.
+            rt.update(|s, _| s.clock += 1.0);
+            rt.update(|s, _| while answers::poll(s) {});
+            let told = rt.state.ov.notice.clone().unwrap_or_default();
+            assert_eq!(told.matches("changed computers before an answer came").count(), 1, "{what}, back {back}: {told}");
+
+            // Listed there, it says so and can't be sent again.
+            let mut there: feed::decisions::Decision = serde_json::from_value(row.clone()).unwrap();
+            (there.session_id, there.project_id, there.host) = (chat.into(), if back { "p1".into() } else { "desk::p1".into() }, host.into());
+            rt.update(|s, _| s.hosts.connected(server.client.clone()));
+            let note = crate::over::inbox::note_of(&rt.state.ov.inbox, &there);
+            assert!(note.as_ref().is_some_and(|n| n.contains("not confirmed: the phone changed computers")), "{what}, back {back}: {note:?}");
+            rt.update(|s, _| match what {
+                "a verdict" => assert!(!crate::over::inbox::reviewable(&s.ov.inbox, &there)),
+                "a reply" => {
+                    assert!(s.ov.inbox.reply_unknown.contains(&there.id()));
+                    assert_eq!(s.ov.inbox.replies[&there.id()].text, "Carry on");
+                    crate::over::inbox::reply(s, &there);
+                }
+                "parked" => assert!(there.open_dismissals(&answers::undismissable(s, &there)).is_empty()),
+                _ => {
+                    crate::answer_request(s, chat, "ask-1", mine());
+                    crate::over::inbox::answer(s, &there, "ask-1", mine());
+                }
+            });
+            a_moment(&mut rt);
+            assert_eq!(server.sent(), 1, "{what}, back {back}");
+            server.holds.store(false, Ordering::SeqCst);
+        }
+    }
+}
+
+#[test]
+fn a_comment_on_its_way_isnt_posted_twice_by_way_of_another_computer() {
+    if !isolated("answers::a_comment_on_its_way_isnt_posted_twice_by_way_of_another_computer") {
+        return;
+    }
+    let computer = |id: &str| serde_json::from_value(json!({"hostID": id, "hostName": id, "endpoint": "http://127.0.0.1:1", "token": "made-up"})).unwrap();
+    let row = |chat: &str| as_decisions(listed(chat, &["ask-1"]));
+    // There, or there and back.
+    for back in [false, true] {
+        feed::computers::open(vec![computer("desk"), computer("attic")], Some("desk"));
+        let dir = Dir::new("answers-comment-by-another");
+        let (mut rt, server) = opened(&dir, &["a"], vec![row("a")]);
+        server.silent.store(true, Ordering::SeqCst);
+        rt.update(|s, _| {
+            s.pair.at = Some("desk".into());
+            s.typed.insert(crate::over::inbox::comment_key("a|ask-1"), rune::TextEdit::new("Why?"));
+            s.asks.comment_views.insert("a|ask-1".into(), feed::basis::ViewPin { session_id: "a".into(), name: "plan".into(), version: 1 });
+            crate::over::inbox::comment(s, "a", "ask-1");
+        });
+        until(&mut rt, |_| server.posted.lock().unwrap().len() == 1);
+        rt.update(|s, _| crate::pairing::switch::to(s, "attic"));
+        server.silent.store(false, Ordering::SeqCst);
+        let mut chat = "desk::a";
+        if back {
+            rt.update(|s, _| crate::pairing::switch::to(s, "desk"));
+            chat = "a";
+        }
+        // The other computer asks for itself, so the service doesn't know the key from it.
+        let client = if back { server.client.clone() } else { feed::catalog::Client::new(&server.base, "attic's") };
+        rt.update(|s, _| s.hosts.connected(client));
+        if back {
+            freed(&mut rt, vec![row(chat)]);
+        } else {
+            answers::AHEAD.set(answers::AHEAD.get() + Duration::from_secs(20));
+            let there = serde_json::from_value(row(chat)).unwrap();
+            rt.update(|s, _| crate::over::inbox::host_read_for_test(s, answers::now(), "desk", vec![there]));
+            rt.frame(DT);
+        }
+        assert!(!answers::busy(&rt.state, chat, "ask-1"), "back {back}: a later read frees it");
+        assert_eq!(answers::unsettled(&rt.state, chat, "ask-1"), Some(back), "back {back}");
+        comments(&mut rt, chat);
+        done(&mut rt);
+        assert_eq!((server.sent(), server.posted.lock().unwrap().len()), (if back { 2 } else { 1 }, 1), "back {back}: it's there once");
+        assert_eq!(answers::comment_box(&rt.state, &format!("{chat}|ask-1")).text, if back { "" } else { "Why?" });
+    }
+}
+
+#[test]
+fn comments_joined_under_a_new_id_say_what_each_was_about() {
+    if !isolated("answers::comments_joined_under_a_new_id_say_what_each_was_about") {
+        return;
+    }
+    let dir = Dir::new("answers-comments-joined");
+    let mut rt = runtime(app(vec![session("a", 0, json!({})), session("b", 1, json!({}))], &dir), (1440.0, 900.0));
+    let pin = |version| feed::basis::ViewPin { session_id: "a".into(), name: "plan".into(), version };
+    rt.update(|s, _| {
+        for (chat, text, quote, version) in [("a", "What supports this?", "Revenue rose", 1), ("b", "Can we rerun it?", "The control failed", 2)] {
+            let asked = format!("{chat}|ask-1");
+            s.typed.insert(crate::over::inbox::comment_key(&asked), rune::TextEdit::new(text));
+            s.asks.quotes.insert(asked.clone(), quote.into());
+            s.asks.comment_views.insert(asked, pin(version));
+        }
+        crate::follow_rekeys(s, [("a".into(), "b".into())]);
+    });
+    let both = answers::comment_box(&rt.state, "b|ask-1");
+    assert_eq!(both.text, "On “Revenue rose”, plan v1: What supports this?\nCan we rerun it?");
+    assert_eq!((both.quote.as_deref(), both.view), (Some("The control failed"), Some(pin(2))));
 }
 
 /// Reads, answers, comments, dismissals and what happens on the server, in random orders, checked against what's true there.
@@ -1739,7 +2082,7 @@ mod orders {
             let asked = answers::asked_of(&key);
             let request = asked.split_once('|').unwrap().1;
             let late = gone.iter().any(|id| id == request);
-            let went = !late && (taken && !(retired && !gone.is_empty()) || done.iter().any(|id| id == request) || lost && ended.as_deref() == Some(request));
+            let went = !late && (taken && !(retired && !gone.is_empty()) || done.iter().any(|id| id == request) || lost && going.act != Act::Comment && ended.as_deref() == Some(request));
             if went && w.said(&key) == words {
                 w.boxes.remove(&key);
                 if key == inbox::comment_key(asked) {

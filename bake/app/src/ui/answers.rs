@@ -11,7 +11,7 @@ use feed::catalog::OpenRequest;
 use feed::request::Response;
 
 /// How an answer that was refused, or may not have got there, is told of.
-const NOT_CONFIRMED: &str = "Sent, not confirmed";
+pub const NOT_CONFIRMED: &str = "Sent, not confirmed";
 
 /// Something on its way for some of a chat's questions.
 #[derive(Default)]
@@ -43,6 +43,72 @@ impl Words {
         Words { key, text: text.trim().to_string(), quote: None, view: None }
     }
 }
+
+/// A comment that may have got there. No list says whether it did.
+pub struct Unsettled {
+    pub words: Words,
+    /// The service posts it once for this, however often it's asked.
+    key: String,
+    /// Who asked, about which chat, and when. The service knows the key only from them, and for a month.
+    asked: (feed::catalog::Client, String),
+    at: Instant,
+    /// The service can't tell either.
+    lost: bool,
+    /// It was sent again, with the same key.
+    again: bool,
+    /// It was sent before with another key, which may have got there whatever comes of this one.
+    older: bool,
+}
+
+const KEY_KEPT: std::time::Duration = std::time::Duration::from_secs(29 * 24 * 3600);
+const UNSETTLED_KEPT: usize = 200;
+
+/// Whether what's in the question's comment box may be there already, and if so, whether sending it again can't post it twice.
+pub fn unsettled(s: &App, chat: &str, request: &str) -> Option<bool> {
+    let chat = feed::composer::current(&s.rekeyed, chat);
+    let u = find_unsettled(s, &comment_box(s, &request_hold(chat, request)))?;
+    let same = |client: &feed::catalog::Client| client.asks_as(&u.asked.0, chat) && u.asked.1 == chat;
+    Some(!u.lost && now().saturating_duration_since(u.at) < KEY_KEPT && s.hosts.client().is_some_and(same))
+}
+
+fn find_unsettled<'a>(s: &'a App, words: &Words) -> Option<&'a Unsettled> {
+    s.asks.unsettled.iter().find(|u| u.words == *words)
+}
+
+/// A comment goes out: the key to send it with, which is the one it had if that still counts.
+pub fn commenting(s: &mut App, chat: &str, request: &str, client: &feed::catalog::Client) -> String {
+    let words = comment_box(s, &key(s, chat, request));
+    if unsettled(s, chat, request) == Some(true)
+        && let Some(u) = s.asks.unsettled.iter_mut().find(|u| u.words == words)
+    {
+        u.again = true;
+        return u.key.clone();
+    }
+    let older = find_unsettled(s, &words).is_some();
+    s.asks.unsettled.retain(|u| u.words != words);
+    let key = feed::catalog::request_key();
+    s.asks.unsettled.push(Unsettled { words, key: key.clone(), asked: (client.clone(), chat.to_string()), at: now(), lost: false, again: false, older });
+    let over = s.asks.unsettled.len().saturating_sub(UNSETTLED_KEPT);
+    s.asks.unsettled.drain(..over);
+    key
+}
+
+/// What came of a comment.
+pub fn commented(s: &mut App, words: &Words, error: Option<&feed::catalog::RespondError>) {
+    s.asks.unsettled.retain_mut(|u| {
+        if u.words != *words {
+            return true;
+        }
+        let Some(e) = error else { return false };
+        // A computer that couldn't be reached this time says nothing of the time before.
+        let open = e.maybe_delivered || u.again && (!e.answered || e.status == 503);
+        u.lost |= e.outcome_unknown() || e.code == KEY_TAKEN || u.older;
+        open || u.lost
+    });
+}
+
+/// The service had the key for another request, so it doesn't say what came of this one.
+pub const KEY_TAKEN: &str = "action_idempotency_mismatch";
 
 /// The words of a question's boxes that are in its answer.
 pub fn words_in(s: &App, chat: &str, request: &str, response: &Response) -> Vec<Words> {
@@ -417,6 +483,14 @@ pub struct Telling {
     title: String,
     said: String,
     until: f64,
+}
+
+impl Telling {
+    /// Its chat goes by the name `named` gives it now.
+    pub fn about(&mut self, named: &dyn Fn(&str) -> String) {
+        let new: Vec<String> = self.about.iter().map(|about| named(about)).collect();
+        self.about.extend(new);
+    }
 }
 
 /// How long a line has to show up before the notice says it instead.
