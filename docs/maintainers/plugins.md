@@ -23,6 +23,19 @@ returns `null`. The command's keys are used only while nothing else has them.
 network, no timers and no `onHover`; `hover` and `revealOnHover` show what the pointer is over. `open` and `run` work only
 straight from a press or a command.
 
+`send(chat, words)` sends a message as the person who pressed. A plugin that does says so, for whoever adds it to see:
+`"can": ["send"]` in `plugin.json`. Words that can't be sent end up in the chat's message box.
+
+## Text boxes
+
+```tsx
+<input name="say" placeholder="Say something" onSubmit={(e) => send(chat.id, e.text)} />
+```
+
+Every `input` needs a `name` of its own on the page. `typed("say")` is what's in it while drawing, for a list that narrows as a
+person types. Return hands the words to `onSubmit` and empties the box, unless that code fails. `lines` lets it hold more than one
+line. What's typed outlives a new version of the plugin, but not the pane. An input can't be in a `virtualList`'s row.
+
 ## Layout
 
 A page is laid out like a web page: in an area as large as the pane, that scrolls when the page is taller. Nothing the plugin

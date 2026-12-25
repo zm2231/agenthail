@@ -8,7 +8,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::hash::{Hash, Hasher};
 use std::path::PathBuf;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Receiver;
@@ -17,9 +17,9 @@ use std::time::{Duration, Instant};
 use agenthail_ui::nav::Route;
 use agenthail_ui::page::Page;
 use agenthail_ui::theme;
-use rune::{Cx, El, Tx};
-use rune_kit::KitCx;
-use rune_psychoscript::{Data, ErrorKind, Host, JsError, JsFn, JsObj, JsResult, LogLevel, Script, ScriptError, ScriptOptions, Val};
+use rune::{Cx, El, TextEdit, Tx};
+use rune_kit::{Kit, KitCx};
+use rune_psychoscript::{Data, ErrorKind, Host, HostNode, JsError, NodeArgs, Press, JsFn, JsObj, JsResult, LogLevel, Script, ScriptError, ScriptOptions, Val};
 use serde::Deserialize;
 
 use crate::App;
@@ -36,6 +36,7 @@ const FRAME: Duration = Duration::from_millis(if cfg!(debug_assertions) { 1000 }
 const MEMORY: usize = 64 << 20;
 const MOST_ASKED: usize = 8;
 const LONGEST_ASKED: usize = 2048;
+const LONGEST_SENT: usize = 100_000;
 const LONGEST_LINE: usize = 500;
 /// What a plugin has none of: with these it could run whenever it liked.
 const NO_TIMERS: [&str; 7] = ["task", "setTimeout", "clearTimeout", "setInterval", "clearInterval", "AbortSignal", "AbortController"];
@@ -54,6 +55,7 @@ const TALL: usize = 900;
 const HEIGHT: &str = "plugin-height";
 const SEEN: usize = 4 * MOST_DRAWN;
 /// With one, moving the pointer over a page could do what a person never chose to.
+const NOT_SENDING: &str = "To send messages, a plugin says so in plugin.json: \"can\": [\"send\"].";
 const NO_HOVER: &str = "Plugins have no onHover. To show what the pointer is over, use hover or revealOnHover.";
 
 /// `plugin.json`.
@@ -70,6 +72,8 @@ pub struct Manifest {
     pub replaces: Option<String>,
     #[serde(default)]
     pub commands: Vec<Declared>,
+    #[serde(default)]
+    pub can: Vec<Can>,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -83,17 +87,24 @@ pub struct Declared {
     pub keys: Option<String>,
 }
 
-#[derive(Clone, Copy)]
+/// What a plugin may do beyond opening pages and running commands. A person sees it in `plugin.json` before adding it.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Can {
+    /// Send messages to chats.
+    Send,
+}
+
 enum What {
-    Open,
-    Run,
+    Open(String),
+    Run(String),
+    Send { chat: String, words: String },
 }
 
 struct Ask {
     /// The pane the plugin was in when it asked.
     from: Id,
     what: What,
-    text: String,
 }
 
 /// What the app and one load of a plugin share. Each load has its own, so nothing of one that was turned down is left.
@@ -109,6 +120,11 @@ struct Shared {
     /// Each pane its page is in, and the one it's drawing for.
     rooms: RefCell<HashMap<Id, Rc<Room>>>,
     room: RefCell<Rc<Room>>,
+    kit: RefCell<Option<Rc<Kit>>>,
+    /// Whether it's drawing a list's row.
+    in_row: Cell<bool>,
+    /// Whether its code has failed since this was last put off.
+    failed: Cell<bool>,
 }
 
 /// A pane as the plugin's page there finds it.
@@ -117,6 +133,9 @@ struct Room {
     /// How much the page has drawn this frame.
     drawn: Cell<usize>,
     tall: Cell<usize>,
+    pane: Cell<Id>,
+    /// What's typed in the page's text boxes, by name.
+    typed: RefCell<HashMap<String, TextEdit>>,
 }
 
 pub struct Plugin {
@@ -145,6 +164,15 @@ pub struct State {
     news: VecDeque<News>,
     /// What plugins read, as of the rebuild at this clock.
     now: RefCell<Option<(f64, Rc<Data>)>>,
+    /// The text boxes of every plugin's page in every pane. Kept here, so a new version of a plugin finds them as they were.
+    typed: HashMap<(&'static str, Id), HashMap<String, TextEdit>>,
+}
+
+#[cfg(test)]
+impl State {
+    pub fn typed_for_test(&self, plugin: &'static str, pane: Id, name: &str) -> Option<String> {
+        Some(self.typed.get(&(plugin, pane))?.get(name)?.text.clone())
+    }
 }
 
 pub fn dir() -> Option<PathBuf> {
@@ -188,7 +216,7 @@ fn colour(name: &str, _: bool) -> Option<rune::Color> {
 }
 
 /// `@agenthail/api`.
-fn api(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
+fn api(host: &mut Host, shared: &Rc<Shared>, can: &[Can]) -> JsResult<()> {
     for name in NO_TIMERS {
         host.global(name, Val::UNDEFINED);
     }
@@ -202,19 +230,45 @@ fn api(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
     fill(ctx, &object, &shared.now.borrow());
     *shared.object.borrow_mut() = Some(object);
     ctx.obj_set_str(module, "app", app);
-    for (name, what) in [("open", What::Open), ("run", What::Run)] {
+    type Made = fn(String) -> What;
+    let calls: [(&str, Made); 2] = [("open", What::Open), ("run", What::Run)];
+    for (name, what) in calls {
         // A plugin's script holds this, and this mustn't hold the script.
         let shared = Rc::downgrade(shared);
         let call = ctx.new_local_fn(name, move |ctx, args| {
             if let Some(shared) = shared.upgrade()
                 && let Data::String(text) = Data::from_val(ctx, args.get(0))
             {
-                shared.ask(what, text);
+                shared.ask(what(text));
             }
             Ok(Val::UNDEFINED)
         });
         ctx.obj_set_str(module, name, call);
     }
+    let may_send = can.contains(&Can::Send);
+    let asks = Rc::downgrade(shared);
+    let send = ctx.new_local_fn("send", move |ctx, args| {
+        if !may_send {
+            return Err(JsError::runtime(NOT_SENDING).to_val(ctx));
+        }
+        let (Data::String(chat), Data::String(words)) = (Data::from_val(ctx, args.get(0)), Data::from_val(ctx, args.get(1))) else {
+            return Err(JsError::type_error("send(chat, words) takes a chat's id and what to say").to_val(ctx));
+        };
+        if let Some(shared) = asks.upgrade()
+            && !words.trim().is_empty()
+        {
+            shared.ask(What::Send { chat, words });
+        }
+        Ok(Val::UNDEFINED)
+    });
+    ctx.obj_set_str(module, "send", send);
+    let reads = Rc::downgrade(shared);
+    let typed = ctx.new_local_fn("typed", move |ctx, args| {
+        let name = ctx.as_str(args.get(0)).map(|x| x.to_string()).unwrap_or_default();
+        let words = reads.upgrade().and_then(|shared| shared.room().typed.borrow().get(&name).map(|edit| edit.text.clone()));
+        Ok(ctx.new_str(&words.unwrap_or_default()))
+    });
+    ctx.obj_set_str(module, "typed", typed);
     host.register_module("@agenthail/api", module);
     Ok(())
 }
@@ -371,13 +425,74 @@ fn counting(ctx: &mut Ctx, f: Val, shared: &Rc<Shared>) -> Val {
         let given: Vec<Val> = (0..args.len()).map(|i| args.get(i)).collect();
         let (Some(f), Some(shared)) = (held.as_ref().map(|f| f.val(ctx)), shared.upgrade()) else { return Ok(Val::UNDEFINED) };
         let was = shared.room.replace(room.clone());
+        shared.in_row.set(true);
         let made = ctx.call_fn_val(f, Val::UNDEFINED, &given).and_then(|made| {
             let more = children(ctx, made);
             shared.draw(ctx, more).map(|()| made)
         });
+        shared.in_row.set(false);
         shared.room.replace(was);
         made
     })
+}
+
+/// `<input name="say" onSubmit={…} />`: a text box of the app's own. What's in it is the app's, by its name.
+fn input(plugin: &'static str, shared: &Weak<Shared>, args: &mut NodeArgs) -> Result<El, String> {
+    let shared = shared.upgrade().ok_or("the plugin is gone")?;
+    let name = args.string("name").filter(|x| !x.is_empty()).ok_or("an input needs a name, to keep what's typed in it")?.to_string();
+    if shared.in_row.get() {
+        return Err("an input can't be in a virtualList's row".into());
+    }
+    let room = shared.room();
+    room.drawn.set(room.drawn.get() + 3);
+    let pane = room.pane.get();
+    let typed = room.typed.borrow();
+    let edit = typed.get(&name).cloned().unwrap_or_else(|| TextEdit::new(""));
+    let label = args.string("label").or(args.string("placeholder")).unwrap_or(&name).to_string();
+    let k = shared.kit.borrow().clone().ok_or("an input can only be drawn on a page")?;
+    let lines = args.flag("lines");
+    let at = name.clone();
+    let mut field = rune::text_input(&edit, k.text(theme::BODY))
+        .key(format!("plugin-input-{name}-{pane}"))
+        .label(label)
+        .grow(1.0)
+        .min_w(0.0)
+        .color(theme::ink())
+        .on_edit(move |s: &mut App| s.plugins.typed.entry((plugin, pane)).or_default().entry(at.clone()).or_insert_with(|| TextEdit::new("")));
+    if let Some(words) = args.string("placeholder") {
+        field = field.placeholder(words.to_string(), theme::ink3());
+    }
+    if !lines {
+        field = field.single_line();
+    }
+    if let Some(submit) = args.press_later("onSubmit") {
+        field = field.on_submit(move |s: &mut App, tx: &mut Tx| submitted(s, plugin, pane, &name, &submit, tx));
+    }
+    let shape = rune::row().w_full().px(theme::space::S12).py(theme::space::S8).min_h(agenthail_ui::form::target(0.0)).radius(theme::radius::CONTROL).fill(theme::raised()).items_center();
+    Ok(shape.child(field))
+}
+
+/// Hands over what was typed, and empties the box unless the plugin's code failed.
+fn submitted(s: &mut App, plugin: &'static str, pane: Id, name: &str, submit: &Press, tx: &mut Tx) {
+    let words = s.plugins.typed.get(&(plugin, pane)).and_then(|boxes| boxes.get(name)).map(|edit| edit.text.clone()).unwrap_or_default();
+    let Some(shared) = get(s, plugin).map(|p| p.shared.clone()) else { return };
+    shared.failed.set(false);
+    submit.run(s, tx, vec![("text", Data::String(words))]);
+    if !shared.failed.get()
+        && let Some(edit) = s.plugins.typed.get_mut(&(plugin, pane)).and_then(|boxes| boxes.get_mut(name))
+    {
+        let focused = edit.focused;
+        *edit = TextEdit::new("");
+        edit.focused = focused;
+    }
+}
+
+/// Another pane has the keyboard now.
+pub fn put_down(s: &mut App) {
+    let pane = s.chat().id;
+    for (_, boxes) in s.plugins.typed.iter_mut().filter(|((_, at), _)| *at == pane) {
+        boxes.values_mut().for_each(|edit| edit.focused = false);
+    }
 }
 
 impl Shared {
@@ -391,12 +506,16 @@ impl Shared {
         if room.drawn.get() > MOST_DRAWN { Err(JsError::runtime(TOO_MUCH).to_val(ctx)) } else { Ok(()) }
     }
 
-    fn ask(&self, what: What, text: String) {
+    fn ask(&self, what: What) {
         let mut asked = self.asked.borrow_mut();
         // Only what a person's press or command leads to at once.
         let Some(from) = self.from.get() else { return };
-        if self.by_hand.get() && asked.len() < MOST_ASKED && text.len() <= LONGEST_ASKED {
-            asked.push(Ask { from, what, text });
+        let fits = match &what {
+            What::Open(text) | What::Run(text) => text.len() <= LONGEST_ASKED,
+            What::Send { chat, words } => chat.len() <= LONGEST_ASKED && words.len() <= LONGEST_SENT,
+        };
+        if self.by_hand.get() && asked.len() < MOST_ASKED && fits {
+            asked.push(Ask { from, what });
         }
     }
 
@@ -421,11 +540,14 @@ fn load(name: &str, built: Built, now: Rc<Data>) -> Plugin {
     static LOADS: AtomicU64 = AtomicU64::new(0);
     let shared = Rc::new(Shared { now: RefCell::new(now), ..Shared::default() });
     let (made, around, routed, said) = (shared.clone(), shared.clone(), shared.clone(), name.to_string());
+    let (plugin, boxes, fails, can) = (known(name), Rc::downgrade(&shared), Rc::downgrade(&shared), built.manifest.can.clone());
+    let known_props = |name: &str| ["name", "label", "placeholder", "lines", "onSubmit"].contains(&name);
     let options = ScriptOptions::new()
         .palette(Rc::new(colour))
         .time_limit(GO)
         .memory_limit(MEMORY)
-        .setup(move |host| api(host, &made))
+        .node(HostNode::new("input", move |args| input(plugin, &boxes, args)).props(known_props))
+        .setup(move |host| api(host, &made, &can))
         .around(move |_, tx, run| {
             // A press, a drag or a link, as there's no hover. What the page does by itself, such as scroll, brings no `tx`.
             around.by_hand.set(tx.is_some());
@@ -435,11 +557,14 @@ fn load(name: &str, built: Built, now: Rc<Data>) -> Plugin {
         .event_router(move |tag, event, tx| routed.during(tag as Id, || event.run(tx)))
         .on_log(move |level, line| {
             if level == LogLevel::Error {
+                if let Some(shared) = fails.upgrade() {
+                    shared.failed.set(true);
+                }
                 eprintln!("agenthail: plugin {said}: {}", line.chars().take(LONGEST_LINE).collect::<String>());
             }
         });
     let script = Script::with_compiled(name, built.files, built.compiled, options);
-    Plugin { name: known(name), manifest: built.manifest, script, drawn_as: format!("page-{}", LOADS.fetch_add(1, Ordering::Relaxed)), shared, render: RefCell::default(), broke: RefCell::default(), spent: Cell::default() }
+    Plugin { name: plugin, manifest: built.manifest, script, drawn_as: format!("page-{}", LOADS.fetch_add(1, Ordering::Relaxed)), shared, render: RefCell::default(), broke: RefCell::default(), spent: Cell::default() }
 }
 
 impl Plugin {
@@ -462,9 +587,19 @@ impl Plugin {
         let room = self.shared.rooms.borrow_mut().entry(pane).or_default().clone();
         room.tall.set(tall);
         room.drawn.set(0);
-        self.shared.room.replace(room);
+        room.pane.set(pane);
+        self.shared.kit.replace(Some(cx.kit()));
+        self.shared.room.replace(room.clone());
         let mut version = std::hash::DefaultHasher::new();
         (self.script.version(), tall).hash(&mut version);
+        if let Some(typed) = s.plugins.typed.get(&(self.name, pane)) {
+            let mut names: Vec<_> = typed.iter().collect();
+            names.sort_by_key(|(name, _)| *name);
+            for (name, edit) in names {
+                (name, &edit.text, edit.anchor, edit.focus, edit.focused, edit.preedit()).hash(&mut version);
+            }
+            room.typed.replace(typed.clone());
+        }
         let made = self.script.with_event_tag(pane as u64, || self.render_fn().and_then(|f| self.script.render_fn::<App>(&self.drawn_as, version.finish(), dark, &f, &[])));
         *self.broke.borrow_mut() = made.as_ref().err().map(|why| {
             eprintln!("agenthail: plugin {}: {}", self.name, why.message);
@@ -656,6 +791,8 @@ pub fn poll(s: &mut App, at: f64, tx: &mut Tx) -> bool {
         changed |= plugin.weigh() || plugin.script.poll(at, tx);
         asked.append(&mut plugin.shared.asked.borrow_mut());
     }
+    let open: Vec<Id> = crate::ui::window::main_panes(s).iter().map(|p| p.id).collect();
+    s.plugins.typed.retain(|(_, pane), _| open.contains(pane));
     for ask in asked {
         changed = true;
         crate::ui::window::within(s, crate::ui::window::MAIN, |s| answer(s, ask, tx));
@@ -666,9 +803,9 @@ pub fn poll(s: &mut App, at: f64, tx: &mut Tx) -> bool {
 fn answer(s: &mut App, ask: Ask, tx: &mut Tx) {
     let in_use = s.chats.active() == ask.from;
     match ask.what {
-        What::Open => {
-            let Some(link) = crate::link::parse(&format!("{}://{}", crate::link::SCHEME, ask.text)) else {
-                eprintln!("agenthail: a plugin asked for a page there isn't: {}", ask.text);
+        What::Open(at) => {
+            let Some(link) = crate::link::parse(&format!("{}://{at}", crate::link::SCHEME)) else {
+                eprintln!("agenthail: a plugin asked for a page there isn't: {at}");
                 return;
             };
             chat_pane::within(s, ask.from, |s| {
@@ -680,11 +817,30 @@ fn answer(s: &mut App, ask: Ask, tx: &mut Tx) {
                 }
             });
         }
-        What::Run if in_use => {
-            crate::ui::window::asked(s, |s| crate::commands::run(s, &ask.text, tx));
+        What::Run(command) if in_use => {
+            crate::ui::window::asked(s, |s| crate::commands::run(s, &command, tx));
         }
-        What::Run => {}
+        What::Run(_) => {}
+        What::Send { chat, words } => send(s, &chat, words, tx),
     }
+}
+
+/// Sends as the person who pressed, the way a reply from a notification goes. Words that can't go are put in the chat's
+/// message box, never lost.
+fn send(s: &mut App, chat: &str, words: String, tx: &mut Tx) {
+    let id = feed::composer::current(&s.rekeyed, chat).to_string();
+    let Some(title) = crate::session(s, &id).map(|x| x.title()) else {
+        s.ov.notice = Some("That chat isn't here any more, so nothing was sent.".into());
+        return;
+    };
+    let sent = if s.hosts.client().is_some() { crate::send_reply(s, &id, words.clone(), tx).map(|_| ()) } else { Err("Agenthail isn't connected.".into()) };
+    s.ov.notice = Some(match sent {
+        Ok(()) => format!("Sent to {title}."),
+        Err(why) => {
+            chat_pane::hand_back(s, &id, &words, false);
+            format!("Not sent to {title}. {why} It's in the chat's message box.")
+        }
+    });
 }
 
 /// Runs a command a plugin declared.

@@ -28,6 +28,10 @@ impl Kind for Plugins {
         pages.map(|p| Listed { place: 10, at: Route::at(NAME, vec![p.name.to_string()]), icon: ICON, words: p.manifest.title.clone(), hint: None, working: false }).collect()
     }
 
+    fn put_down(&self, s: &mut App) {
+        plugins::put_down(s);
+    }
+
     fn title(&self, s: &App, at: &Route) -> String {
         plugin(s, at).map_or_else(|| at.parts().concat(), |p| p.manifest.title.clone())
     }

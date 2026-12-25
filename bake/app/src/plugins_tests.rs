@@ -642,3 +642,133 @@ fn rows_belong_to_the_pane_their_list_is_in() {
     let now = tall(&rt);
     assert!((now[0] - now[1]).abs() < 20.0 && now[0] < was[0], "and follows it: {was:?} then {now:?}");
 }
+
+const SAY: &str = r#"
+import { app, send, typed } from "@agenthail/api";
+export function render() {
+    const words = typed("find");
+    return <col w="full" pad={16} gap={8}>
+        <input name="find" placeholder="Find" />
+        <text>{`Finding: ${words}`}</text>
+        {app.chats.filter((c) => c.title.includes(words)).map((c) => <text key={c.id}>{`Found ${c.title}`}</text>)}
+        <input name="say" placeholder="Say" onSubmit={(e) => { if (e.text === "bad") throw new Error("no"); send("b", e.text); }} />
+        <row key="sneaky" w={120} h={30} onPress={() => { Promise.resolve().then(() => 0); }}>Press</row>
+    </col>;
+}
+"#;
+
+fn write_in(rt: &mut Runtime<App>, field: &str, words: &str) {
+    press(rt, field);
+    for c in words.chars() {
+        rt.key(KeyEvent { key: Key::Text(c.into()), mods: Mods::default() });
+        rt.frame(DT);
+    }
+    settle(rt);
+}
+
+fn enter(rt: &mut Runtime<App>) {
+    rt.key(KeyEvent { key: Key::Enter, mods: Mods::default() });
+    settle(rt);
+}
+
+#[test]
+fn a_text_box_narrows_a_list_and_its_words_outlive_a_new_version() {
+    if !isolated("plugins::a_text_box_narrows_a_list_and_its_words_outlive_a_new_version") {
+        return;
+    }
+    let dir = Dir::new("plugin-input");
+    let (mut rt, folder) = with(&dir, "says", json!({ "title": "Says", "page": true, "can": ["send"] }), SAY);
+    rt.update(|s, _| crate::over::nav::go(s, page("says")));
+    settle(&mut rt);
+    assert!(says(&rt, "Found a") && says(&rt, "Found b"));
+    write_in(&mut rt, "plugin-input-find-0", "b");
+    assert!(says(&rt, "Finding: b") && says(&rt, "Found b") && !says(&rt, "Found a"), "it's read as it's typed");
+    std::fs::write(folder.join("says/ui.tsx"), SAY.replace("Finding:", "Looking for:")).unwrap();
+    until(&mut rt, "a new version finds what was typed", |rt| says(rt, "Looking for: b"));
+    rt.key(KeyEvent { key: Key::Command('d'), mods: CMD });
+    settle(&mut rt);
+    assert_eq!(rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Looking for:"))).filter(|e| e.text.as_deref() == Some("Looking for: b")).count(), 1, "each pane has its own");
+    write_in(&mut rt, "plugin-input-find-1", "c");
+    assert!(says(&rt, "Looking for: b") && says(&rt, "Looking for: c"));
+    assert_eq!(rt.state.chat().composer.text, "", "nothing goes to a chat's box");
+}
+
+#[test]
+fn a_message_goes_only_when_allowed_and_is_never_lost() {
+    if !isolated("plugins::a_message_goes_only_when_allowed_and_is_never_lost") {
+        return;
+    }
+    let dir = Dir::new("plugin-send");
+    let (mut rt, folder) = with(&dir, "says", json!({ "title": "Says", "page": true }), SAY);
+    rt.update(|s, _| crate::over::nav::go(s, page("says")));
+    settle(&mut rt);
+    write_in(&mut rt, "plugin-input-say-0", "hello");
+    enter(&mut rt);
+    let boxed = |rt: &Runtime<App>, name: &str| rt.state.plugins.typed_for_test("says", 0, name);
+    assert_eq!((boxed(&rt, "say").as_deref(), crate::unsent_text(&rt.state, "b").as_str()), (Some("hello"), ""), "it may not, so the words stay in its box");
+    write(&folder, "says", json!({ "title": "Says", "page": true, "can": ["send"] }), SAY);
+    until(&mut rt, "it may now", |rt| rt.state.plugins.plugins[0].manifest.can.len() == 1);
+    settle(&mut rt);
+    press(&mut rt, "plugin-input-say-0");
+    enter(&mut rt);
+    assert_eq!((boxed(&rt, "say").as_deref(), crate::unsent_text(&rt.state, "b").as_str()), (Some(""), "hello"), "with nothing to send it, it waits in the chat's own box");
+    assert!(rt.state.ov.notice.as_deref().is_some_and(|n| n.starts_with("Not sent to b")), "{:?}", rt.state.ov.notice);
+    write_in(&mut rt, "plugin-input-say-0", "bad");
+    enter(&mut rt);
+    assert_eq!(boxed(&rt, "say").as_deref(), Some("bad"), "code that fails doesn't empty the box");
+}
+
+#[test]
+fn an_allowed_message_goes_out_once_as_the_person_who_pressed() {
+    if !isolated("plugins::an_allowed_message_goes_out_once_as_the_person_who_pressed") {
+        return;
+    }
+    use std::io::{BufRead, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (heard, bodies) = std::sync::mpsc::channel::<serde_json::Value>();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let (mut line, mut length, mut first) = (String::new(), 0, String::new());
+            while reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                if first.is_empty() {
+                    first = line.clone();
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+                line.clear();
+            }
+            let mut body = vec![0; length];
+            let _ = reader.read_exact(&mut body);
+            if let Ok(body) = serde_json::from_slice::<serde_json::Value>(&body)
+                && body.to_string().contains("\"message\"")
+            {
+                let _ = heard.send(body);
+            }
+            let _ = (&stream).write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+        }
+    });
+    let dir = Dir::new("plugin-sent");
+    let (mut rt, _) = with(&dir, "says", json!({ "title": "Says", "page": true, "can": ["send"] }), SAY);
+    rt.update(move |s, _| {
+        let endpoint = feed::host::Endpoint::new(&base, feed::host::TokenSource::Given("t".into()));
+        let client = endpoint.client().unwrap();
+        s.hosts = feed::host::Hosts::at(endpoint);
+        s.hosts.connected(client);
+        crate::over::nav::go(s, page("says"));
+    });
+    settle(&mut rt);
+    write_in(&mut rt, "plugin-input-say-0", "hello there");
+    assert!(bodies.try_recv().is_err(), "typing sends nothing");
+    enter(&mut rt);
+    let sent = bodies.recv_timeout(std::time::Duration::from_secs(5)).expect("it goes out").to_string();
+    assert!(sent.contains("\"hello there\"") && sent.contains("\"b\"") && sent.contains("\"person\""), "{sent}");
+    wait(&mut rt, 300);
+    assert!(bodies.try_recv().is_err(), "once");
+    assert_eq!(rt.state.plugins.typed_for_test("says", 0, "say").as_deref(), Some(""));
+    assert_eq!(rt.state.route(), Some(&page("says")), "and the page stays");
+}
