@@ -1965,7 +1965,7 @@ fn a_reply_keeps_its_mark_when_work_joins_or_leaves_its_card() {
             let card = read(&mut rt, then);
             assert_eq!(rt.state.ov.inbox.replies.get(&card.id()).map(|t| t.text.as_str()), Some("Keep it"), "{what}: the words are on the card");
             if in_flight {
-                assert!(rt.state.ov.inbox.replying.contains(&card.id()), "{what}: it's still on its way");
+                assert!(rt.state.ov.inbox.is_replying(&card.id()), "{what}: it's still on its way");
                 server.holds.store(false, Ordering::SeqCst);
                 until(&mut rt, |s| s.ov.inbox.replying.is_empty());
             }
@@ -2516,7 +2516,7 @@ mod orders {
         let Some(d) = dice.one(&parked) else { return };
         let chat = parked_in(&d.key);
         let box_ = parked_box(&d.key);
-        if rt.state.ov.inbox.replying.contains(&d.id()) {
+        if rt.state.ov.inbox.is_replying(&d.id()) {
             return;
         }
         if !w.boxes.contains_key(&box_) || dice.roll(4) == 0 {
@@ -2531,7 +2531,7 @@ mod orders {
         let told = inbox::reply_may_be_there(&rt.state, &d) == Some(false);
         let again = told && dice.roll(3) == 0;
         rt.update(|s, _| if again { inbox::reply_as_new(s, &d) } else { inbox::reply(s, &d) });
-        if !rt.state.ov.inbox.replying.contains(&d.id()) {
+        if !rt.state.ov.inbox.is_replying(&d.id()) {
             assert!(told, "a reply nobody was told anything of doesn't go");
             return;
         }
@@ -2973,5 +2973,40 @@ fn two_parked_cards_that_become_one_keep_both_replies_and_each_send_its_own_mark
     rt.frame(DT);
     type_in(&mut rt, &b, "Keep it");
     assert_eq!(inbox::reply_may_be_there(&rt.state, &b), Some(false), "the second may be there, whatever came of the first");
+    server.holds.store(false, Ordering::SeqCst);
+    // One card's words sent as the other joins with the same ones: they're still there for the other.
+    rt.update(|s, _| {
+        s.ov.inbox.replies.clear();
+        s.ov.inbox.replying.clear();
+        s.asks.unsettled.clear();
+    });
+    let cards = read(&mut rt, apart());
+    cards.iter().for_each(|card| type_in(&mut rt, card, "Use the existing one"));
+    server.holds.store(true, Ordering::SeqCst);
+    rt.update(|s, _| inbox::reply(s, &cards[0]));
+    let key = answers::key_of(&rt.state, &inbox::reply_said(&cards[0], "Use the existing one")).unwrap();
+    let one = read(&mut rt, vec![row("work-a", "Which index?"), row("work-b", "Which index?")]).remove(0);
+    rt.update(|s, _| inbox::replied_for_test(s, &cards[0], "Use the existing one", &key, Ok(())));
+    rt.frame(DT);
+    assert_eq!(said(&rt, &one), "Use the existing one");
+
+    // A reply for both goes on with the second as the first leaves, and the first comes back with a question of its own.
+    // What comes of each ends its own.
+    rt.update(|s, _| s.ov.inbox.replies.clear());
+    type_in(&mut rt, &one, "For both");
+    rt.update(|s, _| inbox::reply(s, &one));
+    let old = answers::key_of(&rt.state, &inbox::reply_said(&one, "For both")).unwrap();
+    let b = read(&mut rt, vec![row("work-b", "Which index?")]).remove(0);
+    let a = read(&mut rt, vec![row("work-a", "Another matter"), row("work-b", "Which index?")]).into_iter().find(|d| d.work_item == "work-a").unwrap();
+    assert!(rt.state.ov.inbox.is_replying(&b.id()) && !rt.state.ov.inbox.is_replying(&a.id()));
+    type_in(&mut rt, &a, "Only this");
+    rt.update(|s, _| inbox::reply(s, &a));
+    let new = answers::key_of(&rt.state, &inbox::reply_said(&a, "Only this")).unwrap();
+    rt.update(|s, _| inbox::replied_for_test(s, &one, "For both", &old, Ok(())));
+    rt.frame(DT);
+    assert!(!rt.state.ov.inbox.is_replying(&b.id()) && rt.state.ov.inbox.is_replying(&a.id()), "the first ends only its own");
+    rt.update(|s, _| inbox::replied_for_test(s, &a, "Only this", &new, Ok(())));
+    rt.frame(DT);
+    assert!(rt.state.ov.inbox.replying.is_empty());
     server.holds.store(false, Ordering::SeqCst);
 }

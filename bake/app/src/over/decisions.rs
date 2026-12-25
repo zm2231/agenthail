@@ -17,7 +17,7 @@ pub fn ask_card(s: &App, d: &Decision, k: &Kit) -> El {
 pub fn reply_panel(s: &App, tag: &str, d: &Decision, who: &str, k: &Kit) -> El {
     let st = &s.ov.inbox;
     let id = d.id();
-    let sending = st.replying.contains(&id);
+    let sending = st.is_replying(&id);
     let again = inbox::reply_may_be_there(s, d).filter(|_| !sending);
     let empty = TextEdit::new("");
     let edit = st.replies.get(&id).unwrap_or(&empty);

@@ -139,7 +139,10 @@ pub struct State {
     pub unreached: bool,
     pub open: Option<String>,
     pub replies: HashMap<String, TextEdit>,
-    pub replying: HashSet<String>,
+    /// The replies on their way, by their keys, and the card each is on now.
+    pub replying: HashMap<String, String>,
+    /// The cards whose reply was typed on two that became one.
+    twice: HashSet<String>,
     /// The work each card with something parked covers, or did when it was last listed.
     covers: HashMap<String, Vec<String>>,
     pub replied: HashMap<String, String>,
@@ -157,13 +160,18 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, acting: HashSet::new(), going: HashMap::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), recheck: None, known: HashMap::new(), telling: Vec::new(), told: String::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, unreached: false, open: None, replies: HashMap::new(), replying: HashSet::new(), covers: HashMap::new(), replied: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default(), menu: None, shown: Default::default(), settled_log: Default::default() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), going: HashMap::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), recheck: None, known: HashMap::new(), telling: Vec::new(), told: String::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, unreached: false, open: None, replies: HashMap::new(), replying: HashMap::new(), twice: HashSet::new(), covers: HashMap::new(), replied: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default(), menu: None, shown: Default::default(), settled_log: Default::default() }
     }
 }
 
 impl State {
     pub fn reading(&self) -> bool {
         self.ask.is_some()
+    }
+
+    /// Whether a reply from this card is on its way.
+    pub fn is_replying(&self, id: &str) -> bool {
+        self.replying.values().any(|card| card == id)
     }
 
     /// Keeps a request that may have been answered from being answered again.
@@ -684,19 +692,17 @@ fn drain_done(s: &mut crate::App) -> bool {
             Done::Replied(Replied { mut id, who, said, key, host }, result) => {
                 changed = true;
                 // Its card can go by another id by now.
-                if !st.replying.contains(&id)
-                    && let Some((now, _)) = st.covers.iter().find(|(now, works)| st.replying.contains(*now) && works.iter().any(|work| said.covers.contains(work)))
-                {
-                    id = now.clone();
+                if let Some(now) = st.replying.remove(&key) {
+                    id = now;
                 }
                 let replied_id = id.clone();
-                st.replying.remove(&id);
                 answers::came_of(s, &key, &said, result.as_ref().err());
                 let st = &mut s.ov.inbox;
                 match result {
                     Ok(outcome) => {
                         st.notes.remove(&id);
-                        if st.replies.get(&id).is_some_and(|t| t.text.trim() == said.words.text) {
+                        // Another card's words can have been the same when the two became one. Those weren't sent.
+                        if !st.twice.remove(&id) && st.replies.get(&id).is_some_and(|t| t.text.trim() == said.words.text) {
                             st.replies.remove(&id);
                         }
                         st.replied.insert(id, outcome);
@@ -937,7 +943,7 @@ pub fn carry(s: &mut crate::App, next: &mut crate::App, moved: Option<&feed::mov
     }
     next.ov.inbox.replies = std::mem::take(&mut s.ov.inbox.replies).into_iter().map(|(was, words)| (there_of(&was), words)).collect();
     next.ov.inbox.covers = s.ov.inbox.covers.iter().map(|(was, works)| (there_of(was), works.clone())).collect();
-    for d in all.iter().filter(|d| s.ov.inbox.replying.contains(&d.id())) {
+    for d in all.iter().filter(|d| s.ov.inbox.is_replying(&d.id())) {
         let now = there(d);
         let said = format!("Sent to {}, not confirmed: {}", title_of(s, d), feed::moved::NO_ANSWER_CAME);
         next.ov.inbox.notes.insert(now.id(), (now.hold_key(), said.clone()));
@@ -1060,7 +1066,7 @@ const REPLY: &str = "reply:";
 /// it, even if a list or two left it out.
 fn follow_cards(st: &mut State) {
     let now: HashMap<String, (Vec<String>, String)> = st.inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.is_parked()).map(|d| (d.id(), (works(d), d.hold_key()))).collect();
-    let used = |st: &State, id: &str| st.replies.contains_key(id) || st.replying.contains(id);
+    let used = |st: &State, id: &str| st.replies.contains_key(id) || st.is_replying(id);
     for old in st.covers.keys().filter(|id| !now.contains_key(*id) && used(st, id)).cloned().collect::<Vec<_>>() {
         let Some((new, (_, hold))) = now.iter().find(|(_, (all, _))| all.iter().any(|work| st.covers[&old].contains(work))) else { continue };
         // Another reply can be written there already. Both stay.
@@ -1068,18 +1074,22 @@ fn follow_cards(st: &mut State) {
         if let Some(moved) = st.replies.remove(&old) {
             let words = moved.text.trim().to_string();
             match (there.is_empty(), words.is_empty() || words == there) {
-                (true, _) => _ = st.replies.insert(new.clone(), moved),
-                (false, true) => {}
+                (true, _) => {
+                    st.replies.insert(new.clone(), moved);
+                    crate::move_member(&mut st.twice, &old, new);
+                }
+                (false, true) => _ = (!words.is_empty()).then(|| st.twice.insert(new.clone())),
                 (false, false) => _ = st.replies.insert(new.clone(), TextEdit::new(format!("{there}\n{words}"))),
             }
         }
-        crate::move_member(&mut st.replying, &old, new);
+        st.replying.values_mut().filter(|card| **card == old).for_each(|card| card.clone_from(new));
         if let Some((_, note)) = st.notes.remove(&old) {
             st.notes.entry(new.clone()).or_insert((hold.clone(), note));
         }
     }
     let gone: Vec<String> = st.covers.keys().filter(|id| !used(st, id)).cloned().collect();
     gone.iter().for_each(|id| _ = st.covers.remove(id));
+    st.twice.retain(|id| st.replies.contains_key(id));
     st.covers.extend(now.into_iter().map(|(id, (all, _))| (id, all)));
 }
 
@@ -1097,7 +1107,7 @@ fn send_reply(s: &mut crate::App, d: &Decision) {
     let d = &now_of(s, d);
     let id = d.id();
     let words = s.ov.inbox.replies.get(&id).map(|t| t.text.trim().to_string()).unwrap_or_default();
-    if words.is_empty() || d.session_id.is_empty() || s.ov.inbox.replying.contains(&id) || crate::closed(s, &d.session_id) {
+    if words.is_empty() || d.session_id.is_empty() || s.ov.inbox.is_replying(&id) || crate::closed(s, &d.session_id) {
         return;
     }
     let who = title_of(s, d);
@@ -1105,12 +1115,12 @@ fn send_reply(s: &mut crate::App, d: &Decision) {
         s.ov.inbox.notes.insert(id, (d.hold_key(), "Fixture mode: not sent".into()));
         return;
     };
-    s.ov.inbox.replying.insert(id.clone());
     s.ov.inbox.notes.remove(&id);
     s.ov.inbox.replied.remove(&id);
     let said = reply_said(d, &words);
     let message = said.message.clone();
     let key = answers::key_for(s, said.clone(), &d.session_id, &client);
+    s.ov.inbox.replying.insert(key.clone(), id.clone());
     let (tx, session, host) = (s.ov.inbox.tx.clone(), d.session_id.clone(), d.host.clone());
     std::thread::spawn(move || {
         let result = client.send_as(&session, &message, &[], None, None, &key).and_then(|delivered| match delivered {
