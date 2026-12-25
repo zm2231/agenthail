@@ -991,10 +991,26 @@ fn send_here(s: &mut App, id: &str, busy: Option<Busy>, tx: &mut Tx) {
     }
 }
 
+/// Keeps a message whose saving nobody waited out, to be tried again as itself. It may be saved yet and so sent after a
+/// restart, so it can't be called unsent, nor go again under another key, nor let one after it go first.
+fn keeps_trying(s: &mut App, id: &str, pending: &Unsent, error: &str) -> bool {
+    if error != over::layout::SLOW || !pending.redelivering(feed::composer::now_ms()) {
+        return false;
+    }
+    s.unsent.add(id, Unsent { maybe_delivered: true, error: error.into(), ..pending.clone() });
+    let clock = s.clock;
+    s.redeliver.entry(id.to_string()).or_insert_with(|| feed::composer::Backoff::starting(clock)).failed(clock);
+    over::layout::save(s);
+    true
+}
+
 fn hold(s: &mut App, id: &str, pending: Unsent) {
     let held = Unsent { maybe_delivered: false, error: "an earlier message isn't confirmed yet".into(), ..pending };
     s.unsent.add(id, held.clone());
     if let Err(error) = over::layout::save_now(s) {
+        if keeps_trying(s, id, &held, &error) {
+            return;
+        }
         let kept = Unsent { unanswered: false, error: format!("the message couldn't be saved first ({error})"), ..held };
         put_back(s, id, &kept);
         s.unsent.add(id, kept);
@@ -1271,19 +1287,15 @@ pub fn send_reply(s: &mut App, id: &str, text: String, tx: &mut Tx) -> Result<St
 /// that hasn't gone through.
 pub fn together_kept(s: &mut App, kept: &mut [(String, Unsent, bool)], saved: Result<(), String>) -> Result<bool, String> {
     let Err(error) = saved else { return Ok(true) };
+    for (id, pending, _) in kept.iter() {
+        settle(s, id, &pending.key);
+        s.unsent.remove(id, &pending.key);
+    }
     let slow = error == over::layout::SLOW;
-    for (id, pending, waits) in kept.iter() {
-        match (slow, waits) {
-            (true, true) => {}
-            (true, false) => {
-                settle(s, id, &pending.key);
-                s.unsent.add(id, Unsent { maybe_delivered: false, error: error.clone(), ..pending.clone() });
-            }
-            (false, true) => {
-                s.unsent.remove(id, &pending.key);
-            }
-            (false, false) => settle(s, id, &pending.key),
-        }
+    if slow {
+        kept.iter().for_each(|(id, pending, _)| {
+            keeps_trying(s, id, pending, &error);
+        });
     }
     over::layout::save(s);
     if slow { Ok(false) } else { Err(format!("It couldn't be saved first ({error}).")) }
@@ -1327,6 +1339,9 @@ fn dispatch(s: &mut App, id: &str, pending: Unsent, resent: bool, tx: &mut Tx) {
     ui::window::keep_drafts(s);
     if let Err(error) = over::layout::save_now(s) {
         settle(s, &id, &pending.key);
+        if keeps_trying(s, &id, &pending, &error) {
+            return;
+        }
         put_back(s, &id, &pending);
         let maybe_delivered = resent && pending.maybe_delivered;
         s.unsent.add(&id, Unsent { maybe_delivered, unanswered: false, error: format!("the message couldn't be saved first ({error})"), ..pending });

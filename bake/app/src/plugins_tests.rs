@@ -864,16 +864,73 @@ fn messages_that_go_together_are_all_kept_first_or_none_goes() {
         assert!(s.in_flight.is_empty() && s.unsent.list("b").is_empty(), "nothing is left to go");
         assert_eq!(crate::send_together(s, both(), tx), Ok(vec![false, false, true]), "a second one to a chat waits for the first");
         assert_eq!((s.in_flight.len(), s.unsent.list("b").len()), (2, 1));
-        // The disk was too slow to say: they stay, each to go once with its own key.
-        let mut kept: Vec<_> = s.in_flight.iter().map(|(id, list)| (id.clone(), list[0].clone(), false)).collect();
-        assert_eq!(crate::together_kept(s, &mut kept, Err(crate::over::layout::SLOW.into())), Ok(false));
-        assert!(s.in_flight.is_empty(), "nothing goes yet");
-        let now = feed::composer::now_ms();
-        for (id, sent, _) in &kept {
-            assert!(s.unsent.list(id).iter().any(|u| u.key == sent.key && u.redelivering(now)), "{id}: it's tried again as itself");
-        }
         let to = crate::plugins::said_for_test;
         assert_eq!(to(&["b", "b", "c"], &[false, true, false]).as_deref(), Some("Sending to b and c. A message to b waits its turn."));
         assert_eq!(to(&[], &[]), None);
     });
+}
+
+#[test]
+fn messages_a_slow_disk_holds_up_go_in_order_as_themselves() {
+    if !isolated("plugins::messages_a_slow_disk_holds_up_go_in_order_as_themselves") {
+        return;
+    }
+    use std::io::{BufRead, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let (heard, requests) = std::sync::mpsc::channel::<String>();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+            let (mut all, mut length) = (String::new(), 0);
+            loop {
+                let mut line = String::new();
+                if !reader.read_line(&mut line).is_ok_and(|n| n > 2) {
+                    break;
+                }
+                if let Some((name, value)) = line.split_once(':')
+                    && name.eq_ignore_ascii_case("content-length")
+                {
+                    length = value.trim().parse().unwrap_or(0);
+                }
+                all += &line;
+            }
+            let mut body = vec![0; length];
+            let _ = reader.read_exact(&mut body);
+            all += &String::from_utf8_lossy(&body);
+            if all.contains("\"message\"") {
+                let _ = heard.send(all);
+            }
+            let _ = (&stream).write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
+        }
+    });
+    let dir = Dir::new("plugin-slow-disk");
+    let mut rt = runtime(app(sessions(&["a", "b"]), &dir), (1440.0, 900.0));
+    let mut keys = Vec::new();
+    rt.update(|s, tx| {
+        let endpoint = feed::host::Endpoint::new(&base, feed::host::TokenSource::Given("t".into()));
+        let client = endpoint.client().unwrap();
+        s.hosts = feed::host::Hosts::at(endpoint);
+        s.hosts.connected(client);
+        crate::over::layout::SLOW_SAVES.set(2);
+        let both = vec![("b".to_string(), "first".to_string()), ("b".to_string(), "second".to_string())];
+        assert_eq!(crate::send_together(s, both, tx), Ok(vec![true, true]));
+        keys = s.unsent.list("b").iter().map(|u| (u.text.clone(), u.key.clone())).collect::<Vec<_>>();
+    });
+    assert_eq!(keys.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(), ["first", "second"]);
+    let mut got = Vec::new();
+    let start = std::time::Instant::now();
+    while got.len() < 2 && start.elapsed().as_secs() < 20 {
+        rt.update(|s, _| s.clock += 0.05);
+        rt.frame(DT);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        got.extend(requests.try_iter());
+    }
+    assert_eq!(crate::over::layout::SLOW_SAVES.get(), 0, "the first try again was held up too");
+    wait(&mut rt, 300);
+    got.extend(requests.try_iter());
+    assert_eq!(got.len(), 2, "each goes once: {got:?}");
+    for ((text, key), request) in keys.iter().zip(&got) {
+        assert!(request.contains(&format!("\"{text}\"")) && request.contains(key.as_str()), "{text} goes in its turn, as itself: {request}");
+    }
 }

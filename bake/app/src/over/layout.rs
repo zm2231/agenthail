@@ -293,7 +293,18 @@ pub fn save_if_touched(s: &App, changed: bool) {
 /// What `save_now` says when it stops waiting. What it was saving may still be saved.
 pub const SLOW: &str = "saving took too long";
 
+#[cfg(test)]
+thread_local! {
+    /// How many of the next saves nobody waits out.
+    pub static SLOW_SAVES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 pub fn save_now(s: &App) -> Result<(), String> {
+    #[cfg(test)]
+    if SLOW_SAVES.get() > 0 {
+        SLOW_SAVES.set(SLOW_SAVES.get() - 1);
+        return Err(SLOW.into());
+    }
     if !s.ov.persist {
         return Ok(());
     }
