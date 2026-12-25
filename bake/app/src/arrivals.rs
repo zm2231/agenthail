@@ -98,9 +98,9 @@ pub(crate) fn take(s: &mut App, message: Bg, tx: &mut Tx, arrived: &mut bool) ->
         Bg::LeadReplacements(list) => ui::notice::take_replacements(s, list),
         Bg::Requests(id, requests, fetched_at) => {
             ui::secret::listed(s, &id, &requests, fetched_at);
-            take_requests(s, id, requests, fetched_at)
+            take_requests(s, id, requests, true, fetched_at)
         }
-        Bg::RequestsInPart(id, requests, fetched_at) => take_requests(s, id, requests, fetched_at),
+        Bg::RequestsInPart(id, requests, fetched_at) => take_requests(s, id, requests, false, fetched_at),
         Bg::Queue(id, asked, result) => ui::queue::take(s, id, asked, result),
         Bg::Crew(done) => ui::subagents::done(s, done),
         Bg::Notice(done) => acted(|| ui::notice::take(s, done)),
@@ -213,14 +213,17 @@ fn send_settings(s: &mut App, busy: &str, rekeyed: HashMap<String, String>, queu
     moved || !left.is_empty()
 }
 
-fn take_requests(s: &mut App, id: String, requests: Vec<OpenRequest>, fetched_at: std::time::Instant) -> bool {
+fn take_requests(s: &mut App, id: String, mut requests: Vec<OpenRequest>, whole: bool, fetched_at: std::time::Instant) -> bool {
     if s.requests_at.get(&id).is_some_and(|newest| *newest > fetched_at) {
         return false;
     }
     let led = over::request_led(s, &id);
     s.requests_at.insert(id.clone(), fetched_at);
+    ui::answers::heard(s, ui::answers::From::Chat { id: &id, whole }, &[(id.clone(), requests.clone())], fetched_at);
+    requests.retain(|r| !ui::answers::closed(s, &id, &r.id));
+    let dropped = over::inbox::drop_closed(s);
     let reopened = s.reopen_undelivered(&id, &requests, fetched_at);
-    let mut moved = reopened || over::request_led(s, &id) != led;
+    let mut moved = reopened || dropped || over::request_led(s, &id) != led;
     if requests.iter().any(|r| !ui::answers::settled(s, &id, &r.id) && ui::answers::status(s, &id, &r.id).is_none()) && s.status_line.get(&id).is_some_and(|l| s.answer_status.values().any(|a| a == l)) {
         moved |= s.status_line.remove(&id).is_some();
     }
@@ -268,6 +271,7 @@ fn answered(s: &mut App, id: String, request: String, result: Result<(), feed::c
         }
         Err(error) => {
             s.settled.remove(&key);
+            ui::answers::refused(s, &key);
             format!("Not answered: {}", error.message)
         }
     };

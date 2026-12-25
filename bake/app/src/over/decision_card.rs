@@ -23,7 +23,7 @@ fn kind<'a>(s: &App, d: &'a Decision) -> Kind<'a> {
     if d.is_review() {
         return Kind::Review;
     }
-    let open: Vec<&OpenRequest> = d.requests.iter().collect();
+    let open: Vec<&OpenRequest> = d.requests.iter().filter(|r| !crate::ui::answers::closed(s, &d.session_id, &r.id)).collect();
     match waiting::shown_of(s, &d.session_id, &open).filter(|_| d.answerable) {
         Some(request) => Kind::Question(request, open),
         None => Kind::Turn,
@@ -182,11 +182,17 @@ fn state_lines(s: &App, d: &Decision, k: &Kit) -> Vec<El> {
     }
     let st = &s.ov.inbox;
     let named = |note: String| if crate::pairing::on() { note.replace("Agenthail isn't reachable", &format!("{} isn't reachable", crate::pairing::here())).replace("Agenthail didn't answer", &format!("{} didn't answer", crate::pairing::here())) } else { note };
-    match inbox::note_of(st, d).map(named) {
+    let said = inbox::note_of(st, d);
+    match said.clone().map(named) {
         Some(note) if note.starts_with("Sent, not confirmed") || note.starts_with("Comment sent, not confirmed") || note.starts_with("Fixture mode") => out.push(text(note).font(k.text(META)).color(agenthail_ui::theme::ink2()).wrap()),
         Some(note) => out.push(text(note).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap()),
         None if st.unconfirmed.iter().any(|hold| d.holds(hold)) => out.push(text("Sent, not confirmed".to_string()).font(k.text(META)).color(agenthail_ui::theme::ink2())),
         None => {}
+    }
+    if let Some(said) = said
+        && let Some(line) = out.pop()
+    {
+        out.push(crate::ui::answers::saying(s, &d.session_id, &said, true, line));
     }
     out
 }

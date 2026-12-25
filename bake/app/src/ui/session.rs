@@ -127,10 +127,13 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .chain_on_focus_change(super::chat_pane::focused(pane));
     let send_button = super::send_bar::send(s, &x.id, k);
     let attention = super::send_bar::attention(s, x, k);
+    let said = crate::composer_note(s, &x.id).filter(|_| attention.is_some() && x.moving.is_none()).unwrap_or_default();
     let (stuck, line) = match (s.unsent.has(&x.id), attention) {
         (true, attention) => (Some(stuck(s, &x.id, attention.unwrap_or_else(|| text("")), k)), None),
         (false, attention) => (None, attention.map(|a| row().key("composer-attention").w_full().px(space::S12).pb(space::S8).child(a.truncate().shrink().min_w(0.0)))),
     };
+    let stuck = stuck.map(|el| super::answers::saying(s, &x.id, &said, false, el));
+    let line = line.map(|el| super::answers::saying(s, &x.id, &said, false, el));
     let input = super::composer_fit::finger_sized(input, k.text(BODY).line_px(), super::composer_fit::slot(k));
     let input = super::composer_fit::hinted(input, crate::shell::swipe::draft(s), placeholder(s, x), k.text(BODY), agenthail_ui::theme::ink3(), super::composer_fit::slot(k));
     let (edge, around) = if form::touch() { (space::S4, 0.0) } else { (space::S8, space::S2) };

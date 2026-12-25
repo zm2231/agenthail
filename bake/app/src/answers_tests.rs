@@ -144,10 +144,11 @@ fn on_the_decision(s: &mut App, chat: &str, request: &str) {
     }
 }
 
-/// Until nothing is on its way.
+/// Until nothing is on its way, and what failed was told of.
 fn done(rt: &mut Runtime<App>) {
     until(rt, |s| s.answering.is_none() && s.ov.inbox.acting.is_empty());
     rt.frame(DT);
+    until(rt, |s| s.ov.inbox.telling.is_empty());
 }
 
 fn a_moment(rt: &mut Runtime<App>) {
@@ -610,4 +611,234 @@ fn a_comment_not_confirmed_holds_the_question_it_was_on() {
     settle(&mut rt);
     assert!(!answers::busy(&rt.state, "a", "ask-2"), "the question can be answered");
     assert!(note(&rt).starts_with("Comment sent, not confirmed"), "but its still being open doesn't say the comment was lost");
+}
+
+/// The lines on screen that say why it was refused, notices too.
+fn told(rt: &Runtime<App>) -> usize {
+    rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.contains("pick another"))).count()
+}
+
+fn calm(rt: &mut Runtime<App>) {
+    (0..60).for_each(|_| _ = rt.frame(DT));
+}
+
+/// `lead` leads the project whose other chats each wait on a question.
+fn led(dir: &Dir, chats: &[&str], size: (f32, f32)) -> (Runtime<App>, Server) {
+    let mut all: Vec<Session> = chats.iter().enumerate().map(|(n, id)| session(id, n as u64, json!({"attention": {"kind": "question", "reason": "Which region?"}}))).collect();
+    all.push(session("lead", 0, json!({})));
+    let mut raw = recorded(1, all);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name": "lead", "sessionId": "lead", "surface": "claude"}])).unwrap();
+    let mut a = app(Vec::new(), dir);
+    a.ov = crate::over::Over::new(Overview::recorded(raw), false);
+    a.sessions = a.ov.d.sessions.clone();
+    let mut rt = runtime(a, size);
+    let server = Server::new(chats.iter().map(|id| listed(id, &[&format!("ask-{id}")])).collect());
+    rt.update(|s, _| {
+        s.hosts.connected(server.client.clone());
+        crate::over::nav::go(s, Route::home());
+    });
+    read_here(&mut rt);
+    calm(&mut rt);
+    (rt, server)
+}
+
+#[test]
+fn a_failure_is_told_of_once_wherever_its_card_is() {
+    if !isolated("answers::a_failure_is_told_of_once_wherever_its_card_is") {
+        return;
+    }
+    let refuse = |rt: &mut Runtime<App>, server: &Server, chat: &str| {
+        *server.reply.lock().unwrap() = Reply::Refused;
+        rt.update(|s, _| on_the_decision(s, chat, &format!("ask-{chat}")));
+        done(rt);
+        calm(rt);
+    };
+    let dir = Dir::new("answers-home-more");
+    let (mut rt, server) = led(&dir, &["a", "b", "c", "d"], (1440.0, 900.0));
+    refuse(&mut rt, &server, "a");
+    assert_eq!((told(&rt), &rt.state.ov.notice), (1, &None), "Home's first cards say it themselves");
+    let hidden = ["a", "b", "c", "d"].into_iter().find(|id| rt.presented(&format!("ask-card-ask:{id}")).is_none()).expect("Home folds the rest away");
+    let before = told(&rt);
+    refuse(&mut rt, &server, hidden);
+    assert!(rt.state.ov.notice.is_some() && told(&rt) == before + 1, "one it leaves out is told of by a notice");
+
+    let dir = Dir::new("answers-lead-window");
+    let (mut rt, server) = led(&dir, &["a"], (1440.0, 900.0));
+    rt.update(|s, _| {
+        crate::over::nav::go(s, Route::apps());
+        let window = crate::ui::window::open(s, "lead");
+        crate::ui::window::enter(s, window);
+    });
+    calm(&mut rt);
+    refuse(&mut rt, &server, "a");
+    assert_eq!((told(&rt), &rt.state.ov.notice), (1, &None), "the lead's own window says it");
+}
+
+#[test]
+fn a_phones_panel_tells_of_a_failure_once() {
+    if !isolated("answers::a_phones_panel_tells_of_a_failure_once") {
+        return;
+    }
+    agenthail_ui::form::follow_width();
+    for (tab, by_notice) in [(crate::ui::panel_decisions::DECISIONS, false), (crate::ui::panel::OVERVIEW, true)] {
+        let dir = Dir::new("answers-phone-panel");
+        let (mut rt, server) = led(&dir, &["a"], (390.0, 844.0));
+        rt.update(|s, _| crate::over::nav::go(s, Route::session("lead")));
+        calm(&mut rt);
+        rt.update(|s, _| crate::ui::panel::select(s, tab));
+        calm(&mut rt);
+        *server.reply.lock().unwrap() = Reply::Refused;
+        rt.update(|s, _| on_the_decision(s, "a", "ask-a"));
+        done(&mut rt);
+        calm(&mut rt);
+        assert_eq!(rt.state.ov.notice.is_some(), by_notice, "{tab}: {:?}", rt.state.ov.notice);
+    }
+}
+
+#[test]
+fn an_older_read_of_either_kind_never_offers_a_question_a_newer_one_closed() {
+    if !isolated("answers::an_older_read_of_either_kind_never_offers_a_question_a_newer_one_closed") {
+        return;
+    }
+    let at = |secs| Instant::now() + Duration::from_secs(secs);
+    let question = || -> Vec<feed::catalog::OpenRequest> { vec![serde_json::from_value(ask("ask-1")).unwrap()] };
+    for chat_first in [true, false] {
+        for answered in [true, false] {
+            let dir = Dir::new("answers-order");
+            let (mut rt, server) = opened(&dir, &["a"], vec![listed("a", &["ask-1"])]);
+            let d = decision(&rt.state, "a").unwrap();
+            if answered {
+                *server.reply.lock().unwrap() = Reply::Lost;
+                rt.update(|s, _| on_its_card(s, "a", "ask-1"));
+                done(&mut rt);
+            }
+            let sent = server.sent();
+            let (older, newer, newest) = (at(10), at(11), at(12));
+            let chat = |rt: &mut Runtime<App>, open, when| {
+                send(rt, Bg::Requests("a".into(), open, when));
+                rt.frame(DT);
+            };
+            let everyone = |rt: &mut Runtime<App>, open: Vec<feed::decisions::Decision>, when| {
+                rt.update(|s, _| crate::over::inbox::read_for_test(s, when, open));
+                rt.frame(DT);
+            };
+            if chat_first {
+                chat(&mut rt, Vec::new(), newer);
+                assert!(decision(&rt.state, "a").is_none(), "it goes from the decisions already read");
+                everyone(&mut rt, vec![d.clone()], older);
+                assert!(decision(&rt.state, "a").is_none(), "and an older read doesn't bring it back");
+            } else {
+                everyone(&mut rt, Vec::new(), newer);
+                chat(&mut rt, question(), older);
+            }
+            rt.update(|s, _| {
+                crate::over::inbox::answer(s, &d, "ask-1", east());
+                on_its_card(s, "a", "ask-1");
+            });
+            a_moment(&mut rt);
+            assert_eq!(server.sent(), sent, "chat first {chat_first}, answered {answered}: it isn't sent again");
+            if chat_first { everyone(&mut rt, vec![d.clone()], newest) } else { chat(&mut rt, question(), newest) }
+            assert!(!answers::closed(&rt.state, "a", "ask-1"), "a newer one that lists it does");
+        }
+    }
+}
+
+#[test]
+fn what_was_picked_outlasts_reads_made_while_its_answer_is_passed_on() {
+    if !isolated("answers::what_was_picked_outlasts_reads_made_while_its_answer_is_passed_on") {
+        return;
+    }
+    for late in [false, true] {
+        let dir = Dir::new("answers-claimed");
+        let (mut rt, server) = opened(&dir, &["a"], vec![listed("a", &["ask-1"])]);
+        rt.update(|s, _| {
+            s.typed.insert("ask-1|0".into(), rune::TextEdit::new("somewhere else"));
+            crate::toggle_pick(s, "ask-1", &["east".into(), "west".into()], "east", false);
+        });
+        rt.frame(DT);
+        *server.reply.lock().unwrap() = Reply::Refused;
+        server.holds.store(true, Ordering::SeqCst);
+        rt.update(|s, _| on_its_card(s, "a", "ask-1"));
+        a_moment(&mut rt);
+        // The daemon leaves the question out while it passes the answer on.
+        let during = Instant::now();
+        if late {
+            // Refused, with nothing read since: the server holds everything.
+            let refused = feed::catalog::RespondError { message: "pick another".into(), code: "invalid_request".into(), maybe_delivered: false, answered: true, reply: serde_json::Value::Null, status: 400 };
+            send(&rt, Bg::Answered("a".into(), "ask-1".into(), Err(refused)));
+            rt.frame(DT);
+        }
+        send(&rt, Bg::Requests("a".into(), Vec::new(), during));
+        rt.frame(DT);
+        assert!(decision(&rt.state, "a").is_some(), "late {late}: its card stays");
+        rt.update(|s, _| crate::over::inbox::read_for_test(s, during, Vec::new()));
+        rt.frame(DT);
+        send(&rt, Bg::Requests("a".into(), Vec::new(), during));
+        rt.frame(DT);
+        if !late {
+            server.holds.store(false, Ordering::SeqCst);
+            until(&mut rt, |s| s.answering.is_none());
+        }
+        assert_eq!(rt.state.typed.get("ask-1|0").map(|t| t.text.as_str()), Some("somewhere else"), "late {late}");
+        assert_eq!(rt.state.picks.get("ask-1"), Some(&vec!["east".to_string()]), "late {late}");
+        assert!(!answers::closed(&rt.state, "a", "ask-1"), "late {late}: it's open again");
+        server.holds.store(false, Ordering::SeqCst);
+    }
+}
+
+#[test]
+fn a_plugins_home_tells_of_a_failure_by_the_cards_it_draws() {
+    if !isolated("answers::a_plugins_home_tells_of_a_failure_by_the_cards_it_draws") {
+        return;
+    }
+    let dir = Dir::new("answers-plugin-home");
+    let (mut rt, server) = led(&dir, &["a", "b"], (1440.0, 900.0));
+    let plugins = std::path::PathBuf::from(dir.path()).join("plugins");
+    let folder = plugins.join("my-home");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join("plugin.json"), json!({"title": "My home", "replaces": "home"}).to_string()).unwrap();
+    std::fs::write(folder.join("ui.tsx"), r#"
+        import * as ui from "@rune/ui";
+        import { app } from "@agenthail/api";
+        export function render() {
+            return <col pad={24}><text>Mine</text>{app.needs.list.slice(0, 1).map((n) => <need key={n.id} id={n.id} />)}</col>;
+        }
+    "#).unwrap();
+    rt.update(move |s, _| crate::plugins::start(s, plugins));
+    let shows = |rt: &Runtime<App>, id: &str| rt.elements().iter().any(|e| !e.exiting && e.path.contains(&format!("ask:{id}")));
+    let start = Instant::now();
+    while rt.presented("home-page").is_some() || shows(&rt, "a") == shows(&rt, "b") {
+        assert!(start.elapsed() < Duration::from_secs(8), "the plugin draws Home with one of the two cards");
+        std::thread::sleep(Duration::from_millis(20));
+        rt.frame(DT);
+    }
+    calm(&mut rt);
+    let (placed, left_out) = if shows(&rt, "a") { ("a", "b") } else { ("b", "a") };
+    *server.reply.lock().unwrap() = Reply::Refused;
+    for (chat, by_notice) in [(placed, false), (left_out, true)] {
+        rt.update(|s, _| on_the_decision(s, chat, &format!("ask-{chat}")));
+        done(&mut rt);
+        calm(&mut rt);
+        assert_eq!(rt.state.ov.notice.is_some(), by_notice, "{chat}: {:?}", rt.state.ov.notice);
+    }
+}
+
+#[test]
+fn a_decision_with_one_question_closed_offers_only_the_other() {
+    if !isolated("answers::a_decision_with_one_question_closed_offers_only_the_other") {
+        return;
+    }
+    let dir = Dir::new("answers-one-closed");
+    let (mut rt, server) = opened(&dir, &["a"], vec![listed("a", &["ask-1", "ask-2"])]);
+    let left: feed::catalog::OpenRequest = serde_json::from_value(ask("ask-2")).unwrap();
+    send(&rt, Bg::Requests("a".into(), vec![left], Instant::now() + Duration::from_secs(5)));
+    rt.frame(DT);
+    let d = decision(&rt.state, "a").expect("it still waits on the other");
+    assert_eq!(crate::over::decision_card::asked(&rt.state, &d), Some("ask-2"));
+    rt.update(|s, _| on_the_decision(s, "a", "ask-1"));
+    a_moment(&mut rt);
+    assert_eq!(server.sent(), 0);
+    rt.update(|s, _| on_the_decision(s, "a", "ask-2"));
+    done(&mut rt);
+    assert_eq!(server.sent(), 1);
 }

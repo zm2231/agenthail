@@ -640,6 +640,15 @@ impl Inbox {
         self.decisions.iter().filter(|d| d.id() == id || d.under.iter().any(|u| u == id)).map(|d| (d.id(), d.since.clone())).collect()
     }
 
+    /// Takes out the decisions whose every question `gone` names. Whether there were any.
+    pub fn drop_closed(&mut self, gone: impl Fn(&str, &str) -> bool) -> bool {
+        let over = |d: &Decision| !d.is_review() && !d.requests.is_empty() && d.requests.iter().all(|r| gone(&d.session_id, &r.id));
+        let before = self.decisions.len();
+        self.decisions.retain(|d| !over(d));
+        self.parts.iter_mut().for_each(|p| p.decisions.retain(|d| !over(d)));
+        self.decisions.len() != before
+    }
+
     pub fn settled(&mut self, id: &str, answered: Option<&str>, covered: &[(String, String)], shown: &[(String, String, Vec<String>)]) {
         if let Some(request) = answered {
             self.decisions.iter_mut().filter(|d| d.id() == id).for_each(|d| d.requests.retain(|r| r.id != request));

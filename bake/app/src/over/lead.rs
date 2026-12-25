@@ -28,11 +28,6 @@ pub fn part(s: &App, id: &str, k: &Kit) -> Option<El> {
     (note.is_some() || asks.is_some()).then(|| col().w_full().shrink().min_h(0.0).items_center().children(note).children(asks))
 }
 
-/// Whether the chat shows the decision's card, as its project's lead.
-pub fn shows_card(s: &App, chat: &str, id: &str) -> bool {
-    project_led_by(s, chat).is_some_and(|key| crate::over::crew_asks(s, key).iter().any(|d| d.id() == id))
-}
-
 fn in_panel(s: &App, id: &str) -> bool {
     crate::over::panel::is_open(s) && crate::session(s, id).is_some_and(|x| crate::ui::panel::selected(s, x) == crate::ui::panel_decisions::DECISIONS)
 }

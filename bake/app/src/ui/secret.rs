@@ -129,12 +129,14 @@ pub(crate) fn follow(s: &mut App) {
             continue;
         }
         let now = s.clock;
+        let going = s.secrets.asked.get(&request).is_some_and(|asked| super::answers::sending(s, &asked.session, &request));
         match s.secrets.asked.get_mut(&request) {
             Some(Asked { session, unlisted: unlisted @ None }) => {
                 *unlisted = Some(now);
                 let session = feed::composer::current(&s.rekeyed, session).to_string();
                 crate::fetch_requests(s, &session);
             }
+            Some(asked) if going => asked.unlisted = None,
             Some(Asked { unlisted: Some(since), .. }) if now - *since < UNLISTED_KEPT_SECS => {}
             _ => forget(s, &request),
         }
@@ -151,7 +153,10 @@ pub(crate) fn listed(s: &mut App, session: &str, requests: &[OpenRequest], fetch
     }
     let closed: Vec<String> = s.secrets.asked.iter().filter(|(request, asked)| current(&asked.session) == current(session) && !requests.iter().any(|r| r.id == **request) && !in_decisions(s).any(|(id, _)| id == request.as_str())).map(|(request, _)| request.clone()).collect();
     for request in closed {
-        forget(s, &request);
+        // The daemon leaves out a question while it passes on an answer, and puts it back if that's refused.
+        if !super::answers::sending(s, session, &request) && !super::answers::open_since(s, session, &request, fetched_at) {
+            forget(s, &request);
+        }
     }
 }
 

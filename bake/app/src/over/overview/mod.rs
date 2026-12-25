@@ -240,10 +240,6 @@ fn wanted(n: &Need, k: &Kit) -> El {
     row().w_full().gap(space::S4).items_start().child(action).child(parts::words(format!("· {who}"), META, theme::ink3(), k).wrap().max_lines(2).shrink().min_w(0.0))
 }
 
-pub fn shows_card(s: &App, key: &str, id: &str) -> bool {
-    your_move(&s.ov.needs, key).shown.into_iter().filter_map(|n| crate::over::need_acts::answering(s, n)).any(|d| d.id() == id)
-}
-
 fn decisions(s: &App, key: &str, band: Option<f32>, k: &Kit, main_kit: &Kit) -> Option<El> {
     let capped = your_move(&s.ov.needs, key);
     let total = capped.shown.len() + capped.hidden;

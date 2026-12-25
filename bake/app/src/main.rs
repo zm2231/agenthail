@@ -1754,6 +1754,7 @@ fn poll_all(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     }
     changed |= ui::session_menu::drain(s);
     changed |= over::inbox::drain(s);
+    changed |= ui::answers::poll(s);
     changed |= over::work::drain(s);
     changed |= over::search::drain(s);
     changed |= over::worksearch::drain(s);

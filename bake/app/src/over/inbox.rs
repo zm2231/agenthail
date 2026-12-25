@@ -86,6 +86,9 @@ pub struct State {
     unconfirmed_at: HashMap<String, Instant>,
     /// When to read again, to learn whether what isn't confirmed got there.
     recheck: Option<Instant>,
+    /// The newest word on each question any read listed, as `answers::key`.
+    pub words_on: HashMap<String, answers::Word>,
+    pub telling: Vec<answers::Telling>,
     pub notes: HashMap<String, (String, String)>,
     pub briefs: HashMap<String, BriefState>,
     pub version: Option<String>,
@@ -123,7 +126,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, commenting: HashMap::new(), acting: HashSet::new(), going: HashMap::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), recheck: None, notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, unreached: false, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default(), menu: None, shown: Default::default(), settled_log: Default::default() }
+        State { tx, rx, inbox: None, commenting: HashMap::new(), acting: HashSet::new(), going: HashMap::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), recheck: None, words_on: HashMap::new(), telling: Vec::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, unreached: false, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default(), menu: None, shown: Default::default(), settled_log: Default::default() }
     }
 }
 
@@ -154,6 +157,9 @@ impl State {
     pub fn rekey(&mut self, moved: impl Fn(&str) -> Option<String>) {
         for key in self.going.values_mut().flatten() {
             *key = moved(key).unwrap_or_else(|| key.clone());
+        }
+        for key in self.words_on.keys().filter(|key| moved(key).is_some()).cloned().collect::<Vec<_>>() {
+            crate::move_key(&mut self.words_on, &key, &moved(&key).expect("it moved"));
         }
         let held: Vec<(String, Instant)> = self.unconfirmed_at.iter().filter_map(|(hold, at)| Some((moved(hold)?, *at))).collect();
         for (hold, at) in held {
@@ -376,7 +382,8 @@ fn drain_done(s: &mut crate::App) -> bool {
                     let kept = &st.unconfirmed;
                     st.unconfirmed_at.retain(|hold, _| kept.contains(hold));
                 }
-                let asked: Vec<_> = match &heard {
+                let whole = heard.as_ref().filter(|(_, answered, _)| *answered).map(|(from, ..)| from.clone());
+                let asked: Vec<(String, Vec<feed::catalog::OpenRequest>)> = match &heard {
                     Some((_, true, said)) => said.decisions.iter().filter(|d| !d.is_review()).map(|d| (d.session_id.clone(), d.requests.clone())).collect(),
                     _ => Vec::new(),
                 };
@@ -391,9 +398,14 @@ fn drain_done(s: &mut crate::App) -> bool {
                 }
                 let was = shown_review(s);
                 s.ov.inbox.inbox = Some(inbox);
-                for (chat, requests) in asked {
+                if let Some(from) = whole {
+                    answers::heard(s, answers::From::Decisions(&from), &asked, started);
+                }
+                for (chat, mut requests) in asked {
+                    requests.retain(|r| !answers::closed(s, &chat, &r.id));
                     changed |= s.reopen_undelivered(&chat, &requests, started);
                 }
+                changed |= drop_closed(s);
                 if let Some(key) = was.filter(|_| shown_review(s).is_none()) {
                     crate::over::worksearch::read_back(s, &key);
                 }
@@ -485,11 +497,9 @@ fn drain_done(s: &mut crate::App) -> bool {
                     answers::went(s, going.clone(), if answered.is_some() { "Answered" } else { "Dismissed" });
                 }
                 if let Some(said) = failed {
-                    let card = card_in_view(s, &acted_id);
                     match going.first().and_then(|key| key.split_once('|')) {
-                        Some((chat, _)) if outcome == COMMENTED && !card => answers::say(s, chat, &said),
-                        _ if outcome == COMMENTED => {}
-                        _ => answers::failed(s, &going, &said, card),
+                        Some((chat, _)) if outcome == COMMENTED => answers::tell(s, chat, &said),
+                        _ => answers::failed(s, &going, &said, unsure),
                     }
                 }
                 if let Some(key) = back.as_ref().filter(|key| !decided.is_empty() && s.route() == Some(&agenthail_ui::nav::Route::work((*key).clone()))) {
@@ -664,19 +674,16 @@ fn title_of(s: &crate::App, d: &Decision) -> String {
     s.ov.d.reply_name(d)
 }
 
-/// Whether this decision's card is on screen, where what became of its answer is said.
-fn card_in_view(s: &crate::App, id: &str) -> bool {
-    use agenthail_ui::nav::ProjectView;
-    if answers::page_covered(s) {
-        return false;
+/// Takes out decisions with nothing left open, as a newer read of their chat says.
+pub fn drop_closed(s: &mut crate::App) -> bool {
+    let closed: HashSet<String> = s.ov.inbox.words_on.iter().filter(|(_, word)| !word.open).map(|(key, _)| key.clone()).collect();
+    let rekeyed = s.rekeyed.clone();
+    let gone = |session: &str, request: &str| closed.contains(&request_hold(feed::composer::current(&rekeyed, session), request));
+    let dropped = s.ov.inbox.inbox.as_mut().is_some_and(|inbox| inbox.drop_closed(gone));
+    if dropped {
+        s.ov.live.touch();
     }
-    let crew = |chat: &str| crate::over::lead::shows_card(s, chat, id);
-    let shows = |at: &agenthail_ui::nav::Route| match (at.project_key(), at.view()) {
-        (Some(key), Some(ProjectView::Overview)) => crate::over::overview::shows_card(s, key, id),
-        (Some(key), Some(ProjectView::Decisions)) => crate::over::decisions_page::shows_card(s, key, id),
-        _ => at.is(agenthail_ui::nav::HOME) && crate::over::home::shows_card(s, id) || at.session_id().is_some_and(crew),
-    };
-    crate::shell::splits::drawn(crate::ui::window::main_panes(s)).filter_map(|p| p.nav.route()).any(shows)
+    dropped
 }
 
 /// Does it unless an answer to one of `requests` is on its way or was sent, from this card or another.
