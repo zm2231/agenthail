@@ -6,6 +6,7 @@ use std::rc::Rc;
 use agenthail_ui::theme::{space, radius};
 use rune_kit::Kit;
 use super::*;
+use super::spot::Spot;
 use crate::Confirm;
 use crate::shell::beside;
 use super::chat_look as look;
@@ -408,31 +409,26 @@ impl Edits {
     }
 }
 
-/// Where a chat's edits are laid out: the window's panel, or a page in one tab of a pane.
-#[derive(Clone, Copy, PartialEq)]
-pub(crate) enum DiffOf {
-    Panel,
-    Page(super::chat_pane::Id, agenthail_ui::nav::TabId),
+/// The edits laid out in each place a chat's Changes are drawn.
+trait EditsIn: Sized {
+    fn page(self, s: &App) -> Option<&OnPage>;
+    fn page_mut(self, s: &mut App) -> Option<&mut OnPage>;
+    fn of(self, s: &App) -> (&rune_kit::diff::DiffState, &Shown);
+    fn of_mut(self, s: &mut App) -> (&mut rune_kit::diff::DiffState, &mut Shown);
 }
 
-impl DiffOf {
-    /// The page on show in this pane.
-    pub(crate) fn here(s: &App) -> DiffOf {
-        let nav = &s.chat().nav;
-        DiffOf::Page(s.chat().id, nav.ids()[nav.active()])
-    }
-
+impl EditsIn for Spot {
     fn page(self, s: &App) -> Option<&OnPage> {
         match self {
-            DiffOf::Panel => None,
-            DiffOf::Page(pane, tab) => Some(s.chats.get(pane)?.page::<Edits>().on(tab)),
+            Spot::Panel => None,
+            Spot::Page(pane, tab) => Some(s.chats.get(pane)?.page::<Edits>().on(tab)),
         }
     }
 
     fn page_mut(self, s: &mut App) -> Option<&mut OnPage> {
         match self {
-            DiffOf::Panel => None,
-            DiffOf::Page(pane, tab) => Some(s.chats.get_mut(pane)?.page_mut::<Edits>().tabs.entry(tab).or_default()),
+            Spot::Panel => None,
+            Spot::Page(pane, tab) => Some(s.chats.get_mut(pane)?.page_mut::<Edits>().tabs.entry(tab).or_default()),
         }
     }
 
@@ -447,18 +443,10 @@ impl DiffOf {
         let page = self.page_mut(s).expect("it's a page");
         (&mut page.diff, &mut page.shown)
     }
-
-    /// A name for one of its elements, as it may be drawn in several places at once.
-    fn key(self, name: &str) -> String {
-        match self {
-            DiffOf::Panel => name.to_string(),
-            DiffOf::Page(pane, tab) => format!("{name}-page-{pane}-{tab}"),
-        }
-    }
 }
 
 pub(crate) fn show_edits(s: &mut App, id: &str) {
-    show_edits_in(s, DiffOf::Panel, id);
+    show_edits_in(s, Spot::Panel, id);
 }
 
 /// Lets go of what tabs that aren't in this pane any more kept.
@@ -472,7 +460,7 @@ pub(crate) fn drop_closed(s: &mut App) {
 
 /// Keeps the page on show in this pane up with its chat. Whether it changed.
 pub(crate) fn follow_edits(s: &mut App, id: &str) -> bool {
-    let place = DiffOf::here(s);
+    let place = Spot::here(s);
     let now = s.panes.get(id).map(|p| (p.generation, p.transcript.revision, whole(p), s.laid.takes.get(), s.built_at.to_bits()));
     let Some(page) = place.page_mut(s) else { return false };
     if page.looked == now && !(page.waiting > 0 && page.at.get() < 1.0) {
@@ -482,7 +470,7 @@ pub(crate) fn follow_edits(s: &mut App, id: &str) -> bool {
     show_edits_in(s, place, id)
 }
 
-pub(crate) fn show_edits_in(s: &mut App, place: DiffOf, id: &str) -> bool {
+pub(crate) fn show_edits_in(s: &mut App, place: Spot, id: &str) -> bool {
     let laid = laid(s, id);
     let down = place.page(s).is_some_and(|p| p.at.get() >= 1.0);
     let (_, shown) = place.of(s);
@@ -631,12 +619,12 @@ fn focus_switch(k: &Kit) -> El {
 }
 
 pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
-    changes_in(s, DiffOf::Panel, id, k)
+    changes_in(s, Spot::Panel, id, k)
 }
 
 /// Said on a page while the start of its chat hasn't been read, as edits made there aren't on it.
-fn further_back(s: &App, place: DiffOf, id: &str, k: &Kit) -> Option<El> {
-    let earlier = &s.panes.get(id).filter(|_| place != DiffOf::Panel)?.earlier;
+fn further_back(s: &App, place: Spot, id: &str, k: &Kit) -> Option<El> {
+    let earlier = &s.panes.get(id).filter(|_| place != Spot::Panel)?.earlier;
     if earlier.note.is_none() && earlier.next.is_none_or(|next| next == 0) {
         return None;
     }
@@ -654,7 +642,7 @@ fn further_back(s: &App, place: DiffOf, id: &str, k: &Kit) -> Option<El> {
     Some(row().w_full().pt(space::S8).px(space::S8).gap(space::S8).items_center().child(text(said).font(k.text(META)).color(ink3()).truncate().min_w(0.0)).child(el().grow(1.0)).children(more))
 }
 
-pub(crate) fn changes_in(s: &App, place: DiffOf, id: &str, k: &Kit) -> El {
+pub(crate) fn changes_in(s: &App, place: Spot, id: &str, k: &Kit) -> El {
     let (diff, shown) = place.of(s);
     let kept = feed::composer::current(&s.rekeyed, &shown.chat) == id && !diff.files().is_empty();
     if !kept && !has_edits(s, id) {
@@ -711,11 +699,11 @@ pub(crate) fn changes_in(s: &App, place: DiffOf, id: &str, k: &Kit) -> El {
 
 pub const DIFF_SCROLL: &str = "diff/scroll";
 
-pub(crate) fn diff_scroll(place: DiffOf) -> String {
+pub(crate) fn diff_scroll(place: Spot) -> String {
     format!("{}/scroll", place.key("diff"))
 }
 
-fn file_row(s: &App, place: DiffOf, f: usize, collapsed: bool, k: &Kit) -> El {
+fn file_row(s: &App, place: Spot, f: usize, collapsed: bool, k: &Kit) -> El {
     let Some(file) = place.of(s).0.files().get(f) else { return el() };
     let (adds, dels) = (file.additions(), file.deletions());
     let path = file.path().to_string();

@@ -50,6 +50,7 @@ pub(crate) mod rail;
 pub(crate) mod session;
 mod session_dialogs;
 pub(crate) mod session_ops;
+pub mod spot;
 pub(crate) mod subagents;
 pub mod text_size;
 pub mod turn_options;

@@ -1,6 +1,7 @@
 use super::Feature;
 use crate::kinds::*;
-use crate::ui::session::{self, DiffOf, Edits};
+use crate::ui::session::{self, Edits};
+use crate::ui::spot::Spot;
 
 /// A chat's edits on a page of their own, at `changes/<chat>`.
 pub struct Changes;
@@ -41,7 +42,7 @@ impl Kind for Changes {
         rune_kit::KitCx::with_kit(cx, d.chrome, |cx| {
             let k = rune_kit::KitCx::kit(cx);
             let title = crate::over::ui::crumb(&[(&crate::ui::tabs::session_title(s, id), false), ("Changes", true)], &k);
-            let body = rune::col().w_full().h_full().child(session::changes_in(s, DiffOf::here(s), id, &k));
+            let body = rune::col().w_full().h_full().child(session::changes_in(s, Spot::here(s), id, &k));
             let page = agenthail_ui::page::Page::new(body).title(crate::over::nav::title(s, &k, title)).actions(crate::over::ui::needs_button(s, &k));
             crate::over::ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, &main_kit)
         })
@@ -86,7 +87,7 @@ impl Kind for Changes {
     }
 
     fn scrolls(&self, s: &App, _: &Route) -> Option<Under> {
-        Under::list(session::diff_scroll(DiffOf::here(s)))
+        Under::list(session::diff_scroll(Spot::here(s)))
     }
 
     fn state(&self) -> Option<Box<dyn std::any::Any>> {
