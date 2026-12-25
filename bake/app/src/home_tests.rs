@@ -445,7 +445,53 @@ fn a_plugin_draws_home_as_the_app_does_and_its_cards_are_answered_the_same() {
         same(&mut both, "when this computer's couldn't be read");
         both.iter_mut().for_each(|rt| rt.update(|s, _| s.ov.inbox.unreached = false));
         same(&mut both, "and once it was");
+        // A request that arrives changes the counts with the cards, before everything is read again.
+        let was = both[0].state.ov.needs.clone();
+        both.iter_mut().for_each(|rt| {
+            rt.update(|s, _| {
+                let one = feed::derive::needs::Need { kind: feed::derive::needs::NeedKind::Question, group: feed::derive::needs::Group::Waiting, project: "agenthail".into(), project_key: "p1".into(), title: "May I run the migration?".into(), who: "@a".into(), at: "2026-11-27T09:45:00Z".into(), target: crate::over::Target::Session("a".into()), host: String::new(), label: None, questions: 1, full: String::new() };
+                s.ov.needs.push(one);
+            });
+        });
+        same(&mut both, "a request arrives");
+        // The first card's own field, where a person was writing when it did.
+        both.iter_mut().for_each(|rt| {
+            let [x, y, w, h] = rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref() == Some("") && e.path.contains("ask-card-ask:ask-1")).map(|e| e.rect).min_by(|a, b| a[1].total_cmp(&b[1])).expect("the card has a field");
+            rt.pointer_move(x + w / 2.0, y + h / 2.0);
+            rt.pointer_down(x + w / 2.0, y + h / 2.0);
+            rt.pointer_up(x + w / 2.0, y + h / 2.0);
+            rt.frame(DT);
+            for word in ["Nei", "ther"] {
+                word.chars().for_each(|c| {
+                    rt.key(rune::KeyEvent { key: rune::Key::Text(c.into()), mods: rune::Mods::default() });
+                });
+                rt.frame(DT);
+                rt.update(|s, _| {
+                    if s.ov.needs.len() > 1 {
+                        s.ov.needs.truncate(1);
+                        return;
+                    }
+                    let one = s.ov.needs.last().unwrap().clone();
+                    s.ov.needs.push(feed::derive::needs::Need { target: crate::over::Target::Session("b".into()), title: "And this one?".into(), ..one });
+                });
+                rt.frame(DT);
+            }
+            assert!(texts(rt).iter().any(|t| t == "Neither"), "as a plugin: {} what's typed goes on where it was: {:?}", rt.presented("plugin-page").is_some(), texts(rt));
+        });
+        same(&mut both, "typing in a card as another comes and goes");
+        both.iter_mut().for_each(|rt| rt.update(|s, _| s.ov.needs = was.clone()));
+        same(&mut both, "and is answered elsewhere");
         if size.1 < 2000.0 {
+            for count in ["home-count-projects", "home-count-needs"] {
+                both.iter_mut().for_each(|rt| press(rt, count));
+                same(&mut both, count);
+            }
+            for size in [(730.0, 1850.0), (730.0, 600.0), (1440.0, 600.0), (1440.0, 1030.0)] {
+                both.iter_mut().for_each(|rt| {
+                    rt.set_viewport(size, 1.0);
+                });
+                same(&mut both, "resized");
+            }
             continue;
         }
         for words in ["Show 2 more", "Quiet projects (2)", "Keep the test account", "Wait for Monday"] {

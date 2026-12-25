@@ -82,6 +82,9 @@ declare module "@agenthail/api" {
     export function height(name: string): number | undefined;
     export function height(): number;
 
+    /** Scrolls this page to the element with that `key`. Only works straight from a press or a command. */
+    export function show(key: string): void;
+
     /** Points at the text size the person chose. Any `size` is scaled already. */
     export function scaled(points: number): number;
 

@@ -1,5 +1,5 @@
 // Home, as a plugin. It draws the page the app draws by itself without it, from nothing but @agenthail/api.
-import { app, height, open, run, scaled, type Project } from "@agenthail/api";
+import { app, height, open, run, scaled, show, type Project } from "@agenthail/api";
 
 const SHOWN = 3;
 const WEEK = 24 * 7;
@@ -23,23 +23,23 @@ function Dots({ parts }: { parts: any[] }) {
     return parts.flatMap((part, i) => (i > 0 ? [<text type="meta" color="ink3">·</text>, part] : [part]));
 }
 
+function Count({ id, said, color, onPress }: { id: string; said: string; color: string; onPress: () => void }) {
+    return <row key={id} radius={999} hover="hover" onPress={onPress}><text type="meta" color={color}>{said}</text></row>;
+}
+
 function Header({ projects }: { projects: number }) {
     const { state, list } = app.needs;
     const parts = [];
     if (state !== "known") {
         parts.push(<text type="meta" color="ink2">{state === "failed" ? "Couldn't read what needs you" : "Looking for what needs you"}</text>);
     } else if (list.length > 0) {
-        parts.push(<text key="home-count-needs" type="meta" color="you">{`${list.length} ${list.length === 1 ? "needs" : "need"} you`}</text>);
+        parts.push(<Count id="home-count-needs" color="you" said={`${list.length} ${list.length === 1 ? "needs" : "need"} you`} onPress={() => show("home-your-move")} />);
     }
     if (app.current) {
-        parts.push(
-            <row key="home-count-working" radius={999} hover="hover" onPress={() => run("showWorking")}>
-                <text type="meta" color="ink2">{`${app.working} working`}</text>
-            </row>,
-        );
+        parts.push(<Count id="home-count-working" color="ink2" said={`${app.working} working`} onPress={() => run("showWorking")} />);
     }
     if (app.listed) {
-        parts.push(<text key="home-count-projects" type="meta" color="ink2">{`across ${count(projects, "project", "projects")}`}</text>);
+        parts.push(<Count id="home-count-projects" color="ink2" said={`across ${count(projects, "project", "projects")}`} onPress={() => show("home-projects")} />);
     }
     return (
         <measured name="header">

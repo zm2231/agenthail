@@ -53,6 +53,7 @@ const DEEPEST: usize = 32;
 /// How tall a page is taken to be until it has been drawn once, and where that's kept.
 const TALL: usize = 900;
 const HEIGHT: &str = "plugin-height";
+const WIDTH: &str = "plugin-width";
 /// What the sizes a plugin measures are kept under in its pane.
 const MEASURED: &str = "plugin-height/";
 const SEEN: usize = 4 * MOST_DRAWN;
@@ -107,6 +108,8 @@ pub enum Can {
 enum What {
     Open { at: String, tab: bool },
     Run(String),
+    /// Scrolls the page to an element of its own, by its key.
+    Show(String),
     Send { chat: String, words: String },
 }
 
@@ -254,7 +257,7 @@ fn api(host: &mut Host, shared: &Rc<Shared>, can: &[Can]) -> JsResult<()> {
     *shared.object.borrow_mut() = Some(object);
     ctx.obj_set_str(module, "app", app);
     type Made = fn(String, bool) -> What;
-    let calls: [(&str, Made); 2] = [("open", |at, tab| What::Open { at, tab }), ("run", |command, _| What::Run(command))];
+    let calls: [(&str, Made); 3] = [("show", |key, _| What::Show(key)), ("open", |at, tab| What::Open { at, tab }), ("run", |command, _| What::Run(command))];
     for (name, what) in calls {
         // A plugin's script holds this, and this mustn't hold the script.
         let shared = Rc::downgrade(shared);
@@ -736,7 +739,7 @@ impl Shared {
         let mut go = self.go.borrow_mut();
         let Some(go) = go.as_mut() else { return Err(NOT_BY_HAND) };
         let fits = match &what {
-            What::Open { at: text, .. } | What::Run(text) => text.len() <= LONGEST_ASKED,
+            What::Open { at: text, .. } | What::Run(text) | What::Show(text) => text.len() <= LONGEST_ASKED,
             What::Send { chat, words } => chat.len() <= LONGEST_ASKED && words.len() <= LONGEST_SENT,
         };
         if !fits || go.asked.len() >= MOST_ASKED {
@@ -853,6 +856,8 @@ impl Plugin {
             }
         }
         room.cards.take();
+        // One name however it was drawn, so a press or a cursor on it is still on it after.
+        let made = made.map(|page| page.map(|page| page.key("plugin-root")));
         *self.broke.borrow_mut() = made.as_ref().err().map(|why| {
             eprintln!("agenthail: plugin {}: {}", self.name, why.message);
             Broke { why: why.clone(), version: self.script.version() }
@@ -1016,6 +1021,10 @@ fn now(s: &App) -> Rc<Data> {
     let mut looked: Vec<_> = s.ov.looked.iter().collect();
     looked.sort();
     looked.hash(&mut as_of);
+    // An arriving request changes these at once, and who's working and waiting with them.
+    for need in &s.ov.needs {
+        (format!("{:?}", need.target), &need.project_key, &need.title).hash(&mut as_of);
+    }
     let as_of = as_of.finish();
     if let Some((at, now)) = &*s.plugins.now.borrow()
         && *at == as_of
@@ -1130,6 +1139,11 @@ fn answer(s: &mut App, from: Id, what: What, tx: &mut Tx) {
         What::Run(command) if in_use => {
             crate::ui::window::asked(s, |s| crate::commands::run(s, &command, tx));
         }
+        What::Show(key) => {
+            if let Some(page) = s.chats.get(from).map(|pane| pane.key("plugin-page")) {
+                tx.scroll_into_view_in(page, key);
+            }
+        }
         What::Run(_) | What::Send { .. } => {}
     }
 }
@@ -1214,6 +1228,10 @@ pub fn get<'a>(s: &'a App, name: &str) -> Option<&'a Plugin> {
 
 /// A page drawn by a plugin in place of the app, unless it can't or draws nothing, when the app draws it again.
 pub fn instead(s: &App, cx: &mut Cx<App>, at: &Route, chrome: &rune_kit::KitTheme) -> Option<El> {
+    if agenthail_ui::form::touch() {
+        // Touch layouts make room for the keyboard and for thumbs in ways a plugin's page doesn't yet.
+        return None;
+    }
     let plugin = s.plugins.plugins.iter().find(|p| p.manifest.replaces.as_deref() == Some(at.kind()) && at.parts().is_empty())?;
     let page = plugin.page(s, cx, s.chat().id, chrome).ok()??;
     Some(framed(s, cx, plugin, page, chrome, Some(at)))
@@ -1254,6 +1272,12 @@ fn framed(s: &App, cx: &mut Cx<App>, plugin: &Plugin, page: El, chrome: &rune_ki
             .scroll(rune::ScrollSpec { stick_bottom: false })
             .on_layout(move |s: &mut App, r: [f32; 4]| {
                 crate::over::ui::keep_width(s, pane, HEIGHT, r[3]);
+                // What isn't drawn now won't be measured again, and was measured at another width.
+                if crate::over::ui::keep_width(s, pane, WIDTH, r[2])
+                    && let Some(pane) = s.chats.get_mut(pane)
+                {
+                    pane.sizes.retain(|key, _| !key.starts_with(MEASURED));
+                }
             })
             .child(page);
         let page = match instead_of.and_then(|at| crate::kinds::of(at).toolbar(s, &k)) {

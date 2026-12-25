@@ -15,7 +15,8 @@ and says why. To keep something across versions, export `saveHotState()` and `lo
 isn't taken in.
 
 `replaces` names a built-in page: `home`, `chats` or `apps`. The app draws its own again when the plugin goes, breaks, or
-returns `null`. The command's keys are used only while nothing else has them.
+returns `null`, and always on a phone or tablet, where a
+plugin's page doesn't make room for the keyboard yet. The command's keys are used only while nothing else has them.
 
 ## What it can use
 
@@ -40,6 +41,8 @@ These look and work as they do everywhere else in the app:
 | `<icon name size color />`, `<avatar name />` | An unknown icon name says which there are. |
 | `<need id />` | The card for one of `app.needs.list`, with its answers. The plugin says where it goes; it can't read what's picked or answer. Once a page, and not in a `virtualList`'s row. |
 | `<measured name>…</measured>` | `height(name)` is how tall it was, for a page that shows only what fits. |
+
+`show(key)` scrolls the page to an element of its own.
 
 `bake/plugins/home` is Home made of these. It draws the same page as the app's own, and the app's tests for Home run on both.
 
