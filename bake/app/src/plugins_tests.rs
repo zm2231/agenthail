@@ -520,17 +520,17 @@ fn a_list_is_as_tall_as_its_rows_and_every_row_can_be_reached() {
     if !isolated("plugins::a_list_is_as_tall_as_its_rows_and_every_row_can_be_reached") {
         return;
     }
-    let dir = Dir::new("plugin-heights");
+    // Each has a folder of its own, there as long as its page is, since a plugin goes when its folder does.
     let shown = |name: &'static str, made: &str| {
         let ui = format!("import * as ui from '@rune/ui'; const list = (count, more = {{}}) => ui.virtualList({{ count, estimatedRowHeight: 24, version: 1, renderRow: (i) => ui.row({{ h: 24 }}, [ui.text(`Row ${{i}}`)]), ...more }}); export function render() {{ return {made}; }}");
+        let dir = Dir::new(&format!("plugin-heights-{name}"));
         let (mut rt, _) = with(&dir, name, json!({ "title": name, "page": true }), &ui);
         rt.update(move |s, _| crate::over::nav::go(s, page(name)));
         settle(&mut rt);
-        std::fs::remove_dir_all(std::path::PathBuf::from(dir.path()).join("plugins").join(name)).unwrap();
-        rt
+        (rt, dir)
     };
     for (name, made) in [("loose", "ui.col({}, [list(3), ui.text('Footer')])"), ("filled", "ui.col({ w: 'full', h: 'full' }, [list(3), ui.text('Footer')])")] {
-        let rt = shown(name, made);
+        let (rt, _dir) = shown(name, made);
         let (first, footer) = (row(&rt, "Row 0").expect(name), row(&rt, "Footer").expect(name));
         assert!((footer[1] - first[1] - 72.0).abs() < 12.0, "{name}: the footer is right below three rows: {first:?} {footer:?}");
     }
@@ -540,7 +540,7 @@ fn a_list_is_as_tall_as_its_rows_and_every_row_can_be_reached() {
         ("bare-inline", "[list(400, { scrollY: false }), ui.text('Footer')]"),
         ("nested", "ui.col({}, [ui.text('Title'), ui.col({}, [list(400)]), ui.text('Footer')])"),
     ] {
-        let mut rt = shown(name, made);
+        let (mut rt, _dir) = shown(name, made);
         let at = row(&rt, "Row 3").expect(name);
         rt.pointer_move(at[0] + 5.0, at[1] + 5.0);
         for _ in 0..60 {
@@ -556,7 +556,7 @@ fn a_list_is_as_tall_as_its_rows_and_every_row_can_be_reached() {
         ("columns", "ui.row({ w: 'full' }, [ui.col({ grow: 1 }, [ui.box({ h: 1500 }), ui.text('Footer')]), ui.col({ grow: 1 }, [ui.text('Beside')])])"),
         ("scrolls", "ui.col({ w: 'full', h: 'full', scrollY: true }, [ui.box({ h: 1500 }), ui.text('Footer')])"),
     ] {
-        let mut rt = shown(name, made);
+        let (mut rt, _dir) = shown(name, made);
         for _ in 0..20 {
             rt.wheel(700.0, 450.0, -400.0);
             rt.frame(DT);
@@ -569,17 +569,17 @@ fn a_list_is_as_tall_as_its_rows_and_every_row_can_be_reached() {
         ("jumps", "ui.col({ h: 'full' }, [ui.text('Title'), list(400, { key: 'rows', scrollToIndex: 190 }), ui.text('Footer')])"),
         ("section", "ui.col({ h: 'full' }, [ui.text('Title'), ui.col({ shrink: true, minH: 0, pad: 12 }, [list(400, { key: 'rows', scrollToIndex: 190 })]), ui.text('Footer')])"),
     ] {
-        let rt = shown(name, made);
+        let (rt, _dir) = shown(name, made);
         for words in ["Title", "Row 190", "Footer"] {
             assert!(row(&rt, words).is_some_and(|r| r[1] > 0.0 && r[1] + r[3] <= 900.0), "{name}: {words} is in view: {:?}", row(&rt, words));
         }
     }
-    let rt = shown("log", "ui.col({ w: 'full', h: 'full', scrollY: true, stickBottom: true }, [ui.box({ h: 1500 }), ui.text('Latest')])");
+    let (rt, _dir) = shown("log", "ui.col({ w: 'full', h: 'full', scrollY: true, stickBottom: true }, [ui.box({ h: 1500 }), ui.text('Latest')])");
     assert!(row(&rt, "Latest").is_some_and(|r| r[1] < 900.0), "a log starts at its end: {:?}", row(&rt, "Latest"));
-    let rt = shown("card", "ui.col({}, [ui.col({ h: 120, justify: 'end' }, [ui.text('In')]), ui.text('Under')])");
+    let (rt, _dir) = shown("card", "ui.col({}, [ui.col({ h: 120, justify: 'end' }, [ui.text('In')]), ui.text('Under')])");
     let (inside, under) = (row(&rt, "In").unwrap(), row(&rt, "Under").unwrap());
     assert!((under[1] - inside[1] - inside[3]).abs() < 12.0, "a height it chose is kept: {inside:?} {under:?}");
-    let rt = shown("wide", "ui.row({ w: 600, h: 'full' }, [list(400, { w: '40%', key: 'one' }), list(400, { w: '40%', key: 'two' })])");
+    let (rt, _dir) = shown("wide", "ui.row({ w: 600, h: 'full' }, [list(400, { w: '40%', key: 'one' }), list(400, { w: '40%', key: 'two' })])");
     let two: Vec<f32> = rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Row 0")).map(|e| e.rect[0]).collect();
     assert!(two.len() == 2 && (two[1] - two[0] - 240.0).abs() < 1.0, "each keeps its width: {two:?}");
 }

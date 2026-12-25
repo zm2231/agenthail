@@ -205,7 +205,7 @@ fn a_secret_answer_follows_its_chat_to_a_new_id() {
     settle(&mut rt);
     let later = |secs| std::time::Instant::now() + std::time::Duration::from_secs(secs);
     let open: feed::catalog::OpenRequest = serde_json::from_value(secret_ask(json!(true))).unwrap();
-    let reads = rt.state.request_reads.asked();
+    let reads = rt.state.request_reads.wanted();
     rt.update(|s, _| {
         s.rekeyed.insert("lead".into(), "lead-2".into());
         s.requests.remove("lead");
@@ -214,11 +214,11 @@ fn a_secret_answer_follows_its_chat_to_a_new_id() {
     send(&rt, Bg::Requests("lead".into(), Vec::new(), later(4)));
     settle(&mut rt);
     assert_eq!(held(&rt).as_deref(), Some(FAKE), "an older list under the old id says nothing");
-    assert_eq!(rt.state.request_reads.asked(), reads);
+    assert_eq!(rt.state.request_reads.wanted(), reads);
     answered.store(true, Ordering::SeqCst);
     send(&rt, Bg::RequestsInPart("lead-2".into(), Vec::new(), later(6)));
     settle(&mut rt);
-    assert!(rt.state.request_reads.asked() > reads, "the app asks whether it is closed");
+    assert!(rt.state.request_reads.wanted() > reads, "the app asks whether it is closed");
     assert_eq!(held(&rt).as_deref(), Some(FAKE));
     send(&rt, Bg::Requests("lead-2".into(), Vec::new(), later(7)));
     settle(&mut rt);
