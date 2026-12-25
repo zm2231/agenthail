@@ -962,9 +962,10 @@ impl Plugin {
             }
         }
         room.cards.take();
-        // One name however it was drawn, so a press or a cursor on it is still on it after, and the plugin's own, so neither
-        // carries over to another's page.
-        let made = made.map(|page| page.map(|page| page.key(format!("plugin-root-{}", self.name))));
+        // One name however it was drawn, so a press or a cursor on it is still on it after. It's this page's and this plugin's
+        // own, so neither carries over to another.
+        let on = s.route().map_or("", |at| at.kind());
+        let made = made.map(|page| page.map(|page| page.key(format!("plugin-root-{}-{on}", self.name))));
         *self.broke.borrow_mut() = made.as_ref().err().map(|why| {
             eprintln!("agenthail: plugin {}: {}", self.name, why.message);
             Broke { why: why.clone(), version: self.script.version() }
@@ -1381,6 +1382,12 @@ fn drawing<'a>(s: &'a App, at: &Route) -> Option<&'a Plugin> {
 
 /// A page drawn by a plugin in place of the app, unless it can't or draws nothing, when the app draws it again.
 pub fn instead(s: &App, cx: &mut Cx<App>, at: &Route, d: &mut Drawing) -> Option<El> {
+    // Whatever the pane showed before, this drawing says who draws it now.
+    for plugin in &s.plugins.plugins {
+        if let Some(room) = plugin.shared.rooms.borrow().get(&s.chat().id) {
+            room.stands_in.set(false);
+        }
+    }
     if agenthail_ui::form::touch() {
         // Touch layouts make room for the keyboard and for thumbs in ways a plugin's page doesn't yet.
         return None;

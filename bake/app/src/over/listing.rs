@@ -52,8 +52,8 @@ pub struct State {
     stale: bool,
     visible: bool,
     seq: u64,
-    /// Projects opened up in a list that's been asked for but not read yet.
-    pub opened: HashSet<String>,
+    /// Projects opened up in a list that's asked for but not read yet, with what was asked.
+    opened: Option<(Request, HashSet<String>)>,
     /// Counts changes to what was read.
     pub changes: u64,
     tx: Sender<Reply>,
@@ -86,7 +86,7 @@ impl Default for State {
             stale: false,
             visible: false,
             seq: 0,
-            opened: HashSet::new(),
+            opened: None,
             changes: 0,
             tx,
             rx,
@@ -159,6 +159,21 @@ pub fn request(s: &App) -> Request {
         status: state(s).status.clone(),
         query: state(s).query.text.trim().to_string(),
     }
+}
+
+/// Shows all of a project, or its first few, in the list that's asked for. One that isn't read yet has it once it is.
+pub fn unfold(s: &mut App, project: String, all: bool) {
+    let (current, want) = (current(s), request(s));
+    let st = state_mut(s);
+    let projects = if current {
+        &mut st.expanded
+    } else {
+        if st.opened.as_ref().is_none_or(|(of, _)| *of != want) {
+            st.opened = Some((want, HashSet::new()));
+        }
+        &mut st.opened.as_mut().expect("it was just put there").1
+    };
+    if all { projects.insert(project) } else { projects.remove(&project) };
 }
 
 fn ask(s: &mut App, read: Read, request: Request) {
@@ -296,7 +311,7 @@ fn take(s: &mut App, read: Read, request: Request, got: Result<Got, String>) {
                 }
             }
             if read == Read::First {
-                st.expanded = std::mem::take(&mut st.opened);
+                st.expanded = st.opened.take().filter(|(of, _)| *of == request).map(|(_, projects)| projects).unwrap_or_default();
             }
             if read != Read::More {
                 st.filled.clear();

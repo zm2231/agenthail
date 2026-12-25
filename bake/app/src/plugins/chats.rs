@@ -279,7 +279,6 @@ fn load(given: &[Data]) -> Result<Ask, String> {
 pub fn answer(s: &mut App, from: Id, ask: Ask) {
     match ask {
         Ask::Narrow(change) => listing::change(s, from, |list: &mut State| {
-            list.opened.clear();
             if let Some(search) = change.search.filter(|x| *x != list.query.text) {
                 let focused = list.query.focused;
                 list.query = TextEdit::new(&search);
@@ -293,13 +292,7 @@ pub fn answer(s: &mut App, from: Id, ask: Ask) {
             }
         }),
         Ask::Unfold { project, all } => {
-            // Of the list that's asked for, which may not be the one that's read.
-            let read = chat_pane::within(s, from, |s| listing::current(s)).unwrap_or(true);
-            listing::change(s, from, |list| {
-                for of in std::iter::once(&mut list.expanded).chain((!read).then_some(&mut list.opened)) {
-                    if all { of.insert(project.clone()) } else { of.remove(&project) };
-                }
-            });
+            chat_pane::within(s, from, |s| listing::unfold(s, project, all));
         }
         Ask::More | Ask::Again => {
             chat_pane::within(s, from, |s| {

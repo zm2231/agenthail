@@ -742,13 +742,15 @@ fn one_press_narrows_and_opens_up_the_list_it_asks_for_and_a_page_that_breaks_ha
     if !isolated("chats::one_press_narrows_and_opens_up_the_list_it_asks_for_and_a_page_that_breaks_has_no_say") {
         return;
     }
-    let ui = r#"import { chats } from "@agenthail/api";
-    let broken = false;
+    let ui = r#"import { chats, open, run } from "@agenthail/api";
+    let broken = false, gone = false;
     const list = () => { try { return chats.list(); } catch { return null; } };
     export function render() {
         const here = list();
         if (broken && here !== null) throw new Error("broken");
-        return <col gap={300}>
+        if (gone && here !== null) return null;
+        return <col gap={130}>
+            <row key="come" h={30} onPress={() => { gone = true; open("chats"); run("plugin.mine.archived"); }}>Come</row>
             <select name="pick" label="Pick" options={[{ value: "a", label: here ? "Of the chats" : "Of the page" }]} onChoose={() => {}} />
             <row key="both" h={30} onPress={() => { chats.narrow({ scope: "all" }); chats.unfold("p4", true); }}>Both</row>
             <row key="mixed" h={30} onPress={() => { chats.narrow({ scope: "archived" }); try { chats.load("more"); } catch {} }}>Mixed</row>
@@ -756,12 +758,13 @@ fn one_press_narrows_and_opens_up_the_list_it_asks_for_and_a_page_that_breaks_ha
         </col>;
     }
     export function archived() { chats.narrow({ scope: "archived" }); }
-    export function fail() { broken = true; }"#;
+    export function fail() { broken = true; }
+    export function mend() { gone = false; }"#;
     let dir = Dir::new("chats-together");
     let plugins = std::path::PathBuf::from(dir.path()).join("plugins");
     std::fs::create_dir_all(plugins.join("mine")).unwrap();
     std::fs::write(plugins.join("mine/ui.tsx"), ui).unwrap();
-    std::fs::write(plugins.join("mine/plugin.json"), json!({"title": "Mine", "page": true, "replaces": "chats", "commands": [{"name": "archived", "title": "Archived"}, {"name": "fail", "title": "Fail"}]}).to_string()).unwrap();
+    std::fs::write(plugins.join("mine/plugin.json"), json!({"title": "Mine", "page": true, "replaces": "chats", "commands": [{"name": "archived", "title": "Archived"}, {"name": "fail", "title": "Fail"}, {"name": "mend", "title": "Mend"}]}).to_string()).unwrap();
     let (mut rt, server) = opened(&dir, (1440.0, 900.0), false);
     rt.update(move |s, _| crate::plugins::start(s, plugins));
     let start = std::time::Instant::now();
@@ -801,6 +804,61 @@ fn one_press_narrows_and_opens_up_the_list_it_asks_for_and_a_page_that_breaks_ha
         rt.update(move |s, tx| _ = crate::commands::run(s, id, tx));
         rest(rt);
     };
+    // What it drew on an earlier visit gives it no say before it has drawn this time.
+    rt.update(|s, _| crate::over::nav::go(s, Route::at("plugin", vec!["mine".into()])));
+    frames(&mut rt);
+    let was = asked(&server);
+    tap(&mut rt, "come");
+    rest(&mut rt);
+    assert!(rt.state.route() == Some(&Route::chats()) && says(&rt, "All statuses"), "the app draws it");
+    assert_eq!((asked(&server), listing::request(&rt.state).scope.as_str()), (was, "all"));
+    run(&mut rt, "plugin.mine.mend");
+    assert!(rt.find("both").is_some());
+
+    // Nor does a press begun on one of its pages end on the other.
+    let (x, y) = rt.find("plugin-select-pick-0-trigger").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.frame(DT);
+    rt.update(|s, _| crate::over::nav::go(s, Route::at("plugin", vec!["mine".into()])));
+    frames(&mut rt);
+    assert_eq!(rt.find("plugin-select-pick-0-trigger"), Some((x, y)));
+    rt.pointer_up(x, y);
+    frames(&mut rt);
+    assert_eq!(rt.state.plugins.open_for_test(), None);
+    tap(&mut rt, "plugin-select-pick-0-trigger");
+    assert_eq!(rt.state.plugins.open_for_test(), Some("pick"), "one begun there does");
+    rt.update(|s, _| crate::over::nav::go(s, Route::chats()));
+    rest(&mut rt);
+
+    // What's opened up belongs to the list it was asked of: it waits out a failure, and goes with another search.
+    let set = |rt: &mut Runtime<App>, scope: usize| {
+        rt.update(|s, _| listing::state_mut(s).scope = scope);
+        rest(rt);
+    };
+    let all = listing::state(&rt.state).scope;
+    set(&mut rt, 1);
+    server.down.store(true, Ordering::SeqCst);
+    let was = asked(&server);
+    tap(&mut rt, "both");
+    rest(&mut rt);
+    let tried = server.asked.lock().unwrap()[was..].to_vec();
+    assert!(!tried.is_empty() && tried.iter().all(|x| x.contains("scope=all") && !x.contains("projectId")), "nothing is read of the list before: {tried:?}");
+    server.down.store(false, Ordering::SeqCst);
+    rt.update(|s, _| listing::retry(s));
+    rest(&mut rt);
+    assert!(says(&rt, "open p4") && listing::state(&rt.state).scope == all, "{:?}", texts(&rt));
+    set(&mut rt, 1);
+    server.down.store(true, Ordering::SeqCst);
+    tap(&mut rt, "both");
+    rest(&mut rt);
+    server.down.store(false, Ordering::SeqCst);
+    let was = asked(&server);
+    set(&mut rt, 1);
+    assert!(listing::state(&rt.state).expanded.is_empty() && asked(&server) == was + 1, "another list starts folded, with nothing more read");
+    set(&mut rt, all);
+    assert!(listing::state(&rt.state).expanded.is_empty(), "and the first, asked for anew, too");
+
     run(&mut rt, "plugin.mine.fail");
     assert!(says(&rt, "All statuses"), "the app's own page is back");
     rt.state.ov.notice = None;
