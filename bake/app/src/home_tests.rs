@@ -126,7 +126,7 @@ fn opened_with(dir: &Dir, size: (f32, f32), dark: bool, ov: Overview, decisions:
 fn draw_as_a_plugin(rt: &mut Runtime<App>) {
     rt.update(|s, _| crate::plugins::start(s, concat!(env!("CARGO_MANIFEST_DIR"), "/../plugins").into()));
     let start = std::time::Instant::now();
-    while rt.state.plugins.plugins.is_empty() {
+    while crate::plugins::get(&rt.state, "home").is_none() {
         assert!(start.elapsed().as_secs() < 8, "the plugin loads");
         std::thread::sleep(std::time::Duration::from_millis(10));
         rt.frame(DT);
