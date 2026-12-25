@@ -11,6 +11,11 @@ fn chat<'a>(s: &'a App, at: &'a Route) -> &'a str {
     feed::composer::current(&s.rekeyed, at.chat().unwrap_or_default())
 }
 
+/// Whether another pane fills the window over this one. It catches up when it's back.
+fn covered(s: &App) -> bool {
+    s.chats.layout.maximized().is_some_and(|id| *id != s.chat().id)
+}
+
 impl Kind for Changes {
     fn name(&self) -> &'static str {
         agenthail_ui::nav::CHANGES
@@ -47,13 +52,21 @@ impl Kind for Changes {
     }
 
     fn refresh(&self, s: &mut App, at: &Route) {
-        self.arrive(s, at);
+        if !covered(s) {
+            self.arrive(s, at);
+        }
     }
 
     fn poll(&self, s: &mut App) -> bool {
-        // One that a zoomed pane covers catches up when it's back.
-        let covered = s.chats.layout.maximized().is_some_and(|id| *id != s.chat().id);
-        let Some(id) = s.route().filter(|at| at.is(self.name()) && !covered).map(|at| chat(s, at).to_string()) else { return false };
+        session::drop_closed(s);
+        let Some(id) = s.route().filter(|at| at.is(self.name()) && !covered(s)).map(|at| chat(s, at).to_string()) else { return false };
+        if !s.panes.contains_key(&id) {
+            crate::load_pane(s, &id);
+        }
+        // Enough to know whether there's more, once its latest part is in.
+        if s.panes.get(&id).is_some_and(|p| p.caught_up && p.earlier.next.is_none()) {
+            crate::history::load_older(s, &id);
+        }
         session::follow_edits(s, &id)
     }
 

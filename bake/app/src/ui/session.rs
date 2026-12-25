@@ -236,11 +236,29 @@ pub struct Counted(RefCell<HashMap<String, (u64, Rc<[Rc<Change>]>)>>, RefCell<Op
 /// A chat's edits, newest first, shared by every place that shows them.
 struct Laid {
     /// The conversation and folder they were made from.
-    from: (u64, String),
+    from: (u64, bool, String),
     edits: Option<u64>,
     files: Vec<EditId>,
     diffs: rune_kit::diff::SharedFileDiffs,
+    /// How many of the last came from reading the conversation before. A conversation is read again from its end, so
+    /// they stand until it has been read as far back.
+    carried: usize,
+    /// All but the newest, by how many, for places that keep those back.
+    older: RefCell<HashMap<usize, rune_kit::diff::SharedFileDiffs>>,
 }
+
+impl Laid {
+    fn after(&self, new: usize) -> rune_kit::diff::SharedFileDiffs {
+        if new == 0 {
+            return self.diffs.clone();
+        }
+        self.older.borrow_mut().entry(new).or_insert_with(|| Rc::new(self.diffs[new..].to_vec())).clone()
+    }
+}
+
+/// The edits last laid out for each chat, for as long as something shows them.
+#[derive(Default)]
+pub struct LaidOut(RefCell<HashMap<String, std::rc::Weak<Laid>>>);
 
 struct Change {
     texts: u64,
@@ -292,10 +310,8 @@ struct EditId {
 #[derive(Clone, Default)]
 pub struct Shown {
     pub chat: String,
-    edits: Option<u64>,
+    laid: Option<Rc<Laid>>,
     files: Vec<EditId>,
-    /// The reading of the conversation they came from.
-    read: Option<u64>,
 }
 
 /// What a pane's Changes page keeps, for each of its tabs.
@@ -313,7 +329,7 @@ pub struct OnPage {
     at: Rc<std::cell::Cell<f32>>,
     /// New edits kept back while it's scrolled down, so what's being read stays where it is.
     pub waiting: usize,
-    looked: Option<(u64, u64, u64)>,
+    looked: Option<(u64, u64, bool, u64)>,
 }
 
 impl Edits {
@@ -375,12 +391,19 @@ pub(crate) fn show_edits(s: &mut App, id: &str) {
     show_edits_in(s, DiffOf::Panel, id);
 }
 
+/// Lets go of what tabs that aren't in this pane any more kept.
+pub(crate) fn drop_closed(s: &mut App) {
+    let pane = s.chat_mut();
+    if !pane.page::<Edits>().tabs.is_empty() {
+        let open = pane.nav.ids().to_vec();
+        pane.page_mut::<Edits>().tabs.retain(|tab, _| open.contains(tab));
+    }
+}
+
 /// Keeps the page on show in this pane up with its chat. Whether it changed.
 pub(crate) fn follow_edits(s: &mut App, id: &str) -> bool {
     let place = DiffOf::here(s);
-    let now = s.panes.get(id).map(|p| (p.generation, p.transcript.revision, s.built_at.to_bits()));
-    let open = s.chat().nav.ids().to_vec();
-    s.chat_mut().page_mut::<Edits>().tabs.retain(|tab, _| open.contains(tab));
+    let now = s.panes.get(id).map(|p| (p.generation, p.transcript.revision, whole(p), s.built_at.to_bits()));
     let Some(page) = place.page_mut(s) else { return false };
     if page.looked == now && !(page.waiting > 0 && page.at.get() < 1.0) {
         return false;
@@ -392,43 +415,36 @@ pub(crate) fn follow_edits(s: &mut App, id: &str) -> bool {
 pub(crate) fn show_edits_in(s: &mut App, place: DiffOf, id: &str) -> bool {
     let laid = laid(s, id);
     let down = place.page(s).is_some_and(|p| p.at.get() >= 1.0);
-    let (diff, shown) = place.of(s);
+    let (_, shown) = place.of(s);
     let same = feed::composer::current(&s.rekeyed, &shown.chat) == id;
-    let edits = laid.as_ref().and_then(|l| l.edits);
-    if same && shown.chat == id && shown.edits == edits {
+    if same && laid.is_none() && !shown.files.is_empty() {
+        // Its conversation isn't open just now.
         return false;
     }
-    // One that has just moved to a new id, or isn't read again yet, keeps what it showed until its conversation is back.
-    if same && !shown.files.is_empty() && edits.is_none() && s.panes.get(id).is_none_or(|p| !p.caught_up && shown.read != Some(p.generation)) {
-        return false;
-    }
-    let read = s.panes.get(id).map(|p| p.generation);
-    let all = laid.as_ref().map_or(&[][..], |l| &l.files);
-    let new = all.len().saturating_sub(shown.files.len());
-    let keep_back = same && down && new > 0 && all[new..] == shown.files[..];
-    if keep_back {
-        let laid = laid.expect("there are edits");
-        let grew = laid.diffs[new..] != *diff.files();
-        let old = grew.then(|| laid.diffs[new..].to_vec());
-        let page = place.page_mut(s).expect("only a page is scrolled");
-        let moved = std::mem::replace(&mut page.waiting, new) != new;
-        (page.shown.chat, page.shown.read) = (id.to_string(), read);
-        if let Some(old) = old {
-            put(&mut page.diff, &mut page.shown, Rc::new(old), laid.files[new..].to_vec(), true);
-        }
-        return moved || grew;
-    }
-    let (files, diffs) = laid.map_or_else(Default::default, |l| (l.files.clone(), l.diffs.clone()));
+    let files = laid.as_ref().map_or(&[][..], |l| &l.files);
+    // Those above everything that's shown are new.
+    let had: HashSet<&EditId> = shown.files.iter().collect();
+    let waiting = if same && down { files.iter().position(|f| had.contains(f)).unwrap_or(0) } else { 0 };
+    let mut changed = shown.chat != id;
     if let Some(page) = place.page_mut(s) {
-        page.waiting = 0;
+        changed |= std::mem::replace(&mut page.waiting, waiting) != waiting;
         if !same {
             page.at.set(0.0);
         }
     }
+    let diffs = laid.as_ref().map_or_else(Default::default, |l| l.after(waiting));
     let (diff, shown) = place.of_mut(s);
-    put(diff, shown, diffs, files, same);
-    (shown.chat, shown.edits, shown.read) = (id.to_string(), edits, read);
-    true
+    let files = &files[waiting..];
+    if !changed && shown.laid.as_ref().map(Rc::as_ptr) == laid.as_ref().map(Rc::as_ptr) {
+        return false;
+    }
+    if !same || shown.files != files || diff.files_ptr() != Rc::as_ptr(&diffs).addr() && *diffs != *diff.files() {
+        put(diff, shown, diffs, files.to_vec(), same);
+        changed = true;
+    }
+    shown.chat = id.to_string();
+    shown.laid = laid;
+    changed
 }
 
 /// Lays out these files, folded where the same ones were.
@@ -441,23 +457,46 @@ fn put(diff: &mut rune_kit::diff::DiffState, shown: &mut Shown, diffs: rune_kit:
     shown.files = files;
 }
 
+/// Whether a conversation has been read back to its start.
+fn whole(pane: &crate::transcript::Pane) -> bool {
+    pane.caught_up && !pane.earlier.more()
+}
+
 fn laid(s: &App, id: &str) -> Option<Rc<Laid>> {
     let pane = s.panes.get(id)?;
-    let from = (pane.transcript.revision, session(s, id).and_then(|x| x.checkout_path()).unwrap_or_default().to_string());
+    let whole = whole(pane);
+    let from = (pane.transcript.revision, whole, session(s, id).and_then(|x| x.checkout_path()).unwrap_or_default().to_string());
     let last = pane.counted.1.borrow().clone();
     if let Some(last) = last.as_ref().filter(|l| l.from == from) {
         return Some(last.clone());
     }
-    let edits = edits_key(s, id);
-    let made = match last.filter(|l| l.edits == edits) {
-        Some(last) => Laid { from, edits, files: last.files.clone(), diffs: last.diffs.clone() },
+    // What this reading hasn't come back to yet, from the one before it.
+    let (before, carried) = match &last {
+        Some(last) => (Some(last.clone()), last.carried),
         None => {
-            let (files, diffs): (Vec<_>, Vec<_>) = edited(s, id).into_iter().rev().unzip();
-            Laid { from, edits, files, diffs: Rc::new(diffs) }
+            let before = s.laid.0.borrow().iter().filter(|(chat, _)| feed::composer::current(&s.rekeyed, chat) == id).find_map(|(_, l)| l.upgrade());
+            let all = before.as_ref().map_or(0, |l| l.files.len());
+            (before, all)
+        }
+    };
+    let carried: Vec<(EditId, rune_kit::diff::FileDiff)> = before.filter(|_| !whole).map_or_else(Vec::new, |l| {
+        let from = l.files.len() - carried;
+        l.files[from..].iter().zip(&l.diffs[from..]).filter(|(file, _)| pane.transcript.item(&file.item).is_none()).map(|(file, diff)| (file.clone(), diff.clone())).collect()
+    });
+    let edits = edits_key(s, id);
+    let made = match last.filter(|l| l.edits == edits && l.carried == carried.len()) {
+        Some(last) => Laid { from, edits, files: last.files.clone(), diffs: last.diffs.clone(), carried: last.carried, older: last.older.clone() },
+        None => {
+            let kept = carried.len();
+            let (files, diffs): (Vec<_>, Vec<_>) = edited(s, id).into_iter().rev().chain(carried).unzip();
+            Laid { from, edits, files, diffs: Rc::new(diffs), carried: kept, older: Default::default() }
         }
     };
     let made = Rc::new(made);
     *pane.counted.1.borrow_mut() = Some(made.clone());
+    let mut out = s.laid.0.borrow_mut();
+    out.retain(|chat, l| l.strong_count() > 0 && feed::composer::current(&s.rekeyed, chat) != id);
+    out.insert(id.to_string(), Rc::downgrade(&made));
     Some(made)
 }
 
@@ -530,6 +569,22 @@ pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
     changes_in(s, DiffOf::Panel, id, k)
 }
 
+/// Said on a page while the start of its chat hasn't been read, as edits made there aren't on it.
+fn further_back(s: &App, place: DiffOf, id: &str, k: &Kit) -> Option<El> {
+    let earlier = &s.panes.get(id).filter(|_| place != DiffOf::Panel)?.earlier;
+    earlier.next.filter(|next| *next > 0)?;
+    let of = id.to_string();
+    let more = rune_kit::Button::new("Look further back")
+        .variant(rune_kit::ButtonVariant::Ghost)
+        .control_size(rune_kit::ControlSize::Small)
+        .disabled(earlier.loading || !crate::history::can_load(s, id))
+        .on_press(move |s: &mut App| crate::history::retry_older(s, &of))
+        .build(k)
+        .key(place.key("changes-earlier"));
+    let said = earlier.note.clone().unwrap_or_else(|| "Earlier edits in this chat haven't been read".into());
+    Some(row().w_full().pt(space::S8).px(space::S8).gap(space::S8).items_center().child(text(said).font(k.text(META)).color(ink3()).truncate().min_w(0.0)).child(el().grow(1.0)).child(more))
+}
+
 pub(crate) fn changes_in(s: &App, place: DiffOf, id: &str, k: &Kit) -> El {
     let (diff, shown) = place.of(s);
     let kept = feed::composer::current(&s.rekeyed, &shown.chat) == id && !diff.files().is_empty();
@@ -545,7 +600,8 @@ pub(crate) fn changes_in(s: &App, place: DiffOf, id: &str, k: &Kit) -> El {
             .child(icon(&icons::BRANCH, k.text_size(22.0)).color(ink3()))
             .child(text("No file edits in this chat yet").font(k.text(BODY_STRONG)).color(ink2()))
             .child(text("Edits the agent makes show here as diffs, newest first.").font(k.text(META)).color(ink3()).wrap().max_w(260.0))
-            .children(note.map(|n| text(n).font(k.text(META)).color(you()).wrap().max_w(260.0).key("changes-checkout-note")));
+            .children(note.map(|n| text(n).font(k.text(META)).color(you()).wrap().max_w(260.0).key("changes-checkout-note")))
+            .children(further_back(s, place, id, k));
     }
     let (solid, look) = crate::look::diff(k, crate::look::Surface::Pane);
     let look = look.border(rune::Color::TRANSPARENT).header(agenthail_ui::theme::ground()).hover(agenthail_ui::theme::hover());
@@ -569,6 +625,7 @@ pub(crate) fn changes_in(s: &App, place: DiffOf, id: &str, k: &Kit) -> El {
                 tx.scroll_to_y(diff_scroll(place), at);
             }
         });
+        body = body.children(further_back(s, place, id, k));
         if page.waiting > 0 {
             let words = if page.waiting == 1 { "1 new edit".to_string() } else { format!("{} new edits", page.waiting) };
             let up = rune_kit::Button::new(words).control_size(rune_kit::ControlSize::Small).on_press(move |s: &mut App, tx: &mut Tx| {

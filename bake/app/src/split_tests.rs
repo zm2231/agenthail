@@ -1083,14 +1083,90 @@ fn each_changes_tab_keeps_its_own_place_and_new_edits_wait_while_one_is_read() {
     link(&mut rt, "changes/d");
     link(&mut rt, "changes/c");
     assert_eq!((rt.state.route(), rt.state.chat().nav.tabs().len()), (Some(&Route::changes("c2")), tabs), "an old link goes to the tab that's open");
+    // It's read from its end again: the last edit first, with one made meanwhile, and the start later.
+    let read = |rt: &mut Runtime<App>, made: Vec<&str>, next: i64| {
+        let items = made.iter().map(|f| serde_json::from_value(json!({"id": format!("c-{f}"), "kind": "toolCall", "title": "Edit", "text": json!({"file_path": format!("/w/{f}"), "old_string": "one\n", "new_string": "one\ntwo\n"}).to_string()})).unwrap()).collect();
+        rt.update(move |s, _| {
+            crate::load_pane(s, "c2");
+            let pane = s.panes.get_mut("c2").unwrap();
+            pane.transcript.prepend(items);
+            (pane.caught_up, pane.earlier.next) = (true, Some(next));
+        });
+        settle(rt);
+    };
+    read(&mut rt, vec!["f39.rs", "latest.rs"], 5);
+    let page = on_page(&rt, FIRST);
+    assert_eq!(page.diff.files().len(), 43, "what was shown stands until it's read that far back");
+    assert!(page.diff.collapsed(1) && page.diff.files()[1].path().contains("f39"), "folds and all");
+    assert!(rt.elements().iter().any(|e| e.text.as_deref() == Some("Look further back")));
+    read(&mut rt, many[..39].to_vec(), 0);
+    let page = on_page(&rt, FIRST);
+    assert!(page.diff.files().len() == 41 && page.diff.collapsed(1), "then only what it holds now: {}", page.diff.files().len());
+    assert!(!rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("Look further back")));
+}
+
+#[test]
+fn edits_taken_back_while_a_page_is_read_leave_the_rest_as_they_are() {
+    if !isolated("split::edits_taken_back_while_a_page_is_read_leave_the_rest_as_they_are") {
+        return;
+    }
+    let dir = Dir::new("split-changes-back");
+    let mut rt = opened(&dir);
+    let many: Vec<String> = (0..40).map(|n| format!("f{n}.rs")).collect();
+    let many: Vec<&str> = many.iter().map(String::as_str).collect();
+    edits(&mut rt, "c", &many);
+    link(&mut rt, "changes/c");
+    turn(&mut rt, 640.0);
+    let take = |rt: &mut Runtime<App>, file: &str| {
+        let id = format!("c-{file}");
+        rt.update(move |s, _| {
+            let pane = s.panes.get_mut("c").unwrap();
+            let seq = pane.transcript.seq + 1;
+            pane.waiting.push(feed::source::Message::Batch(feed::source::Batch { seq, events: vec![feed::wire::Event::Remove(id)] }));
+        });
+        settle(rt);
+    };
+    let now = |rt: &Runtime<App>| (on_page(rt, FIRST).diff.files().len(), on_page(rt, FIRST).waiting);
+    one_more(&mut rt, "c", "new.rs");
+    assert_eq!(now(&rt), (40, 1));
+    take(&mut rt, "f0.rs");
+    assert_eq!(now(&rt), (39, 1), "the new one still waits");
+
+    // A second page on the same chat is given the same files, waiting or not.
+    rt.update(|s, _| splits::split(s, DockEdge::Right));
+    settle(&mut rt);
+    let other = rt.state.chats.active();
+    let at = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains(&format!("diff-page-{other}-")) && e.key.as_deref() == Some("scroll")).map(|e| e.rect).next().unwrap();
+    rt.wheel(at[0] + 40.0, at[1] + 200.0, -640.0);
+    settle(&mut rt);
+    one_more(&mut rt, "c", "newer.rs");
+    assert_eq!((now(&rt).1, on_page(&rt, other).waiting), (2, 1));
+    take(&mut rt, "newer.rs");
+    take(&mut rt, "new.rs");
+    assert_eq!(now(&rt), (39, 0), "nothing waits any more");
+
+    // Another pane fills the window: this one rests, even as everything is read again.
     rt.update(|s, _| {
-        crate::load_pane(s, "c2");
-        let items = many.iter().map(|f| serde_json::from_value(json!({"id": format!("c-{f}"), "kind": "toolCall", "title": "Edit", "text": json!({"file_path": format!("/w/{f}"), "old_string": "one\n", "new_string": "one\ntwo\n"}).to_string()})).unwrap()).collect();
-        let pane = s.panes.get_mut("c2").unwrap();
-        pane.transcript.prepend(items);
-        pane.caught_up = true;
+        chat_pane::activate(s, other);
+        splits::zoom(s);
+        crate::over::nav::go(s, Route::home());
     });
     settle(&mut rt);
-    let page = on_page(&rt, FIRST);
-    assert!(page.diff.files().len() == 40 && page.diff.collapsed(0), "and the fold is still there");
+    one_more(&mut rt, "c", "last.rs");
+    rt.update(|s, _| chat_pane::each(s, crate::over::nav::refresh));
+    settle(&mut rt);
+    assert_eq!(now(&rt), (39, 0));
+    rt.update(|s, _| splits::zoom(s));
+    settle(&mut rt);
+    assert_eq!(now(&rt).0 + now(&rt).1, 40, "and catches up when it's back");
+
+    // A tab that's closed keeps nothing.
+    let held = std::rc::Rc::downgrade(&on_page(&rt, FIRST).diff.shared_files());
+    rt.update(|s, _| {
+        s.panes.remove("c");
+        chat_pane::within(s, FIRST, |s| crate::over::nav::send(s, agenthail_ui::nav::Event::CloseTab(s.chat().nav.active())));
+    });
+    settle(&mut rt);
+    rt.update(|s, _| drop(s.panes.remove("c")));
+    assert_eq!(held.strong_count(), 0);
 }
