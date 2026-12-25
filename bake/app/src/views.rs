@@ -18,6 +18,22 @@ pub enum Place {
     Inline,
     Tab,
     Pinned(u64),
+    /// A page in one tab of a pane.
+    Page(crate::ui::chat_pane::Id, agenthail_ui::nav::TabId),
+}
+
+impl Place {
+    /// The page on show in this pane.
+    pub fn here(s: &App) -> Place {
+        let nav = &s.chat().nav;
+        Place::Page(s.chat().id, nav.ids()[nav.active()])
+    }
+
+    /// Whether what it's in is still there.
+    fn stands(&self, s: &App) -> bool {
+        let Place::Page(pane, tab) = self else { return true };
+        crate::ui::window::main_panes(s).get(*pane).is_some_and(|pane| pane.nav.ids().contains(tab))
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -164,6 +180,11 @@ impl Views {
         self.rev += 1;
     }
 
+    #[cfg(test)]
+    pub fn has(&self, key: &Key) -> bool {
+        self.pages.contains_key(key)
+    }
+
     pub fn pages(&self) -> usize {
         self.pages.len()
     }
@@ -208,6 +229,12 @@ impl Views {
 
 pub fn wanted(s: &App) -> Vec<(Key, u64)> {
     let mut out: Vec<(Key, u64)> = s.views.asked.iter().map(|k| (k.clone(), pinned_version(k))).collect();
+    for pane in crate::shell::splits::drawn(crate::ui::window::main_panes(s)) {
+        if let Some([chat, name]) = crate::kinds::drawn(&pane.nav).filter(|at| at.is(agenthail_ui::nav::VIEW)).map(|at| at.parts()) {
+            let chat = feed::composer::current(&s.rekeyed, chat);
+            out.push((Key::new(chat, name, Place::Page(pane.id, pane.nav.ids()[pane.nav.active()])), latest_version(s, chat, name).unwrap_or(0)));
+        }
+    }
     for (session, tab) in crate::ui::window::panels(s) {
         if let Some(name) = crate::ui::panel::view_name(&tab) {
             let version = latest_version(s, &session, name).unwrap_or(0);
@@ -293,6 +320,14 @@ pub fn latest_version(s: &App, session: &str, name: &str) -> Option<u64> {
     })
 }
 
+/// What a chat's agent called a view, or its name until that's known.
+pub fn title(s: &App, session: &str, name: &str) -> String {
+    let read = |k: &&Key| k.session == session && k.name == name;
+    let told = listed(s, session).into_iter().find(|v| v.name == name).map(|v| v.title);
+    let told = told.or_else(|| s.views.pages.iter().find(|(k, _)| read(k)).and_then(|(_, p)| Some(p.loaded.as_ref()?.title.clone())));
+    told.filter(|title| !title.is_empty()).unwrap_or_else(|| name.to_string())
+}
+
 pub fn listed(s: &App, session: &str) -> Vec<feed::item::ViewRef> {
     let Some(pane) = s.panes.get(session) else { return Vec::new() };
     let mut out: Vec<feed::item::ViewRef> = Vec::new();
@@ -318,6 +353,13 @@ pub fn pump(s: &mut App) -> bool {
             Page::new()
         });
         page.wanted = page.wanted.max(*version);
+    }
+    // One whose tab was closed stops with it, whatever it was doing.
+    let over: Vec<Key> = s.views.pages.keys().filter(|k| !k.place.stands(s)).cloned().collect();
+    for key in over {
+        s.views.pages.remove(&key);
+        s.views.recent.retain(|k| *k != key);
+        changed = true;
     }
     let live: HashSet<Key> = wanted.iter().map(|(k, _)| k.clone()).collect();
     if live != s.views.live {

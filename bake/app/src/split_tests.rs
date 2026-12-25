@@ -1369,3 +1369,105 @@ fn an_edit_taken_back_is_noted_as_it_happens_and_no_longer_than_needed() {
     }
     assert_eq!(paths(&rt), ["kept.rs"]);
 }
+
+/// `chat`'s agent shows version `version` of a view called "sales".
+fn shows_a_view(rt: &mut Runtime<App>, chat: &'static str, version: u64) {
+    let items: Vec<feed::Item> = serde_json::from_value(json!([
+        {"id": format!("v{version}"), "kind": "toolCall", "title": "mcp__agenthail__agenthail_view", "callId": format!("k{version}"), "text": "{\"name\":\"sales\"}"},
+        {"id": format!("r{version}"), "kind": "toolResult", "callId": format!("k{version}"), "text": "{}", "view": {"name": "sales", "title": "Sales by month", "height": 240, "version": version}},
+    ]))
+    .unwrap();
+    rt.update(|s, _| {
+        crate::load_pane(s, chat);
+        let pane = s.panes.get_mut(chat).unwrap();
+        let seq = pane.transcript.seq + 1;
+        pane.waiting.push(feed::source::Message::Batch(feed::source::Batch { seq, events: items.into_iter().map(feed::wire::Event::Upsert).collect() }));
+    });
+    settle(rt);
+}
+
+#[test]
+fn a_web_view_opens_beside_its_chat_each_page_its_own() {
+    if !isolated("split::a_web_view_opens_beside_its_chat_each_page_its_own") {
+        return;
+    }
+    use crate::views::{Key as View, Place};
+    let dir = Dir::new("split-view");
+    let mut rt = opened(&dir);
+    shows_a_view(&mut rt, "a", 1);
+    letters(&mut rt, "half");
+    rt.update(|s, _| crate::ui::panel::open_view(s, "sales"));
+    settle(&mut rt);
+    let at = rect(&rt, "panel-add-trigger");
+    press_at(&mut rt, at);
+    let item = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some("Open Sales by month beside the chat")).expect("the menu offers it").rect;
+    press_at(&mut rt, item);
+    let page = Route::chat_view("a", "sales");
+    let on = |rt: &Runtime<App>| rt.state.chats.iter().filter(|p| p.nav.route() == Some(&page)).map(|p| Place::Page(p.id, p.nav.ids()[p.nav.active()])).collect::<Vec<_>>();
+    let live = |rt: &Runtime<App>, place: &Place| crate::views::wanted(&rt.state).into_iter().find(|(k, _)| *k == View::new("a", "sales", place.clone())).map(|(_, version)| version);
+    let one = on(&rt)[0].clone();
+    assert_eq!((rt.state.selected(), live(&rt, &one)), (Some("a"), Some(1)));
+    letters(&mut rt, " a thought");
+    assert_eq!(rt.state.chat().composer.text, "half a thought", "the chat keeps the keyboard");
+    assert!(!crate::over::panel::is_open(&rt.state));
+
+    // The chat beside it turns to another, and a new version comes.
+    go(&mut rt, "b");
+    shows_a_view(&mut rt, "a", 2);
+    assert_eq!(live(&rt, &one), Some(2), "it goes on");
+    assert!(!crate::ui::window::shown_sessions(&rt.state).contains(&"a".to_string()), "{:?} {:?} without the chat counting as looked at", crate::ui::window::shown_sessions(&rt.state), shown(&rt));
+    assert!(rt.elements().iter().any(|e| !e.exiting && e.text.as_deref() == Some("\u{2068}Sales by month\u{2069}")), "its tab says what it is");
+
+    // The same view again, in the panel and in another tab, is a page of its own each time.
+    rt.update(|s, _| {
+        crate::over::nav::go(s, Route::session("a"));
+        crate::ui::panel::open_view(s, "sales");
+    });
+    settle(&mut rt);
+    assert_eq!((live(&rt, &Place::Tab), live(&rt, &one)), (Some(2), Some(2)));
+    let Place::Page(pane, tab) = one else { unreachable!() };
+    rt.update(|s, _| chat_pane::within(s, pane, |s| splits::split(s, DockEdge::Bottom)).unwrap());
+    settle(&mut rt);
+    assert_eq!(on(&rt).len(), 2);
+    let frames: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.key).filter(|k| k.starts_with("view-") && k.contains("sales")).collect();
+    let mut once = frames.clone();
+    once.sort();
+    once.dedup();
+    assert_eq!(once.len(), frames.len(), "{frames:?}");
+    assert!(on(&rt).iter().all(|place| live(&rt, place) == Some(2)));
+
+    // One that a zoomed pane covers rests; one whose tab is closed stops.
+    rt.update(|s, _| {
+        chat_pane::activate(s, FIRST);
+        splits::zoom(s);
+    });
+    settle(&mut rt);
+    assert_eq!(live(&rt, &one), None);
+    rt.update(|s, _| splits::zoom(s));
+    settle(&mut rt);
+    assert_eq!(live(&rt, &one), Some(2));
+    let kept = |rt: &Runtime<App>| rt.state.views.has(&View::new("a", "sales", one.clone()));
+    assert!(kept(&rt));
+    rt.update(|s, _| {
+        chat_pane::within(s, pane, |s| {
+            crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(Route::home()));
+            let at = s.chat().nav.index_of(tab).unwrap();
+            crate::over::nav::close_tab(s, at);
+        });
+    });
+    settle(&mut rt);
+    assert!(!kept(&rt), "a closed one goes with its tab");
+
+    // From a link, after a restart, and with its chat to a new id.
+    link(&mut rt, "view/a/sales");
+    assert_eq!(rt.state.route(), Some(&page));
+    let saved = crate::ui::tabs::saved(&rt.state);
+    let mut again = app(["a", "b", "c", "d"].into_iter().map(ready).collect(), &dir);
+    crate::ui::tabs::load(&mut again, &saved, &json!(null));
+    assert_eq!(again.route(), Some(&page));
+    rt.update(|s, _| {
+        s.rekeyed.insert("a".into(), "a2".into());
+        chat_pane::each(s, |s| crate::over::nav::rekeyed(s, "a", "a2"));
+    });
+    assert_eq!(rt.state.route(), Some(&Route::chat_view("a2", "sales")));
+}

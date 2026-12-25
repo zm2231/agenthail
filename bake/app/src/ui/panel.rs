@@ -48,7 +48,7 @@ pub static KINDS: &[Kind] = &[
     Kind { entries: |_, _| vec![Entry::fixed(OVERVIEW, "Overview")], owns: |id| id == OVERVIEW, body: |s, x, _, k| super::rail::rail(s, x, k), close: no_close, page: no_page },
     Kind { entries: super::panel_decisions::entries, owns: |id| id == super::panel_decisions::DECISIONS, body: super::panel_decisions::body, close: no_close, page: no_page },
     Kind { entries: changes_entries, owns: |id| id == CHANGES, body: |s, x, _, k| super::session::changes_panel(s, &x.id, k), close: no_close, page: |_, x, _| Some(Route::changes(x.id.clone())) },
-    Kind { entries: super::panel_views::entries, owns: |id| id.starts_with(super::panel_views::VIEW), body: view_body, close: super::panel_views::close, page: no_page },
+    Kind { entries: super::panel_views::entries, owns: |id| id.starts_with(super::panel_views::VIEW), body: view_body, close: super::panel_views::close, page: |_, x, id| Some(Route::chat_view(x.id.clone(), super::panel_views::name(id)?)) },
     Kind { entries: extension_entries, owns: |id| id.starts_with(EXTENSION), body: extension_body, close: close_extension, page: extension_page },
 ];
 
@@ -283,6 +283,11 @@ pub fn frame_on_top(s: &App, key: &Key, height: Option<f32>, k: &Kit) -> El {
 }
 
 fn placed(s: &App, key: &Key, height: Option<f32>, covered: bool, k: &Kit) -> El {
+    // Each page has its own, as it may stand beside another with the same view.
+    let named = |what: &str| match &key.place {
+        Place::Page(pane, tab) => format!("view-{what}-{}-page-{pane}-{tab}", key.name),
+        _ => format!("view-{what}-{}", key.name),
+    };
     let sized = |e: El| match height {
         Some(h) => e.w_full().h(h),
         None => e.w_full().h_full(),
@@ -294,7 +299,7 @@ fn placed(s: &App, key: &Key, height: Option<f32>, covered: bool, k: &Kit) -> El
             let retry = key.clone();
             sized(
                 col()
-                    .key(format!("view-failed-{}", key.name))
+                    .key(named("failed"))
                     .items_center()
                     .justify_center()
                     .gap(space::S8)
@@ -308,7 +313,7 @@ fn placed(s: &App, key: &Key, height: Option<f32>, covered: bool, k: &Kit) -> El
             let ask = key.clone();
             sized(
                 col()
-                    .key(format!("view-parked-{}", key.name))
+                    .key(named("parked"))
                     .items_center()
                     .justify_center()
                     .radius(radius::CARD)
@@ -316,7 +321,7 @@ fn placed(s: &App, key: &Key, height: Option<f32>, covered: bool, k: &Kit) -> El
                     .child(rune_kit::Button::new("Show the view").variant(rune_kit::ButtonVariant::Ghost).control_size(rune_kit::ControlSize::Small).on_press(move |s: &mut App| s.views.ask(&ask)).build(k)),
             )
         }
-        _ => sized(col().key(format!("view-loading-{}", key.name)).items_center().justify_center().radius(radius::CARD).fill(agenthail_ui::theme::raised()).child(rune_kit::Spinner::new().size(k.text_size(14.0)).build(k))),
+        _ => sized(col().key(named("loading")).items_center().justify_center().radius(radius::CARD).fill(agenthail_ui::theme::raised()).child(rune_kit::Spinner::new().size(k.text_size(14.0)).build(k))),
     }
 }
 
