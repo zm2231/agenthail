@@ -219,7 +219,7 @@ fn send_settings(s: &mut App, busy: &str, rekeyed: HashMap<String, String>, queu
 
 fn take_requests(s: &mut App, id: String, mut requests: Vec<OpenRequest>, whole: bool, fetched_at: std::time::Instant) -> bool {
     ui::answers::heard(s, &id, &requests, whole, fetched_at);
-    ui::secret::listed(s, &id);
+    ui::answers::sighted(s, &id, &requests, false, fetched_at);
     if s.requests_at.get(&id).is_some_and(|newest| *newest > fetched_at) {
         return false;
     }
@@ -265,9 +265,9 @@ fn answered(s: &mut App, id: String, request: String, result: Result<(), feed::c
     }
     if result.as_ref().err().is_none_or(|e| e.maybe_delivered) {
         ui::answers::took(s, &sent.words);
-        ui::secret::sent(s, &request);
+        ui::secret::sent(s, &key);
     } else {
-        ui::secret::refused(s, &request);
+        ui::secret::refused(s, &key);
     }
     let status = match result {
         Ok(()) => {

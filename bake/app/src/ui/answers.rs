@@ -45,26 +45,41 @@ impl Words {
 }
 
 /// The words of a question's boxes that are in its answer.
-pub fn words_in(s: &App, request: &str, response: &Response) -> Vec<Words> {
-    let comment = crate::over::inbox::comment_key(request);
-    let boxes = s.typed.iter().filter(|(key, _)| **key != comment && key.split_once('|').is_some_and(|(of, _)| of == request));
+pub fn words_in(s: &App, chat: &str, request: &str, response: &Response) -> Vec<Words> {
+    let asked = key(s, chat, request);
+    let comment = crate::over::inbox::comment_key(&asked);
+    let boxes = s.typed.iter().filter(|(key, _)| **key != comment && asked_of(key) == asked);
     boxes.map(|(key, edit)| Words::new(key.clone(), &edit.text)).filter(|w| !w.text.is_empty() && response.says(&w.text)).collect()
 }
 
-/// These were taken, or may have been. A box that says something else by now keeps it.
+/// The question a box is for, by `key`, which the box's own key starts with.
+pub fn asked_of(key: &str) -> &str {
+    key.match_indices('|').nth(1).map_or(key, |(at, _)| &key[..at])
+}
+
+/// A question's comment box as it is, with what it's about.
+pub fn comment_box(s: &App, asked: &str) -> Words {
+    let key = crate::over::inbox::comment_key(asked);
+    let text = s.typed.get(&key).map(|t| t.text.trim().to_string()).unwrap_or_default();
+    Words { key, text, quote: s.asks.quotes.get(asked).cloned(), view: s.asks.comment_views.get(asked).cloned() }
+}
+
+/// These were taken, or may have been. A box that says something else by now keeps it, and a comment that's about something
+/// else by now keeps all of it.
 pub fn took(s: &mut App, words: &[Words]) {
     for w in words {
-        if s.typed.get(&w.key).is_none_or(|edit| edit.text.trim() != w.text) {
+        let asked = asked_of(&w.key);
+        let comment = comment_box(s, asked);
+        if comment.key == w.key {
+            if comment != *w {
+                continue;
+            }
+            s.asks.quotes.remove(asked);
+            s.asks.comment_views.remove(asked);
+        } else if s.typed.get(&w.key).is_none_or(|edit| edit.text.trim() != w.text) {
             continue;
         }
         s.typed.remove(&w.key);
-        let request = w.key.split_once('|').map_or("", |(request, _)| request);
-        if w.quote.is_some() && s.asks.quotes.get(request) == w.quote.as_ref() {
-            s.asks.quotes.remove(request);
-        }
-        if w.view.is_some() && s.asks.comment_views.get(request) == w.view.as_ref() {
-            s.asks.comment_views.remove(request);
-        }
     }
 }
 
@@ -107,9 +122,7 @@ pub fn went(s: &mut App, keys: Vec<String>, said: &str) {
         if s.answer_status.get(&key).is_some_and(|was| s.status_line.get(chat) == Some(was)) {
             s.status_line.remove(chat);
         }
-        if let Some((_, request)) = key.split_once('|') {
-            super::secret::sent(s, request);
-        }
+        super::secret::sent(s, &key);
         s.settled.insert(key.clone(), Some(now()));
         s.answer_status.insert(key, said.to_string());
     }
@@ -170,9 +183,12 @@ fn listing(s: &App, key: &str) -> Option<feed::decisions::Decision> {
 
 pub fn rekey(s: &mut App, old: &str, new: &str) {
     let moved = |key: &str| key.split_once('|').filter(|(chat, _)| *chat == old).map(|(_, request)| request_hold(new, request));
-    for key in s.answering.iter_mut().flat_map(|a| &mut a.keys) {
-        *key = moved(key).unwrap_or_else(|| key.clone());
+    for a in s.answering.iter_mut().chain(s.ov.inbox.going.values_mut()) {
+        for key in a.keys.iter_mut().chain(a.words.iter_mut().map(|w| &mut w.key)) {
+            *key = moved(key).unwrap_or_else(|| key.clone());
+        }
     }
+    super::secret::rekey(s, &moved);
     for key in s.settled.keys().filter(|key| moved(key).is_some()).cloned().collect::<Vec<_>>() {
         crate::move_key(&mut s.settled, &key, &moved(&key).expect("it moved"));
     }
@@ -195,6 +211,11 @@ pub fn rekey(s: &mut App, old: &str, new: &str) {
             }
         }
         newer.passed.extend(older.passed);
+        for (request, was) in older.sighted {
+            if newer.sighted.get(&request).is_none_or(|now| now.at < was.at) {
+                newer.sighted.insert(request, was);
+            }
+        }
     }
     s.ov.inbox.telling.iter_mut().flat_map(|t| &mut t.about).filter(|about| *about == old).for_each(|about| *about = new.to_string());
     s.ov.inbox.rekey(moved, &s.rekeyed);
@@ -211,6 +232,63 @@ pub struct Known {
     /// From when to when something was passed on for a question that may not have got there. The daemon leaves a question out
     /// meanwhile, so a read that began then and lacks it proves nothing, however late it comes.
     passed: Vec<(String, Instant, Instant)>,
+    /// For each question, when lists had it and when they left it out.
+    sighted: HashMap<String, Sighted>,
+}
+
+/// When a question was really in a list. The app goes on showing one that a list leaves out, which is no sighting.
+struct Sighted {
+    at: Instant,
+    /// The newest list that could have had it and didn't.
+    missed: Option<Instant>,
+    /// It was in the last list of what everyone waits on. That one never has some of a chat's questions, so leaving one out
+    /// says something only of those it had.
+    everyones: bool,
+    /// Known not to be secret.
+    ordinary: bool,
+}
+
+/// A read that began at `started` had these questions of the chat: its own list, or `everyones`.
+pub fn sighted(s: &mut App, chat: &str, requests: &[OpenRequest], everyones: bool, started: Instant) {
+    let chat = feed::composer::current(&s.rekeyed, chat).to_string();
+    let seen = &mut s.ov.inbox.known.entry(chat).or_default().sighted;
+    for (_, q) in seen.iter_mut().filter(|(id, q)| (!everyones || q.everyones) && !requests.iter().any(|r| r.id == **id)) {
+        q.missed = q.missed.max(Some(started));
+        q.everyones &= !everyones;
+    }
+    for r in requests {
+        let q = seen.entry(r.id.clone()).or_insert(Sighted { at: started, missed: None, everyones: false, ordinary: false });
+        q.everyones |= everyones;
+        if q.at <= started {
+            (q.at, q.ordinary) = (started, r.known_ordinary());
+        }
+    }
+}
+
+/// What everyone at `host` waits on was read, and lists these.
+pub fn everyones_sighted(s: &mut App, host: &str, listed: &[(String, Vec<OpenRequest>)], started: Instant) {
+    let mut chats: HashMap<String, Vec<OpenRequest>> = HashMap::new();
+    let of_host = s.ov.inbox.known.iter().filter(|(chat, k)| feed::decisions::hold_host(&request_hold(chat, "")) == host && k.sighted.values().any(|q| q.everyones));
+    chats.extend(of_host.map(|(chat, _)| (chat.clone(), Vec::new())));
+    for (chat, requests) in listed {
+        chats.entry(feed::composer::current(&s.rekeyed, chat).to_string()).or_default().extend(requests.iter().cloned());
+    }
+    chats.iter().for_each(|(chat, requests)| sighted(s, chat, requests, true, started));
+}
+
+fn sight<'a>(s: &'a App, key: &str) -> Option<&'a Sighted> {
+    let (chat, request) = key.split_once('|')?;
+    s.ov.inbox.known.get(chat)?.sighted.get(request)
+}
+
+/// Whether the newest list that could have the question has it.
+pub fn in_sight(s: &App, key: &str) -> bool {
+    sight(s, key).is_some_and(|q| q.missed.is_none_or(|missed| missed <= q.at))
+}
+
+/// Whether it's known not to be secret, if it was ever listed here.
+pub fn ordinary(s: &App, key: &str) -> Option<bool> {
+    sight(s, key).map(|q| q.ordinary)
 }
 
 /// A read that began at `started` lists these questions of the chat. A `whole` one says there are no others.

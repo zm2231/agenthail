@@ -40,7 +40,7 @@ fn asked_unfocused(dir: &Dir, ask: serde_json::Value, answered: Arc<AtomicBool>,
 }
 
 fn held(rt: &Runtime<App>) -> Option<String> {
-    rt.state.secrets.held("ask-s|0")
+    rt.state.secrets.held("lead|ask-s|0")
 }
 
 fn sent_answers(actions: &Actions) -> Vec<serde_json::Value> {
@@ -157,7 +157,7 @@ fn a_secret_answer_is_forgotten_when_its_question_closes_elsewhere_and_an_ordina
         let mut rt = asked_for_a_secret(&dir, ordinary, Arc::new(AtomicBool::new(false)), &Actions::default());
         rt.paste("eu-1");
         settle(&mut rt);
-        assert_eq!(rt.state.typed.get("ask-s|0").map(|t| t.text.as_str()), Some("eu-1"), "an answer nobody marked secret is an ordinary one");
+        assert_eq!(rt.state.typed.get("lead|ask-s|0").map(|t| t.text.as_str()), Some("eu-1"), "an answer nobody marked secret is an ordinary one");
         assert!(rt.find("reveal-ask-s|0").is_none());
     }
 }
@@ -203,12 +203,12 @@ fn a_secret_answer_follows_its_chat_to_a_new_id() {
     let mut rt = asked_for_a_secret(&dir, json!(true), answered.clone(), &Actions::default());
     rt.paste(FAKE);
     settle(&mut rt);
+    let held = |rt: &Runtime<App>| rt.state.secrets.held("lead-2|ask-s|0");
     let later = |secs| std::time::Instant::now() + std::time::Duration::from_secs(secs);
     let open: feed::catalog::OpenRequest = serde_json::from_value(secret_ask(json!(true))).unwrap();
     let reads = rt.state.request_reads.wanted();
     rt.update(|s, _| {
-        s.rekeyed.insert("lead".into(), "lead-2".into());
-        s.requests.remove("lead");
+        crate::follow_rekeys(s, [("lead".into(), "lead-2".into())]);
     });
     send(&rt, Bg::Requests("lead-2".into(), vec![open], later(5)));
     send(&rt, Bg::Requests("lead".into(), Vec::new(), later(4)));
@@ -267,14 +267,14 @@ fn half_typed_ordinary_answers_and_notes_go_along_to_another_computer() {
         let mut rt = asked_as(&dir, ask, Arc::new(AtomicBool::new(false)), &Actions::default());
         rt.paste("half an answer");
         rt.update(|s, _| {
-            s.typed.insert("ask-s|note".into(), rune::TextEdit::new("a note"));
+            s.typed.insert("lead|ask-s|note".into(), rune::TextEdit::new("a note"));
         });
         settle(&mut rt);
-        assert!(rt.state.typed.contains_key("ask-s|0"), "{name}: typed as an ordinary answer");
+        assert!(rt.state.typed.contains_key("lead|ask-s|0"), "{name}: typed as an ordinary answer");
         switched(&mut rt);
         let typed = |key: &str| rt.state.typed.get(key).map(|t| t.text.clone());
         if carried {
-            assert_eq!((typed("desk::ask-s|0").as_deref(), typed("desk::ask-s|note").as_deref()), (Some("half an answer"), Some("a note")), "{name}: kept under the new computer's name for the request");
+            assert_eq!((typed("desk::lead|ask-s|0").as_deref(), typed("desk::lead|ask-s|note").as_deref()), (Some("half an answer"), Some("a note")), "{name}: kept under the new computer's name for the chat");
         } else {
             assert!(rt.state.typed.is_empty(), "{name}: it might have asked for a secret, so it stays behind");
         }
@@ -288,6 +288,124 @@ fn half_typed_ordinary_answers_and_notes_go_along_to_another_computer() {
     settle(&mut rt);
     switched(&mut rt);
     assert!(rt.state.typed.is_empty(), "a question read as secret later leaves what was typed for it behind");
+}
+
+#[test]
+fn what_was_typed_and_picked_comes_back_when_switching_computers_and_back() {
+    if !isolated("lead_ask::secret_answer::what_was_typed_and_picked_comes_back_when_switching_computers_and_back") {
+        return;
+    }
+    computers();
+    let dir = Dir::new("typed-switch-back");
+    let mut rt = asked_as(&dir, lone(json!(false)), Arc::new(AtomicBool::new(false)), &Actions::default());
+    let ask = |secret| serde_json::from_value::<feed::catalog::OpenRequest>(lone(secret)).unwrap();
+    // The other computer's own chat, which is called by its computer here and has a question with the same id.
+    send(&rt, Bg::Requests("attic::far".into(), vec![ask(json!(false))], std::time::Instant::now()));
+    rt.paste("half an answer");
+    let pin = |chat: &str| feed::basis::ViewPin { session_id: chat.into(), name: "plan".into(), version: 1 };
+    let fill = |s: &mut App| {
+        s.typed.insert("attic::far|ask-s|0".into(), rune::TextEdit::new("for the far one"));
+        s.typed.insert("lead|new|0".into(), rune::TextEdit::new("nobody knows if it's secret"));
+        s.asks.quotes.insert("lead|ask-s".into(), "a part".into());
+        s.asks.comment_views.insert("lead|ask-s".into(), pin("lead"));
+        s.asks.turn_to("lead|ask-s", 1);
+        s.picks.insert("lead|ask-s".into(), vec!["east".into()]);
+    };
+    rt.update(|s, _| fill(s));
+    settle(&mut rt);
+    let there = |s: &App, chat: &str, far: &str| {
+        let request = ask(json!(false));
+        let words = |chat: &str| crate::ui::secret::words(s, &crate::ui::answers::key(s, chat, "ask-s"), &request, 0, &request.questions.as_ref().unwrap()[0]);
+        assert_eq!((words(chat).as_deref(), words(far).as_deref()), (Some("half an answer"), Some("for the far one")));
+        assert_eq!(s.typed.len(), 2, "what may be for a secret stays behind");
+        let asked = format!("{chat}|ask-s");
+        assert_eq!((s.asks.quotes.get(&asked).map(String::as_str), s.asks.comment_views.get(&asked), s.picks.get(&asked)), (Some("a part"), Some(&pin(chat)), Some(&vec!["east".to_string()])));
+        assert_eq!(s.asks.step_of(&asked), Some(1));
+    };
+    switched(&mut rt);
+    there(&rt.state, "desk::lead", "far");
+    for listed in [false, true] {
+        // The chat is called by its computer there, and its question is called the same: see internal/hosts/ref.go.
+        if listed {
+            send(&rt, Bg::Requests("desk::lead".into(), vec![ask(json!(false))], std::time::Instant::now()));
+        }
+        settle(&mut rt);
+        rt.update(|s, _| {
+            s.pair.at = Some("attic".into());
+            crate::pairing::switch::to(s, "desk");
+        });
+        there(&rt.state, "lead", "attic::far");
+        switched(&mut rt);
+        there(&rt.state, "desk::lead", "far");
+    }
+}
+
+#[test]
+fn a_secret_no_list_has_any_more_is_hidden_at_once_and_kept_ten_minutes() {
+    if !isolated("lead_ask::secret_answer::a_secret_no_list_has_any_more_is_hidden_at_once_and_kept_ten_minutes") {
+        return;
+    }
+    let ask = || serde_json::from_value::<feed::catalog::OpenRequest>(secret_ask(json!(true))).unwrap();
+    let row = || serde_json::from_value::<feed::decisions::Decision>(json!({"key": "state:lead", "kind": "question", "group": "answer", "sessionId": "lead", "projectId": "p1", "reason": "What is the token?", "since": "2026-11-27T08:58:00Z", "requests": [secret_ask(json!(true))]})).unwrap();
+    let later = |secs| std::time::Instant::now() + std::time::Duration::from_secs(secs);
+    let revealed = |name: &str| {
+        let dir = Dir::new(name);
+        let mut rt = asked_for_a_secret(&dir, json!(true), Arc::new(AtomicBool::new(false)), &Actions::default());
+        rt.paste(FAKE);
+        settle(&mut rt);
+        rt.update(|s, _| s.hosts.connected(feed::catalog::Client::new("http://127.0.0.1:1", "t")));
+        press(&mut rt, "reveal-ask-s|0");
+        settle(&mut rt);
+        assert!(rt.state.secrets.showing());
+        (dir, rt)
+    };
+    let everyones = |rt: &mut Runtime<App>, at, rows: Vec<feed::decisions::Decision>| rt.update(|s, _| crate::over::inbox::read_for_test(s, at, rows));
+    let in_part = |rt: &Runtime<App>, at, asks| send(rt, Bg::RequestsInPart("lead".into(), asks, at));
+    // Frames go by a clock of their own, so this only looks.
+    let holds_after = |rt: &mut Runtime<App>, since: f64, secs: f64| {
+        rt.state.clock = since + secs;
+        crate::ui::secret::follow(&mut rt.state);
+        rt.state.secrets.holds_words()
+    };
+
+    // Everyone's list leaves it out, or its chat's does. The app shows it all the same.
+    for own in [true, false] {
+        let (_dir, mut rt) = revealed("secret-unlisted");
+        everyones(&mut rt, later(1), vec![row()]);
+        settle(&mut rt);
+        assert!(rt.state.secrets.showing(), "it was just listed");
+        let since = rt.state.clock;
+        if own { in_part(&rt, later(2), Vec::new()) } else { everyones(&mut rt, later(2), Vec::new()) }
+        settle(&mut rt);
+        assert!(shown(&rt, "other-ask-s|0") && !rt.state.secrets.showing(), "own {own}: hidden at once");
+        assert!(holds_after(&mut rt, since, 500.0), "own {own}");
+        // Another without it doesn't start the time again.
+        in_part(&rt, later(3), Vec::new());
+        everyones(&mut rt, later(3), Vec::new());
+        settle(&mut rt);
+        assert!(holds_after(&mut rt, since, 599.0) && !holds_after(&mut rt, since, 601.0), "own {own}: gone after ten minutes");
+    }
+
+    // A newer part has it, and an older whole one that doesn't comes late.
+    let (_dir, mut rt) = revealed("secret-late-whole");
+    in_part(&rt, later(3), vec![ask()]);
+    settle(&mut rt);
+    send(&rt, Bg::Requests("lead".into(), Vec::new(), later(2)));
+    settle(&mut rt);
+    let since = rt.state.clock;
+    holds_after(&mut rt, since, 1.0);
+    assert!(holds_after(&mut rt, since, 1000.0) && rt.state.secrets.showing(), "the newest list has it");
+
+    // Everyone's list never had it, only another of the chat's, so it says nothing by leaving it out.
+    let mut other = row();
+    other.requests[0].id = "ask-o".into();
+    everyones(&mut rt, later(4), vec![other]);
+    settle(&mut rt);
+    assert!(rt.state.secrets.showing());
+
+    send(&rt, Bg::Requests("lead".into(), Vec::new(), later(5)));
+    settle(&mut rt);
+    assert!(!rt.state.secrets.holds_words(), "closed for sure, so it goes at once");
 }
 
 #[test]
@@ -507,7 +625,7 @@ fn a_secret_question_never_offers_a_plain_field() {
         rt.paste("fake-token");
         settle(&mut rt);
         assert!(rt.state.typed.is_empty() && rt.state.chat().composer.text.is_empty(), "{name}: nothing goes to an ordinary field");
-        assert_eq!(rt.state.secrets.held(&format!("ask-s|{field}")).as_deref(), Some("fake-token"), "{name}: what's typed is held as a secret");
+        assert_eq!(rt.state.secrets.held(&format!("lead|ask-s|{field}")).as_deref(), Some("fake-token"), "{name}: what's typed is held as a secret");
         assert!(!seen(&rt, "fake-token"), "{name}: and shown nowhere");
     }
 }
@@ -580,12 +698,12 @@ fn what_was_typed_for_an_ordinary_question_outlasts_it() {
     let mut rt = asked_as(&dir, lone(json!(false)), answered.clone(), &Actions::default());
     rt.paste("eu-1");
     settle(&mut rt);
-    assert!(rt.state.typed.contains_key("ask-s|0"));
+    assert!(rt.state.typed.contains_key("lead|ask-s|0"));
     answered.store(true, Ordering::SeqCst);
     send(&rt, snapshot(2, vec![session("other", 1, json!({})), session("lead", 0, json!({}))], None));
     until(&mut rt, |s| s.requests.get("lead").is_none_or(|r| r.is_empty()));
     settle(&mut rt);
-    assert_eq!(rt.state.typed.get("ask-s|0").map(|t| t.text.as_str()), Some("eu-1"), "a person's words stay theirs");
+    assert_eq!(rt.state.typed.get("lead|ask-s|0").map(|t| t.text.as_str()), Some("eu-1"), "a person's words stay theirs");
 }
 
 #[test]

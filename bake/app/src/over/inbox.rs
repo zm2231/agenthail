@@ -179,9 +179,6 @@ impl State {
         if let Some(inbox) = &mut self.inbox {
             inbox.decisions.iter_mut().chain(inbox.parts.iter_mut().flat_map(|p| &mut p.decisions)).for_each(|d| by_now(rekeyed, d));
         }
-        for key in self.going.values_mut().flat_map(|a| &mut a.keys) {
-            *key = moved(key).unwrap_or_else(|| key.clone());
-        }
         let held: Vec<(String, Instant)> = self.unconfirmed_at.iter().filter_map(|(hold, at)| Some((moved(hold)?, *at))).collect();
         for (hold, at) in held {
             self.unconfirmed.insert(hold.clone());
@@ -445,6 +442,9 @@ fn drain_done(s: &mut crate::App) -> bool {
                 }
                 let was = shown_review(s);
                 s.ov.inbox.inbox = Some(inbox);
+                if let Some((host, true, _)) = &heard {
+                    answers::everyones_sighted(s, host, &asked, started);
+                }
                 for (chat, mut requests) in asked {
                     answers::heard(s, &chat, &requests, false, started);
                     requests.retain(|r| !answers::closed(s, &chat, &r.id));
@@ -457,7 +457,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                     crate::over::worksearch::read_back(s, &key);
                 }
             }
-            Done::Acted(sent, Came { mut done, gone: closed }, mut result) => {
+            Done::Acted(sent, Came { done, gone: closed }, mut result) => {
                 let Sending { id, to, outcome, reviewed, host, shown } = *sent;
                 changed = true;
                 // What the server says of an id the chat no longer has says nothing about its questions.
@@ -467,8 +467,11 @@ fn drain_done(s: &mut crate::App) -> bool {
                         let why = RespondError { message: "the chat has a new id now, so try again".into(), code: "stale".into(), maybe_delivered: false, answered: true, reply: serde_json::Value::Null, status: 409 };
                         result = result.and(Err((why, hold.clone())));
                     }
-                    _ => done.extend(closed.iter().cloned()),
+                    _ => {}
                 }
+                // What was done, and what was closed before it got there: neither is open, but only what was done took its words.
+                let mut over = done.clone();
+                over.extend(closed.iter().filter(|_| !retired).cloned());
                 let acted_id = id.clone();
                 let acted_host = host.clone();
                 let mut back = None;
@@ -483,7 +486,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 let ended = result.as_ref().err().and_then(|(_, hold)| hold.split_once('|')).map(|(_, request)| request.to_string());
                 let ended: Vec<String> = going.iter().filter(|key| key.split_once('|').map(|(_, r)| r) == ended.as_deref()).cloned().collect();
                 let ended = if ended.is_empty() { going.clone() } else { ended };
-                let partly = result.is_err() && !done.is_empty();
+                let partly = result.is_err() && !over.is_empty();
                 st.fresh.mark(&host, answers::now());
                 match result {
                     Err((e, _)) if reviewed && review::needs_newer(&e) => {
@@ -555,19 +558,20 @@ fn drain_done(s: &mut crate::App) -> bool {
                     s.ov.live.touch();
                 }
                 if settled && outcome != COMMENTED {
-                    answers::went(s, going.clone(), if answered.is_some() { "Answered" } else { "Dismissed" });
+                    let went = going.iter().filter(|key| !closed.contains(key)).cloned().collect();
+                    answers::went(s, went, if answered.is_some() { "Answered" } else { "Dismissed" });
                 }
                 for (chat, request) in closed.iter().filter(|hold| !retired && is_request_hold(hold)).filter_map(|hold| hold.split_once('|')) {
                     let key = answers::key(s, chat, request);
                     answers::told(s, &key, false);
                 }
                 if partly {
-                    settle_part(s, &acted_id, &done);
+                    settle_part(s, &acted_id, &over, &done);
                 }
                 // Words go with what was taken, or may have been.
                 let went = |w: &&answers::Words| {
-                    let of = |keys: &[String]| keys.iter().any(|key| key.split_once('|').map(|(_, r)| r) == w.key.split_once('|').map(|(r, _)| r));
-                    settled || unsure && of(&ended) || of(&done)
+                    let of = |holds: &[String]| holds.iter().filter_map(|hold| hold.split_once('|')).any(|(chat, request)| answers::key(s, chat, request) == answers::asked_of(&w.key));
+                    !of(&closed) && (settled || unsure && of(&ended) || of(&done))
                 };
                 let went: Vec<answers::Words> = words.iter().filter(went).cloned().collect();
                 answers::took(s, &went);
@@ -590,8 +594,8 @@ fn drain_done(s: &mut crate::App) -> bool {
                     crate::over::advance(s, &decided, said);
                 }
                 match answered {
-                    Some(request) if settled || unsure => crate::ui::secret::sent(s, &request),
-                    Some(request) => crate::ui::secret::refused(s, &request),
+                    Some(request) if settled || unsure => crate::ui::secret::sent(s, &answers::key(s, &to, &request)),
+                    Some(request) => crate::ui::secret::refused(s, &answers::key(s, &to, &request)),
                     None => {}
                 }
                 if let Some(key) = back {
@@ -834,21 +838,21 @@ fn now_of(s: &crate::App, d: &Decision) -> Decision {
 }
 
 /// Some of what was dismissed together went through before one failed.
-fn settle_part(s: &mut crate::App, id: &str, done: &[String]) {
+fn settle_part(s: &mut crate::App, id: &str, over: &[String], done: &[String]) {
     let st = &mut s.ov.inbox;
     let row = st.inbox.as_ref().and_then(|i| i.decisions.iter().find(|d| d.id() == id)).cloned();
-    let (questions, waits): (Vec<&String>, Vec<&String>) = done.iter().partition(|hold| is_request_hold(hold));
+    let (questions, waits): (Vec<&String>, Vec<&String>) = over.iter().partition(|hold| is_request_hold(hold));
     if let Some(inbox) = st.inbox.as_mut() {
         for request in questions.iter().filter_map(|hold| hold.split_once('|')).map(|(_, request)| request) {
             inbox.settled(id, Some(request), &[], &[]);
         }
         if let Some(d) = row.filter(|_| !waits.is_empty()) {
-            let rows = d.seen_for(&done.iter().cloned().collect());
+            let rows = d.seen_for(&over.iter().cloned().collect());
             let went = d.seen().into_iter().filter(|row| !rows.contains(row)).collect::<Vec<_>>();
             inbox.settled(id, None, &[], &went);
         }
     }
-    let keys = questions.iter().filter_map(|hold| hold.split_once('|')).map(|(chat, request)| answers::key(s, chat, request)).collect();
+    let keys = questions.iter().filter(|hold| done.contains(hold)).filter_map(|hold| hold.split_once('|')).map(|(chat, request)| answers::key(s, chat, request)).collect();
     answers::went(s, keys, "Dismissed");
     s.ov.live.touch();
 }
@@ -864,7 +868,7 @@ pub fn answer(s: &mut crate::App, d: &Decision, request: &str, response: Respons
     }
     let (asked, request) = (request, request.to_string());
     let outcome = if response.choices.is_empty() { "Answered in your own words" } else { "Answered" };
-    let sent = answers::Attempt { words: answers::words_in(s, asked, &response), answers: Some(asked.to_string()), ..Default::default() };
+    let sent = answers::Attempt { words: answers::words_in(s, &d.session_id, asked, &response), answers: Some(asked.to_string()), ..Default::default() };
     act(s, d, outcome, &[asked], d.seen(), sent, move |client, d| client.answer(&d.session_id, &request, &response).map(|_| None).map_err(|e| (e, request_hold(&d.session_id, &request))));
 }
 
@@ -912,8 +916,9 @@ fn send_reply(s: &mut crate::App, d: &Decision) {
     });
 }
 
-pub fn comment_key(request: &str) -> String {
-    format!("{request}|decision")
+/// A question's comment box, which takes the reason it's dismissed too.
+pub fn comment_key(asked: &str) -> String {
+    format!("{asked}|decision")
 }
 
 fn dismiss_reasons(s: &mut crate::App, d: &Decision, request: Option<&str>) -> Option<HashMap<String, String>> {
@@ -922,7 +927,7 @@ fn dismiss_reasons(s: &mut crate::App, d: &Decision, request: Option<&str>) -> O
     let held = |request: &str| answers::unsure(s, &d.session_id, request);
     let asked: Vec<_> = answers::open_of(s, d).into_iter().filter(|r| request.is_none_or(|id| r.id == id) && r.basis().is_some() && !held(&r.id)).collect();
     for r in asked {
-        let reason = s.typed.get(&comment_key(&r.id)).map(|t| t.text.trim().to_string()).unwrap_or_default();
+        let reason = answers::comment_box(s, &answers::key(s, &d.session_id, &r.id)).text;
         if reason.is_empty() {
             s.ov.inbox.notes.insert(d.id(), (d.hold_key(), "Say why you dismiss it: write the reason in the comment box under Answer…; the asker is told.".into()));
             return None;
@@ -941,15 +946,13 @@ fn reason_for<'a>(reasons: &'a HashMap<String, String>, target: &feed::action::D
 
 pub fn comment(s: &mut crate::App, session: &str, request: &str) {
     let Some(d) = dismissed(s, session, Some(request)).cloned() else { return };
-    let key = comment_key(request);
-    let text = s.typed.get(&key).map(|t| t.text.trim().to_string()).unwrap_or_default();
+    let words = answers::comment_box(s, &answers::key(s, &d.session_id, request));
+    let text = words.text.clone();
     if text.is_empty() {
         s.ov.inbox.notes.insert(d.id(), (d.hold_key(), "Write the comment first.".into()));
         return;
     }
-    let quote = s.asks.quotes.get(request).cloned().unwrap_or_default();
-    let view = s.asks.comment_views.get(request).cloned();
-    let words = answers::Words { quote: s.asks.quotes.get(request).cloned(), view: view.clone(), ..answers::Words::new(key, &text) };
+    let (quote, view) = (words.quote.clone().unwrap_or_default(), words.view.clone());
     let (asked, request) = (request, request.to_string());
     let sent = answers::Attempt { comment: true, words: vec![words], ..Default::default() };
     act(s, &d, COMMENTED, &[asked], Vec::new(), sent, move |client, d| {
@@ -972,8 +975,8 @@ pub fn dismissable(s: &crate::App, d: &Decision, request: Option<&str>) -> bool 
 }
 
 /// The reasons go out as they are in their boxes.
-fn reasoned(reasons: &HashMap<String, String>) -> answers::Attempt {
-    answers::Attempt { words: reasons.iter().map(|(request, reason)| answers::Words::new(comment_key(request), reason)).collect(), ..Default::default() }
+fn reasoned(s: &crate::App, d: &Decision, reasons: &HashMap<String, String>) -> answers::Attempt {
+    answers::Attempt { words: reasons.keys().map(|request| answers::comment_box(s, &answers::key(s, &d.session_id, request))).collect(), ..Default::default() }
 }
 
 fn dismiss_each(client: &Client, d: &Decision, targets: Vec<feed::action::Dismiss>, reasons: &HashMap<String, String>, came: &mut Came) -> Acted {
@@ -996,7 +999,7 @@ pub fn not_now(s: &mut crate::App, d: &Decision) {
         return;
     }
     let Some(reasons) = dismiss_reasons(s, d, None) else { return };
-    act_each(s, d, "Not now", &asked_in(&d.open_dismissals(&held)), d.seen_for(&held), reasoned(&reasons), move |client, d, came| dismiss_each(client, d, d.open_dismissals(&held), &reasons, came));
+    act_each(s, d, "Not now", &asked_in(&d.open_dismissals(&held)), d.seen_for(&held), reasoned(s, d, &reasons), move |client, d, came| dismiss_each(client, d, d.open_dismissals(&held), &reasons, came));
 }
 
 fn dismissed<'a>(s: &'a crate::App, session: &str, request: Option<&str>) -> Option<&'a Decision> {
@@ -1023,7 +1026,7 @@ pub fn dismiss_in_session(s: &mut crate::App, session: &str, request: Option<&st
     }
     let Some(reasons) = dismiss_reasons(s, &d, request) else { return };
     let request = request.map(String::from);
-    act_each(s, &d, "Dismissed", &asked_in(&d.dismissals_of(&held, request.as_deref())), d.seen_of(&held, request.as_deref()), reasoned(&reasons), move |client, d, came| {
+    act_each(s, &d, "Dismissed", &asked_in(&d.dismissals_of(&held, request.as_deref())), d.seen_of(&held, request.as_deref()), reasoned(s, &d, &reasons), move |client, d, came| {
         dismiss_each(client, d, d.dismissals_of(&held, request.as_deref()), &reasons, came)
     });
 }

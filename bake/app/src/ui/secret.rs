@@ -5,7 +5,8 @@ use feed::catalog::{OpenRequest, RequestQuestion};
 use rune::{El, Key, KeyEvent, Mods, SecretInput, Tx, col, icon, row, secret_input};
 use rune_kit::{Kit, glyphs};
 
-use super::waiting::{Submit, own_words, typed_key};
+use super::answers::asked_of;
+use super::waiting::{Submit, on_screen, own_words, typed_key};
 use crate::App;
 use agenthail_ui::theme;
 
@@ -14,7 +15,8 @@ const UNLISTED_KEPT_SECS: f64 = 600.0;
 #[derive(Default)]
 pub struct Secrets {
     typed: HashMap<String, SecretInput>,
-    asked: HashMap<String, Asked>,
+    /// The questions no list has any more, by `answers::key`, and since when.
+    unlisted: HashMap<String, f64>,
     shown_at: Option<Place>,
 }
 
@@ -22,11 +24,6 @@ pub struct Secrets {
 struct Place {
     route: Option<agenthail_ui::nav::Route>,
     panel: Option<String>,
-}
-
-struct Asked {
-    session: String,
-    unlisted: Option<f64>,
 }
 
 impl Secrets {
@@ -44,9 +41,9 @@ impl Secrets {
         self.typed.values().any(SecretInput::is_revealed)
     }
 
-    fn conceal(&mut self, request: Option<&str>) {
+    fn conceal(&mut self, asked: Option<&str>) {
         for (key, secret) in &mut self.typed {
-            if request.is_none_or(|r| request_of(key) == Some(r)) {
+            if asked.is_none_or(|asked| asked_of(key) == asked) {
                 secret.set_revealed(false);
             }
         }
@@ -54,22 +51,22 @@ impl Secrets {
 }
 
 /// Its answer was sent, or it was dismissed: what was picked goes, and a secret answer isn't kept a moment longer.
-pub(crate) fn sent(s: &mut App, request: &str) {
-    forget(s, request);
-    super::waiting::forget_picks(s, request);
+pub(crate) fn sent(s: &mut App, asked: &str) {
+    forget(s, asked);
+    super::waiting::forget_picks(s, asked);
 }
 
-fn forget(s: &mut App, request: &str) {
-    s.secrets.typed.retain(|key, _| request_of(key) != Some(request));
-    s.secrets.asked.remove(request);
+fn forget(s: &mut App, asked: &str) {
+    s.secrets.typed.retain(|key, _| asked_of(key) != asked);
+    s.secrets.unlisted.remove(asked);
 }
 
 fn blank() -> SecretInput {
     SecretInput::empty().multiline()
 }
 
-pub(crate) fn has_words(s: &App, request: &OpenRequest, qi: usize, q: &RequestQuestion) -> bool {
-    let key = typed_key(&request.id, qi);
+pub(crate) fn has_words(s: &App, asked: &str, request: &OpenRequest, qi: usize, q: &RequestQuestion) -> bool {
+    let key = typed_key(asked, qi);
     if request.options_only {
         false
     } else if q.is_secret() {
@@ -83,9 +80,9 @@ fn filled(secret: &SecretInput) -> bool {
     secret.expose_secret(|t| !t.trim().is_empty())
 }
 
-pub(crate) fn words(s: &App, request: &OpenRequest, qi: usize, q: &RequestQuestion) -> Option<String> {
-    let key = typed_key(&request.id, qi);
-    if !has_words(s, request, qi, q) {
+pub(crate) fn words(s: &App, asked: &str, request: &OpenRequest, qi: usize, q: &RequestQuestion) -> Option<String> {
+    let key = typed_key(asked, qi);
+    if !has_words(s, asked, request, qi, q) {
         None
     } else if q.is_secret() {
         s.secrets.typed.get(&key).map(|x| x.expose_secret(str::to_string))
@@ -94,29 +91,25 @@ pub(crate) fn words(s: &App, request: &OpenRequest, qi: usize, q: &RequestQuesti
     }
 }
 
-pub(crate) fn forget_words(s: &mut App, request: &str, qi: usize) -> bool {
-    let key = typed_key(request, qi);
+pub(crate) fn forget_words(s: &mut App, asked: &str, qi: usize) -> bool {
+    let key = typed_key(asked, qi);
     let secret = s.secrets.typed.remove(&key).is_some_and(|x| filled(&x));
     s.typed.remove(&key).is_some_and(|t| !t.text.trim().is_empty()) || secret
-}
-
-fn in_decisions(s: &App) -> impl Iterator<Item = (&str, &str)> {
-    s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).flat_map(|d| d.requests.iter().map(|r| (r.id.as_str(), d.session_id.as_str())))
 }
 
 /// What's typed for questions known not to be secret, to take along to another computer.
 pub(crate) fn ordinary_typed(s: &mut App) -> HashMap<String, rune::TextEdit> {
     keep(s);
-    let ordinary: HashSet<String> = s.asks.kept.iter().filter(|k| k.ordinary).map(|k| k.request.clone()).collect();
-    s.typed.drain().filter(|(key, _)| request_of(key).is_some_and(|r| ordinary.contains(r))).collect()
+    let ordinary: HashSet<String> = s.asks.kept.iter().filter(|k| k.ordinary).map(|k| k.asked.clone()).collect();
+    s.typed.drain().filter(|(key, _)| ordinary.contains(asked_of(key))).collect()
 }
 
 /// A question something was typed, picked or quoted for.
 pub(crate) struct Kept {
-    request: String,
-    chat: String,
+    /// By its chat and its id, as in `answers::key`.
+    pub(crate) asked: String,
     /// Known not to be secret.
-    ordinary: bool,
+    pub(crate) ordinary: bool,
 }
 
 /// How many questions' words are kept. Those of the ones longest without any go first.
@@ -125,44 +118,69 @@ const KEPT: usize = 200;
 /// Keeps track of what was typed for which question. A person's words outlast their question's being listed, as a list can
 /// leave one out that's open: only sending them, the person or the chat's removal takes them away, or there being too many.
 fn keep(s: &mut App) {
-    let of = |key: &String| request_of(key).unwrap_or(key).to_string();
-    let has: HashSet<String> = s.typed.keys().chain(s.asks.quotes.keys()).chain(s.asks.comment_views.keys()).chain(s.picks.keys()).map(of).collect();
-    s.asks.kept.retain(|k| has.contains(&k.request));
-    if has.is_empty() {
-        return;
+    let has = with_words(s);
+    s.asks.kept.retain(|k| has.contains(&k.asked));
+    if has.len() > s.asks.kept.len() {
+        let known: HashSet<String> = s.asks.kept.iter().map(|k| k.asked.clone()).collect();
+        s.asks.kept.extend(has.into_iter().filter(|asked| !known.contains(asked)).map(|asked| Kept { asked, ordinary: false }));
     }
-    for request in &has {
-        if !s.asks.kept.iter().any(|k| k.request == *request) {
-            s.asks.kept.push(Kept { request: request.clone(), chat: String::new(), ordinary: false });
-        }
+    let mut kept = std::mem::take(&mut s.asks.kept);
+    for k in &mut kept {
+        k.ordinary = super::answers::ordinary(s, &k.asked).unwrap_or(k.ordinary);
     }
-    let decided = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).flat_map(|d| d.requests.iter().map(|r| (d.session_id.as_str(), r)));
-    let listed: HashMap<&str, (&str, bool)> = decided.chain(s.requests.iter().flat_map(|(id, all)| all.iter().map(|r| (id.as_str(), r)))).map(|(chat, r)| (r.id.as_str(), (chat, r.known_ordinary()))).collect();
-    for k in &mut s.asks.kept {
-        if let Some((chat, ordinary)) = listed.get(k.request.as_str()) {
-            (k.chat, k.ordinary) = (chat.to_string(), *ordinary);
-        }
-    }
-    while s.asks.kept.len() > KEPT {
-        let oldest = s.asks.kept.remove(0).request;
-        drop_words(s, &oldest);
-    }
+    let over = kept.len().saturating_sub(KEPT);
+    kept.drain(..over).for_each(|oldest| drop_words(s, &oldest.asked));
+    s.asks.kept = kept;
 }
 
-fn drop_words(s: &mut App, request: &str) {
-    s.typed.retain(|key, _| request_of(key) != Some(request));
-    s.asks.quotes.remove(request);
-    s.asks.comment_views.remove(request);
-    super::waiting::forget_picks(s, request);
+fn with_words(s: &App) -> HashSet<String> {
+    s.typed.keys().chain(s.asks.quotes.keys()).chain(s.asks.comment_views.keys()).chain(s.picks.keys()).map(|key| asked_of(key).to_string()).collect()
+}
+
+fn drop_words(s: &mut App, asked: &str) {
+    s.typed.retain(|key, _| asked_of(key) != asked);
+    s.asks.quotes.remove(asked);
+    s.asks.comment_views.remove(asked);
+    super::waiting::forget_picks(s, asked);
 }
 
 /// The chat was removed, and what was typed for its questions with it.
 pub(crate) fn forget_chat(s: &mut App, chat: &str) {
-    keep(s);
-    let of: Vec<String> = s.asks.kept.iter().filter(|k| feed::composer::current(&s.rekeyed, &k.chat) == chat).map(|k| k.request.clone()).collect();
-    let secret: Vec<String> = s.secrets.asked.iter().filter(|(_, asked)| feed::composer::current(&s.rekeyed, &asked.session) == chat).map(|(request, _)| request.clone()).collect();
-    of.iter().for_each(|request| drop_words(s, request));
-    secret.iter().for_each(|request| forget(s, request));
+    let secret = s.secrets.typed.keys().map(|key| asked_of(key).to_string());
+    let all: Vec<String> = with_words(s).into_iter().chain(secret).filter(|asked| asked.split_once('|').is_some_and(|(of, _)| of == chat)).collect();
+    for asked in &all {
+        drop_words(s, asked);
+        forget(s, asked);
+    }
+}
+
+/// A chat has a new id. Words in the same box under both ids are put together.
+pub(crate) fn rekey(s: &mut App, moved: &dyn Fn(&str) -> Option<String>) {
+    fn moving<V>(map: &HashMap<String, V>, moved: &dyn Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+        map.keys().filter_map(|key| Some((key.clone(), moved(key)?))).collect()
+    }
+    for (old, new) in moving(&s.typed, moved) {
+        let Some(was) = s.typed.remove(&old) else { continue };
+        let both = s.typed.get(&new).map(|now| now.text.trim()).filter(|now| !now.is_empty() && *now != was.text.trim() && !was.text.trim().is_empty()).map(|now| format!("{}\n{now}", was.text.trim()));
+        match both {
+            Some(both) => _ = s.typed.insert(new, rune::TextEdit::new(both)),
+            None if was.text.trim().is_empty() => _ = s.typed.entry(new).or_insert(was),
+            None => _ = s.typed.insert(new, was),
+        }
+    }
+    for (old, new) in moving(&s.picks, moved) {
+        crate::move_key(&mut s.picks, &old, &new);
+    }
+    for (old, new) in moving(&s.secrets.typed, moved) {
+        if s.secrets.typed.get(&new).is_some_and(|now| !filled(now)) {
+            s.secrets.typed.remove(&new);
+        }
+        crate::move_key(&mut s.secrets.typed, &old, &new);
+    }
+    for (old, new) in moving(&s.secrets.unlisted, moved) {
+        crate::move_key(&mut s.secrets.unlisted, &old, &new);
+    }
+    s.asks.rekey(moved);
 }
 
 pub(crate) fn follow(s: &mut App) {
@@ -176,40 +194,23 @@ pub(crate) fn follow(s: &mut App) {
     }
     keep(s);
     // A secret answer doesn't outlast its question: it goes once that's closed, or when no list has had it for a while.
-    if s.secrets.typed.is_empty() {
-        s.secrets.asked.clear();
-        return;
-    }
-    let shown = s.requests.iter().flat_map(|(id, open)| open.iter().map(|r| (r.id.as_str(), id.as_str())));
-    let open: HashMap<String, String> = in_decisions(s).chain(shown).map(|(request, session)| (request.to_string(), session.to_string())).collect();
-    let typed: HashSet<String> = s.secrets.typed.keys().filter_map(|key| request_of(key)).map(str::to_string).collect();
-    s.secrets.asked.retain(|request, _| typed.contains(request));
-    for request in typed {
-        if let Some(session) = open.get(&request) {
-            s.secrets.asked.insert(request, Asked { session: session.clone(), unlisted: None });
-            continue;
-        }
-        let now = s.clock;
-        let going = s.secrets.asked.get(&request).is_some_and(|asked| super::answers::sending(s, &asked.session, &request));
-        match s.secrets.asked.get_mut(&request) {
-            Some(Asked { session, unlisted: unlisted @ None }) => {
-                *unlisted = Some(now);
-                let session = feed::composer::current(&s.rekeyed, session).to_string();
-                crate::fetch_requests(s, &session);
+    let typed: HashSet<String> = s.secrets.typed.keys().map(|key| asked_of(key).to_string()).collect();
+    s.secrets.unlisted.retain(|asked, _| typed.contains(asked));
+    for asked in typed {
+        let Some((chat, request)) = asked.split_once('|') else { continue };
+        if super::answers::closed(s, chat, request) {
+            forget(s, &asked);
+        } else if super::answers::sending(s, chat, request) || super::answers::in_sight(s, &asked) {
+            s.secrets.unlisted.remove(&asked);
+        } else if let Some(since) = s.secrets.unlisted.get(&asked) {
+            if s.clock - since >= UNLISTED_KEPT_SECS {
+                forget(s, &asked);
             }
-            Some(asked) if going => asked.unlisted = None,
-            Some(Asked { unlisted: Some(since), .. }) if now - *since < UNLISTED_KEPT_SECS => {}
-            _ => forget(s, &request),
+        } else {
+            crate::fetch_requests(s, chat);
+            s.secrets.conceal(Some(&asked));
+            s.secrets.unlisted.insert(asked, s.clock);
         }
-    }
-}
-
-/// A read of the chat's questions came in.
-pub(crate) fn listed(s: &mut App, session: &str) {
-    let current = |id: &str| feed::composer::current(&s.rekeyed, id).to_string();
-    let closed: Vec<String> = s.secrets.asked.iter().filter(|(request, asked)| current(&asked.session) == current(session) && super::answers::closed(s, session, request)).map(|(request, _)| request.clone()).collect();
-    for request in closed {
-        forget(s, &request);
     }
 }
 
@@ -220,30 +221,27 @@ pub(crate) fn away(s: &mut App) {
     }
 }
 
-pub(crate) fn refused(s: &mut App, request: &str) {
-    s.secrets.conceal(Some(request));
+pub(crate) fn refused(s: &mut App, asked: &str) {
+    s.secrets.conceal(Some(asked));
 }
 
 pub(crate) fn paste_into(s: &mut App, session: &str, pasted: &str, tx: &mut Tx) -> bool {
     let Some(request) = crate::session(s, session).and_then(|x| super::waiting::open_request(s, x)).filter(|r| r.asks_secret()).cloned() else { return false };
     let Some(qi) = request.questions.iter().flatten().position(RequestQuestion::is_secret) else { return false };
+    let asked = super::answers::key(s, session, &request.id);
     if request.uses_pager() {
-        s.asks.turn_to(&request.id, qi);
+        s.asks.turn_to(&asked, qi);
     }
-    let key = typed_key(&request.id, qi);
+    let key = typed_key(&asked, qi);
     let secret = s.secrets.typed.entry(key.clone()).or_insert_with(blank);
     let joined = secret.expose_secret(|held| format!("{held}{pasted}"));
     secret.replace_str(&joined);
-    tx.focus(s.chat().key(&format!("other-{key}")), true);
+    tx.focus(s.chat().key(&format!("other-{}", on_screen(&key))), true);
     true
 }
 
-fn request_of(key: &str) -> Option<&str> {
-    key.split_once('|').map(|(request, _)| request)
-}
-
-pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQuestion, placeholder: &str, submit: Option<Submit>, k: &Kit) -> El {
-    let key = typed_key(&request.id, qi);
+pub(crate) fn answer_box(s: &App, asked: &str, qi: usize, q: &RequestQuestion, placeholder: &str, submit: Option<Submit>, k: &Kit) -> El {
+    let key = typed_key(asked, qi);
     if !q.is_secret() {
         return own_words(s, key, placeholder, submit, k);
     }
@@ -252,7 +250,7 @@ pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQ
     let shown = secret.is_revealed();
     let (lens, eye) = (key.clone(), key.clone());
     let input = secret_input(secret, k.text(theme::BODY))
-        .key(s.chat().key(&format!("other-{key}")))
+        .key(s.chat().key(&format!("other-{}", on_screen(&key))))
         .chain_on_focus_change(super::chat_pane::focused(s.chat().id))
         .label(if q.question.is_empty() { "Secret answer".to_string() } else { q.question.clone() })
         .w_full()
@@ -283,7 +281,7 @@ pub(crate) fn answer_box(s: &App, request: &OpenRequest, qi: usize, q: &RequestQ
     };
     let size = agenthail_ui::form::target(k.text_size(28.0));
     let toggle = col()
-        .key(format!("reveal-{eye}"))
+        .key(format!("reveal-{}", on_screen(&eye)))
         .role("button")
         .label(if shown { "Hide answer" } else { "Show answer" })
         .focusable(true)

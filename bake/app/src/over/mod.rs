@@ -297,13 +297,13 @@ pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
     };
     let Some(id) = open else { return open_target(s, t) };
     close_palette(s);
-    let answers = crate::session(s, &id).and_then(|x| crate::ui::waiting::open_request(s, x)).map(|r| (r.id.clone(), crate::ui::waiting::answer_field(s, r).unwrap_or_else(|| "waiting-card".into())));
+    let answers = crate::session(s, &id).and_then(|x| crate::ui::waiting::open_request(s, x)).map(|r| (crate::ui::answers::key(s, &id, &r.id), r)).map(|(asked, r)| (asked.clone(), crate::ui::waiting::answer_field(s, &asked, r).unwrap_or_else(|| "waiting-card".into())));
     let asks = crate::session(s, &id).and_then(|x| crate::ui::waiting::open_request(s, x)).is_some_and(crate::ui::waiting::question);
     if asks {
         crate::ui::panel::select(s, crate::ui::panel_decisions::DECISIONS);
     }
     match answers {
-        Some((request, field)) => crate::ui::waiting::focus_answer(s, &request, &field, tx),
+        Some((asked, field)) => crate::ui::waiting::focus_answer(s, &asked, &field, tx),
         None => s.chat_mut().composer.focused = true,
     }
     crate::transcript::to_latest(s, &id, tx);

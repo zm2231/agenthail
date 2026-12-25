@@ -868,7 +868,7 @@ fn answering_in_ones_own_words_keeps_the_cursor_when_the_other_chat_hears_back()
     settle(&mut rt);
     letters(&mut rt, "wait");
     assert_eq!(said(&rt), ("taken back".into(), String::new()));
-    assert_eq!(rt.state.typed.get("ask-1|reply").map(|t| t.text.as_str()), Some("wait"));
+    assert_eq!(rt.state.typed.get(&format!("{RIGHT}|ask-1|reply")).map(|t| t.text.as_str()), Some("wait"));
 }
 
 #[test]

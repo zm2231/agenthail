@@ -78,7 +78,9 @@ impl Server {
         if acts {
             let action: serde_json::Value = serde_json::from_slice(body).unwrap_or_default();
             let reply = if self.refuses.lock().unwrap().iter().any(|id| action["requestId"] == *id) { Reply::Refused } else { *self.reply.lock().unwrap() };
+            let there = open.iter().any(|d| d["requests"].as_array().unwrap().iter().any(|r| r["id"] == action["requestId"]));
             return match reply {
+                Reply::Ok if action["requestId"].is_string() && !there => (409, json!({"error": {"code": "stale", "message": "already answered"}})),
                 Reply::Ok if action["action"] == "decision-comment" => (200, json!({"ok": true})),
                 Reply::Ok => {
                     open.iter_mut().for_each(|d| d["requests"].as_array_mut().unwrap().retain(|r| r["id"] != action["requestId"]));
@@ -208,12 +210,12 @@ fn a_refused_answer_opens_the_question_on_every_card_with_its_words_kept() {
         let (mut rt, server) = opened(&dir, &["a"], vec![listed("a", &["ask-1"])]);
         *server.reply.lock().unwrap() = Reply::Refused;
         rt.update(|s, _| {
-            s.typed.insert("ask-1|0".into(), rune::TextEdit::new("somewhere else"));
+            s.typed.insert("a|ask-1|0".into(), rune::TextEdit::new("somewhere else"));
             if own { on_its_card(s, "a", "ask-1") } else { on_the_decision(s, "a", "ask-1") }
         });
         done(&mut rt);
         assert!(!answers::busy(&rt.state, "a", "ask-1") && decision(&rt.state, "a").is_some(), "own {own}");
-        assert_eq!(rt.state.typed.get("ask-1|0").map(|t| t.text.as_str()), Some("somewhere else"));
+        assert_eq!(rt.state.typed.get("a|ask-1|0").map(|t| t.text.as_str()), Some("somewhere else"));
         let said = rt.state.status_line.get("a").cloned().unwrap_or_default();
         assert!(said.contains("pick another"), "own {own}: the chat says why: {said}");
         *server.reply.lock().unwrap() = Reply::Ok;
@@ -438,7 +440,7 @@ fn a_secret_answer_is_sent_once_and_kept_only_while_it_can_be_sent_again() {
             });
             settle(&mut rt);
             *server.reply.lock().unwrap() = reply;
-            let response = |s: &App| Response::picks(Vec::new(), [("What is the token?".to_string(), s.secrets.held("ask-1|0").expect("it was typed"))].into());
+            let response = |s: &App| Response::picks(Vec::new(), [("What is the token?".to_string(), s.secrets.held("a|ask-1|0").expect("it was typed"))].into());
             rt.update(|s, _| {
                 let (d, words) = (decision(s, "a").unwrap(), response(s));
                 let its_own = |s: &mut App| crate::answer_request(s, "a", "ask-1", words.clone());
@@ -521,12 +523,12 @@ fn a_question_answered_forgets_its_picks_and_no_others() {
             *server.reply.lock().unwrap() = reply;
             rt.update(|s, _| {
                 for ask in ["ask-1", "ask-2"] {
-                    crate::toggle_pick(s, ask, &["east".into(), "west".into()], "east", false);
+                    crate::toggle_pick(s, &format!("a|{ask}"), &["east".into(), "west".into()], "east", false);
                 }
                 if own { on_its_card(s, "a", "ask-1") } else { on_the_decision(s, "a", "ask-1") }
             });
             done(&mut rt);
-            let picked = |ask: &str| rt.state.picks.get(ask).is_some_and(|p| !p.is_empty());
+            let picked = |ask: &str| rt.state.picks.get(&format!("a|{ask}")).is_some_and(|p| !p.is_empty());
             assert_eq!((picked("ask-1"), picked("ask-2")), (reply == Reply::Refused, true), "own {own}");
         }
     }
@@ -600,7 +602,7 @@ fn a_comment_not_confirmed_holds_the_question_it_was_on() {
     *server.reply.lock().unwrap() = Reply::Lost;
     let comment = |rt: &mut Runtime<App>| {
         rt.update(|s, _| {
-            s.typed.insert(crate::over::inbox::comment_key("ask-2"), rune::TextEdit::new("Why these two?"));
+            s.typed.insert(crate::over::inbox::comment_key("a|ask-2"), rune::TextEdit::new("Why these two?"));
             crate::over::inbox::comment(s, "a", "ask-2");
         });
         done(rt);
@@ -755,8 +757,8 @@ fn what_was_picked_outlasts_reads_made_while_its_answer_is_passed_on() {
         let dir = Dir::new("answers-claimed");
         let (mut rt, server) = opened(&dir, &["a"], vec![listed("a", &["ask-1"])]);
         rt.update(|s, _| {
-            s.typed.insert("ask-1|0".into(), rune::TextEdit::new("somewhere else"));
-            crate::toggle_pick(s, "ask-1", &["east".into(), "west".into()], "east", false);
+            s.typed.insert("a|ask-1|0".into(), rune::TextEdit::new("somewhere else"));
+            crate::toggle_pick(s, "a|ask-1", &["east".into(), "west".into()], "east", false);
         });
         rt.frame(DT);
         *server.reply.lock().unwrap() = Reply::Refused;
@@ -782,8 +784,8 @@ fn what_was_picked_outlasts_reads_made_while_its_answer_is_passed_on() {
             server.holds.store(false, Ordering::SeqCst);
             until(&mut rt, |s| s.answering.is_none());
         }
-        assert_eq!(rt.state.typed.get("ask-1|0").map(|t| t.text.as_str()), Some("somewhere else"), "late {late}");
-        assert_eq!(rt.state.picks.get("ask-1"), Some(&vec!["east".to_string()]), "late {late}");
+        assert_eq!(rt.state.typed.get("a|ask-1|0").map(|t| t.text.as_str()), Some("somewhere else"), "late {late}");
+        assert_eq!(rt.state.picks.get("a|ask-1"), Some(&vec!["east".to_string()]), "late {late}");
         assert!(!answers::closed(&rt.state, "a", "ask-1"), "late {late}: it's open again");
         server.holds.store(false, Ordering::SeqCst);
     }
@@ -927,7 +929,7 @@ fn a_card_from_before_a_new_chat_id_sends_to_the_new_one() {
         let (mut rt, server) = opened(&dir, &["a"], vec![listed("a", &["ask-1"])]);
         let d = decision(&rt.state, "a").unwrap();
         rt.update(|s, _| {
-            s.typed.insert(crate::over::inbox::comment_key("ask-1"), rune::TextEdit::new("Why?"));
+            s.typed.insert(crate::over::inbox::comment_key("a|ask-1"), rune::TextEdit::new("Why?"));
             _ = crate::follow_rekeys(s, [("a".to_string(), "a2".to_string())]);
             act(s, &d);
         });
@@ -964,7 +966,7 @@ fn a_comment_that_doesnt_start_loses_no_words_and_neither_does_the_one_before() 
     }
     let dir = Dir::new("answers-two-comments");
     let (mut rt, server) = opened(&dir, &["a"], vec![listed("a", &["ask-1", "ask-2"])]);
-    let key = |id: &str| crate::over::inbox::comment_key(id);
+    let key = |id: &str| crate::over::inbox::comment_key(&format!("a|{id}"));
     server.holds.store(true, Ordering::SeqCst);
     rt.update(|s, _| {
         for id in ["ask-1", "ask-2"] {
@@ -1038,7 +1040,7 @@ fn a_box_keeps_what_was_typed_after_it_was_sent_with_its_quote_and_view() {
         return;
     }
     let pin = || feed::basis::ViewPin { session_id: "a".into(), name: "plan".into(), version: 1 };
-    let comment = crate::over::inbox::comment_key("ask-1");
+    let comment = crate::over::inbox::comment_key("a|ask-1");
     for (reply, went) in [(Reply::Ok, true), (Reply::Lost, true), (Reply::Refused, false)] {
         for (edited, own) in [(false, true), (true, true), (false, false), (true, false)] {
             let dir = Dir::new("answers-boxes");
@@ -1047,23 +1049,23 @@ fn a_box_keeps_what_was_typed_after_it_was_sent_with_its_quote_and_view() {
             server.holds.store(true, Ordering::SeqCst);
             let mine = |words: &str| Response::picks(Vec::new(), [("Which region?".to_string(), words.to_string())].into());
             rt.update(|s, _| {
-                s.typed.insert("ask-1|0".into(), rune::TextEdit::new("the north"));
+                s.typed.insert("a|ask-1|0".into(), rune::TextEdit::new("the north"));
                 s.typed.insert(comment.clone(), rune::TextEdit::new("a separate thought"));
-                s.asks.quotes.insert("ask-1".into(), "a part".into());
-                s.asks.comment_views.insert("ask-1".into(), pin());
+                s.asks.quotes.insert("a|ask-1".into(), "a part".into());
+                s.asks.comment_views.insert("a|ask-1".into(), pin());
                 let d = decision(s, "a").unwrap();
                 if own { crate::answer_request(s, "a", "ask-1", mine("the north")) } else { crate::over::inbox::answer(s, &d, "ask-1", mine("the north")) }
                 if edited {
-                    s.typed.insert("ask-1|0".into(), rune::TextEdit::new("the south"));
+                    s.typed.insert("a|ask-1|0".into(), rune::TextEdit::new("the south"));
                 }
             });
             server.holds.store(false, Ordering::SeqCst);
             done(&mut rt);
             let said = |key: &str| rt.state.typed.get(key).map(|t| t.text.clone());
             let left = if edited { Some("the south".to_string()) } else { (!went).then(|| "the north".to_string()) };
-            assert_eq!(said("ask-1|0"), left, "own {own}, edited {edited}");
+            assert_eq!(said("a|ask-1|0"), left, "own {own}, edited {edited}");
             assert_eq!(said(&comment).as_deref(), Some("a separate thought"), "the comment wasn't sent");
-            assert!(rt.state.asks.quotes.contains_key("ask-1") && rt.state.asks.comment_views.contains_key("ask-1"));
+            assert!(rt.state.asks.quotes.contains_key("a|ask-1") && rt.state.asks.comment_views.contains_key("a|ask-1"));
         }
         // The comment itself, which takes its quote and view along.
         let dir = Dir::new("answers-comment-box");
@@ -1071,13 +1073,13 @@ fn a_box_keeps_what_was_typed_after_it_was_sent_with_its_quote_and_view() {
         *server.reply.lock().unwrap() = reply;
         rt.update(|s, _| {
             s.typed.insert(comment.clone(), rune::TextEdit::new("why this part?"));
-            s.asks.quotes.insert("ask-1".into(), "a part".into());
-            s.asks.comment_views.insert("ask-1".into(), pin());
+            s.asks.quotes.insert("a|ask-1".into(), "a part".into());
+            s.asks.comment_views.insert("a|ask-1".into(), pin());
             crate::over::inbox::comment(s, "a", "ask-1");
         });
         done(&mut rt);
         let s = &rt.state;
-        assert_eq!([s.typed.contains_key(&comment), s.asks.quotes.contains_key("ask-1"), s.asks.comment_views.contains_key("ask-1")], [!went; 3]);
+        assert_eq!([s.typed.contains_key(&comment), s.asks.quotes.contains_key("a|ask-1"), s.asks.comment_views.contains_key("a|ask-1")], [!went; 3]);
     }
 }
 
@@ -1090,7 +1092,7 @@ fn words_outlast_their_questions_until_there_are_too_many_or_the_chat_is_removed
     let (mut rt, _) = opened(&dir, &["a", "b"], vec![listed("a", &["ask-1"]), listed("b", &["ask-2"])]);
     let later = Instant::now() + Duration::from_secs(20);
     rt.update(|s, _| {
-        for id in ["ask-1", "ask-2"] {
+        for id in ["a|ask-1", "b|ask-2"] {
             s.typed.insert(format!("{id}|0"), rune::TextEdit::new(id));
             s.asks.quotes.insert(id.into(), "a part".into());
         }
@@ -1104,16 +1106,16 @@ fn words_outlast_their_questions_until_there_are_too_many_or_the_chat_is_removed
     rt.state.clock += 100_000.0;
     calm(&mut rt);
     let has = |rt: &Runtime<App>, id: &str| (rt.state.typed.contains_key(&format!("{id}|0")), rt.state.asks.quotes.contains_key(id));
-    assert_eq!((has(&rt, "ask-1"), has(&rt, "ask-2")), ((true, true), (true, true)), "closed, and long ago");
+    assert_eq!((has(&rt, "a|ask-1"), has(&rt, "b|ask-2")), ((true, true), (true, true)), "closed, and long ago");
     send(&rt, Bg::Removed(vec![feed::watch::Removal { id: "b".into(), unlisted: false, rekeyed_to: None }]));
     rt.frame(DT);
-    assert_eq!((has(&rt, "ask-1"), has(&rt, "ask-2")), ((true, true), (false, false)), "they go with a removed chat");
-    rt.update(|s, _| (0..199).for_each(|n| _ = s.typed.insert(format!("more-{n}|0"), rune::TextEdit::new("more"))));
+    assert_eq!((has(&rt, "a|ask-1"), has(&rt, "b|ask-2")), ((true, true), (false, false)), "they go with a removed chat");
+    rt.update(|s, _| (0..199).for_each(|n| _ = s.typed.insert(format!("a|more-{n}|0"), rune::TextEdit::new("more"))));
     rt.frame(DT);
-    assert_eq!(has(&rt, "ask-1"), (true, true), "two hundred are kept");
-    rt.update(|s, _| _ = s.typed.insert("last|0".into(), rune::TextEdit::new("more")));
+    assert_eq!(has(&rt, "a|ask-1"), (true, true), "two hundred are kept");
+    rt.update(|s, _| _ = s.typed.insert("a|last|0".into(), rune::TextEdit::new("more")));
     rt.frame(DT);
-    assert_eq!((has(&rt, "ask-1"), rt.state.typed.len()), ((false, false), 200), "and the oldest goes first");
+    assert_eq!((has(&rt, "a|ask-1"), rt.state.typed.len()), ((false, false), 200), "and the oldest goes first");
 }
 
 #[test]
@@ -1150,7 +1152,7 @@ fn a_question_closed_while_its_commented_on_goes_from_its_chat() {
     let (mut rt, server) = opened(&dir, &["a"], vec![listed("a", &["ask-1"])]);
     server.holds.store(true, Ordering::SeqCst);
     rt.update(|s, _| {
-        s.typed.insert(crate::over::inbox::comment_key("ask-1"), rune::TextEdit::new("Why?"));
+        s.typed.insert(crate::over::inbox::comment_key("a|ask-1"), rune::TextEdit::new("Why?"));
         crate::over::inbox::comment(s, "a", "ask-1");
     });
     send(&rt, Bg::Requests("a".into(), Vec::new(), Instant::now()));
@@ -1201,6 +1203,164 @@ fn a_failure_with_no_question_is_told_of_too() {
             assert_eq!(!notice.is_empty(), away, "{what}, away {away}: {notice:?}");
         }
     }
+}
+
+fn as_decisions(mut row: serde_json::Value) -> serde_json::Value {
+    for (n, r) in row["requests"].as_array_mut().unwrap().iter_mut().enumerate() {
+        r["kind"] = json!("ask");
+        r["ask"] = json!({"decision": {"ledgerKey": "project:p1", "questionId": format!("Q{n}"), "revision": 1, "current": true}});
+    }
+    row
+}
+
+#[test]
+fn a_reason_stays_when_its_question_was_closed_before_the_dismissal_got_there() {
+    if !isolated("answers::a_reason_stays_when_its_question_was_closed_before_the_dismissal_got_there") {
+        return;
+    }
+    // Which is still open when the dismissal gets there.
+    for open in [None, Some("ask-1"), Some("ask-2")] {
+        let dir = Dir::new("answers-late-dismissal");
+        let (mut rt, server) = opened(&dir, &["a"], vec![as_decisions(listed("a", &["ask-1", "ask-2"]))]);
+        let d = decision(&rt.state, "a").unwrap();
+        let comment = |id: &str| crate::over::inbox::comment_key(&format!("a|{id}"));
+        rt.update(|s, _| {
+            for id in ["ask-1", "ask-2"] {
+                s.typed.insert(comment(id), rune::TextEdit::new(&format!("why not {id}")));
+                s.asks.quotes.insert(format!("a|{id}"), "a part".into());
+                s.picks.insert(format!("a|{id}"), vec!["east".into()]);
+            }
+        });
+        server.open.lock().unwrap()[0]["requests"].as_array_mut().unwrap().retain(|r| open.is_some_and(|open| r["id"] == *open));
+        rt.update(|s, _| crate::over::inbox::not_now(s, &d));
+        done(&mut rt);
+        assert_eq!(server.sent(), 2, "both are tried");
+        for id in ["ask-1", "ask-2"] {
+            assert!(answers::busy(&rt.state, "a", id), "{id} is over everywhere, open {open:?}");
+            let kept = (rt.state.typed.contains_key(&comment(id)), rt.state.asks.quotes.contains_key(&format!("a|{id}")), rt.state.picks.contains_key(&format!("a|{id}")));
+            let late = open != Some(id);
+            assert_eq!(kept, (late, late, late), "{id}, open {open:?}");
+        }
+        let left = decision(&rt.state, "a").map(|d| answers::open_of(&rt.state, &d).iter().map(|r| r.id.clone()).collect::<Vec<_>>()).unwrap_or_default();
+        assert!(left.is_empty(), "no card has {left:?}, open {open:?}");
+    }
+    // One is closed, and then the other is refused.
+    let dir = Dir::new("answers-late-and-refused");
+    let (mut rt, server) = opened(&dir, &["a"], vec![as_decisions(listed("a", &["ask-1", "ask-2"]))]);
+    let d = decision(&rt.state, "a").unwrap();
+    rt.update(|s, _| {
+        for id in ["a|ask-1", "a|ask-2"] {
+            s.typed.insert(crate::over::inbox::comment_key(id), rune::TextEdit::new("why not"));
+            s.picks.insert(id.into(), vec!["east".into()]);
+        }
+    });
+    server.refuses.lock().unwrap().push("ask-2".into());
+    server.open.lock().unwrap()[0]["requests"].as_array_mut().unwrap().retain(|r| r["id"] == "ask-2");
+    rt.update(|s, _| crate::over::inbox::not_now(s, &d));
+    done(&mut rt);
+    assert_eq!((rt.state.typed.len(), rt.state.picks.len()), (2, 2), "neither took anything");
+    assert_eq!(["ask-1", "ask-2"].map(|id| answers::busy(&rt.state, "a", id)), [true, false]);
+}
+
+#[test]
+fn a_comment_thats_about_something_else_by_now_keeps_all_of_it() {
+    if !isolated("answers::a_comment_thats_about_something_else_by_now_keeps_all_of_it") {
+        return;
+    }
+    for change in ["quote", "view", "text", "nothing"] {
+        let dir = Dir::new("answers-comment-whole");
+        let (mut rt, server) = opened(&dir, &["a"], vec![listed("a", &["ask-1"])]);
+        let comment = crate::over::inbox::comment_key("a|ask-1");
+        let pin = |version| feed::basis::ViewPin { session_id: "a".into(), name: "plan".into(), version };
+        rt.update(|s, _| {
+            s.typed.insert(comment.clone(), rune::TextEdit::new("Why?"));
+            s.asks.quotes.insert("a|ask-1".into(), "one part".into());
+            s.asks.comment_views.insert("a|ask-1".into(), pin(1));
+        });
+        server.holds.store(true, Ordering::SeqCst);
+        rt.update(|s, _| crate::over::inbox::comment(s, "a", "ask-1"));
+        a_moment(&mut rt);
+        rt.update(|s, _| match change {
+            "quote" => _ = s.asks.quotes.insert("a|ask-1".into(), "another part".into()),
+            "view" => _ = s.asks.comment_views.insert("a|ask-1".into(), pin(2)),
+            "text" => _ = s.typed.insert(comment.clone(), rune::TextEdit::new("Why not?")),
+            _ => {}
+        });
+        let before = answers::comment_box(&rt.state, "a|ask-1");
+        server.holds.store(false, Ordering::SeqCst);
+        done(&mut rt);
+        let after = answers::comment_box(&rt.state, "a|ask-1");
+        if change == "nothing" {
+            assert_eq!(after, answers::Words::new(comment, ""));
+        } else {
+            assert_eq!(after, before, "the {change} was changed");
+        }
+    }
+}
+
+#[test]
+fn one_question_id_in_two_chats_is_two_questions_with_words_of_their_own() {
+    if !isolated("answers::one_question_id_in_two_chats_is_two_questions_with_words_of_their_own") {
+        return;
+    }
+    let dir = Dir::new("answers-one-id");
+    let (mut rt, server) = opened(&dir, &["a", "b"], vec![listed("a", &["ask-1"]), listed("b", &["ask-1"])]);
+    calm(&mut rt);
+    let types = |rt: &mut Runtime<App>, chat: &str, words: &str| {
+        rt.update(|s, _| crate::over::nav::go(s, Route::session(chat)));
+        calm(rt);
+        if rt.find("other-ask-1|0").is_none() {
+            let (x, y) = rt.find("question-line").unwrap();
+            rt.pointer_down(x, y);
+            rt.pointer_up(x, y);
+            calm(rt);
+        }
+        rt.update(|_, tx| tx.focus("other-ask-1|0", true));
+        calm(rt);
+        rt.paste(words);
+        calm(rt);
+    };
+    types(&mut rt, "a", "the north");
+    types(&mut rt, "b", "the south");
+    let said = |rt: &Runtime<App>, chat: &str| rt.state.typed.get(&format!("{chat}|ask-1|0")).map(|t| t.text.clone());
+    assert_eq!((said(&rt, "a").as_deref(), said(&rt, "b").as_deref()), (Some("the north"), Some("the south")));
+    rt.update(|s, _| crate::answer_request(s, "b", "ask-1", Response::picks(Vec::new(), [("Which region?".to_string(), "the south".to_string())].into())));
+    done(&mut rt);
+    assert_eq!(server.sent(), 1);
+    assert_eq!((said(&rt, "a").as_deref(), said(&rt, "b")), (Some("the north"), None), "only what was sent goes");
+}
+
+#[test]
+fn words_follow_their_chat_to_a_new_id_and_two_boxes_become_one() {
+    if !isolated("answers::words_follow_their_chat_to_a_new_id_and_two_boxes_become_one") {
+        return;
+    }
+    let dir = Dir::new("answers-words-rekeyed");
+    let (mut rt, server) = opened(&dir, &["a"], vec![listed("a", &["ask-1", "ask-2", "ask-3"])]);
+    let mine = Response::picks(Vec::new(), [("Which region?".to_string(), "the north".to_string())].into());
+    server.holds.store(true, Ordering::SeqCst);
+    rt.update(|s, _| {
+        s.typed.insert("a|ask-1|0".into(), rune::TextEdit::new("the north"));
+        s.typed.insert("a|ask-2|0".into(), rune::TextEdit::new("before"));
+        s.typed.insert("a2|ask-2|0".into(), rune::TextEdit::new("after"));
+        s.typed.insert("a|ask-3|decision".into(), rune::TextEdit::new("Why?"));
+        s.asks.quotes.insert("a|ask-3".into(), "a part".into());
+        s.picks.insert("a|ask-3".into(), vec!["east".into()]);
+        crate::answer_request(s, "a", "ask-1", mine);
+    });
+    a_moment(&mut rt);
+    rt.update(|s, _| {
+        s.sessions = vec![session("a2", 0, json!({}))].into();
+        crate::follow_rekeys(s, [("a".into(), "a2".into())]);
+    });
+    let said = |rt: &Runtime<App>, key: &str| rt.state.typed.get(key).map(|t| t.text.clone());
+    assert_eq!(said(&rt, "a2|ask-1|0").as_deref(), Some("the north"));
+    assert_eq!(said(&rt, "a2|ask-2|0").as_deref(), Some("before\nafter"), "neither is lost");
+    assert_eq!((said(&rt, "a2|ask-3|decision").as_deref(), rt.state.asks.quotes.get("a2|ask-3").map(String::as_str), rt.state.picks.get("a2|ask-3").map(Vec::len)), (Some("Why?"), Some("a part"), Some(1)));
+    server.holds.store(false, Ordering::SeqCst);
+    done(&mut rt);
+    assert_eq!(said(&rt, "a2|ask-1|0"), None, "what was sent under the old id goes from the new one");
+    assert_eq!(rt.state.typed.len(), 2);
 }
 
 /// Reads, answers, comments, dismissals and what happens on the server, in random orders, checked against what's true there.
@@ -1275,6 +1435,9 @@ mod orders {
         Parked,
     }
 
+    /// What a box says, with what a comment quotes and is pinned to.
+    type Said = (Option<String>, Option<String>, Option<feed::basis::ViewPin>);
+
     /// Something on its way to the server.
     #[derive(Clone, Debug)]
     struct Going {
@@ -1284,9 +1447,8 @@ mod orders {
         to: String,
         questions: Vec<usize>,
         card: Option<feed::decisions::Decision>,
-        /// The boxes whose words went, and what they were, with a comment's quote and view.
-        words: Vec<(String, String)>,
-        about: (Option<String>, Option<feed::basis::ViewPin>),
+        /// The boxes whose words went, and what they were.
+        words: Vec<(String, Said)>,
     }
 
     struct World {
@@ -1299,7 +1461,7 @@ mod orders {
         going: Vec<Going>,
         /// Cards drawn at some time, which can still be pressed.
         cards: Vec<(usize, feed::decisions::Decision)>,
-        /// What's in each box, by its key, and what each question's comment quotes and is pinned to.
+        /// What's in each box, and what each question's comment quotes and is pinned to, by the chat's place and the question.
         boxes: std::collections::BTreeMap<String, String>,
         quotes: HashMap<String, String>,
         views: HashMap<String, feed::basis::ViewPin>,
@@ -1323,6 +1485,26 @@ mod orders {
             self.questions.push(Question { id: format!("q{}", self.questions.len() + 1), chat, ..Default::default() });
         }
 
+        /// Asks something with the same id as a question in the other chat.
+        fn asks_the_same(&mut self, dice: &mut Dice) {
+            let alone: Vec<(String, usize)> = self.questions.iter().filter(|q| !self.questions.iter().any(|o| o.id == q.id && o.chat != q.chat)).map(|q| (q.id.clone(), 1 - q.chat)).collect();
+            if let Some((id, chat)) = dice.one(&alone) {
+                self.questions.push(Question { id, chat, ..Default::default() });
+            }
+        }
+
+        /// The app's key for one of these, by the chat's id as it is now.
+        fn key(&self, key: &str) -> String {
+            let (chat, rest) = key.split_once('|').unwrap();
+            format!("{}|{rest}", self.chats[chat.parse::<usize>().unwrap()])
+        }
+
+        fn said(&self, key: &str) -> Said {
+            let asked = answers::asked_of(key);
+            let about = key == inbox::comment_key(asked);
+            (self.boxes.get(key).cloned(), self.quotes.get(asked).filter(|_| about).cloned(), self.views.get(asked).filter(|_| about).cloned())
+        }
+
         fn when(&self, at: u64) -> Instant {
             self.base + Duration::from_secs(at)
         }
@@ -1336,8 +1518,8 @@ mod orders {
         }
 
         fn of(&self, key: &str) -> Option<usize> {
-            let (_, request) = key.split_once('|')?;
-            self.questions.iter().position(|q| q.id == request)
+            let (chat, request) = key.split_once('|')?;
+            self.questions.iter().position(|q| q.id == request && self.chats[q.chat] == chat)
         }
 
         /// Whether something that arrived has shown it closed.
@@ -1410,7 +1592,7 @@ mod orders {
         };
         let id = w.chats[chat].clone();
         // An answer has what's in its box, or only a choice.
-        let own_words = format!("{request}|0");
+        let own_words = format!("{chat}|{request}|0");
         let said = w.boxes.get(&own_words).filter(|_| dice.roll(2) == 0).cloned();
         let response = || said.clone().map_or_else(east, |words| Response::picks(Vec::new(), [("Which region?".to_string(), words)].into()));
         let before: Vec<String> = sending(&rt.state);
@@ -1442,12 +1624,11 @@ mod orders {
         });
         let boxes: Vec<String> = match act {
             Act::Own | Act::Answer => said.iter().map(|_| own_words.clone()).collect(),
-            Act::Comment => vec![inbox::comment_key(&request)],
-            _ => started.iter().map(|i| &w.questions[*i].id).filter(|id| reasoned(id)).map(|id| inbox::comment_key(id)).collect(),
+            Act::Comment => vec![inbox::comment_key(&format!("{chat}|{request}"))],
+            _ => started.iter().map(|i| &w.questions[*i].id).filter(|id| reasoned(id)).map(|id| inbox::comment_key(&format!("{chat}|{id}"))).collect(),
         };
-        let words = boxes.into_iter().map(|key| (key.clone(), w.boxes[&key].clone())).collect();
-        let about = if act == Act::Comment { (w.quotes.get(&request).cloned(), w.views.get(&request).cloned()) } else { (None, None) };
-        w.going.push(Going { act, chat, to: id, questions: started, card, words, about });
+        let words = boxes.into_iter().map(|key| (key.clone(), w.said(&key))).collect();
+        w.going.push(Going { act, chat, to: id, questions: started, card, words });
     }
 
     /// Dismisses what a chat parked, which either goes or fails at once here.
@@ -1499,6 +1680,10 @@ mod orders {
             if std::mem::take(&mut q.claimed) {
                 q.claims.last_mut().unwrap().1 = w.now;
             }
+            if !retired && matches!(going.act, Act::Dismiss | Act::DismissAll) && dice.roll(4) == 0 {
+                // Answered elsewhere just before it got there.
+                q.closed.get_or_insert(w.now);
+            }
             if retired || q.closed.is_some() {
                 // It knows nothing of an id the chat had before.
                 q.stale |= !retired;
@@ -1545,20 +1730,21 @@ mod orders {
             let q = &w.questions[i];
             assert!(w.sendable(&rt.state, q) || w.known_closed(q) || q.sent.is_some(), "{} wasn't tried, and can't be answered", q.id);
         }
-        for q in w.questions.iter().filter(|q| going.act != Act::Comment && done.contains(&q.id)) {
+        for q in going.questions.iter().map(|i| &w.questions[*i]).filter(|q| going.act != Act::Comment && done.contains(&q.id)) {
             assert!(!w.sendable(&rt.state, q), "{} went through, and can be sent again", q.id);
         }
-        // Words go when they were taken, or may have been, and the box still has them.
+        // Words go when they were taken, or may have been, and the box still has just them. A dismissal that came too late
+        // took none.
         for (key, words) in going.words {
-            let (request, _) = key.split_once('|').unwrap();
-            let went = taken && !(retired && !gone.is_empty()) || done.iter().any(|id| id == request) || !retired && gone.iter().any(|id| id == request) || lost && ended.as_deref() == Some(request);
-            if went && w.boxes.get(&key) == Some(&words) {
+            let asked = answers::asked_of(&key);
+            let request = asked.split_once('|').unwrap().1;
+            let late = gone.iter().any(|id| id == request);
+            let went = !late && (taken && !(retired && !gone.is_empty()) || done.iter().any(|id| id == request) || lost && ended.as_deref() == Some(request));
+            if went && w.said(&key) == words {
                 w.boxes.remove(&key);
-                if going.about.0.is_some() && w.quotes.get(request) == going.about.0.as_ref() {
-                    w.quotes.remove(request);
-                }
-                if going.about.1.is_some() && w.views.get(request) == going.about.1.as_ref() {
-                    w.views.remove(request);
+                if key == inbox::comment_key(asked) {
+                    w.quotes.remove(asked);
+                    w.views.remove(asked);
                 }
             }
         }
@@ -1576,7 +1762,10 @@ mod orders {
         answers::AHEAD.set(w.when(w.now).saturating_duration_since(Instant::now()));
         match dice.roll(24) {
             0 | 1 => {
-                w.asks(dice.roll(2) as usize);
+                match dice.roll(3) {
+                    0 => w.asks_the_same(dice),
+                    _ => w.asks(dice.roll(2) as usize),
+                }
                 w.say(format!("{} is asked in {}", w.questions.last().unwrap().id, w.chats[w.questions.last().unwrap().chat]));
             }
             2 => {
@@ -1612,27 +1801,29 @@ mod orders {
                 // Whatever is on its way, a person can go on typing.
                 let shown: Vec<usize> = (0..w.questions.len()).filter(|i| offered(&rt.state, w, &w.questions[*i])).collect();
                 let Some(i) = dice.one(&shown) else { return };
-                let id = w.questions[i].id.clone();
+                let id = format!("{}|{}", w.questions[i].chat, w.questions[i].id);
+                let asked = w.key(&id);
                 w.typed += 1;
                 let n = w.typed;
                 match dice.roll(6) {
                     0 => {
                         w.say(format!("{id} quotes part {n}"));
                         w.quotes.insert(id.clone(), format!("part {n}"));
-                        rt.update(|s, _| _ = s.asks.quotes.insert(id, format!("part {n}")));
+                        rt.update(|s, _| _ = s.asks.quotes.insert(asked, format!("part {n}")));
                     }
                     1 => {
                         let pin = feed::basis::ViewPin { session_id: "a".into(), name: "plan".into(), version: n };
                         w.say(format!("{id} is pinned to version {n}"));
                         w.views.insert(id.clone(), pin.clone());
-                        rt.update(|s, _| _ = s.asks.comment_views.insert(id, pin));
+                        rt.update(|s, _| _ = s.asks.comment_views.insert(asked, pin));
                     }
                     box_ => {
                         let key = if box_ < 4 { inbox::comment_key(&id) } else { format!("{id}|0") };
                         let words = format!("words {n}");
                         w.say(format!("{key} says {words}"));
-                        w.boxes.insert(key.clone(), words.clone());
-                        rt.update(|s, _| _ = s.typed.insert(key, rune::TextEdit::new(&words)));
+                        let typed = w.key(&key);
+                        w.boxes.insert(key, words.clone());
+                        rt.update(|s, _| _ = s.typed.insert(typed, rune::TextEdit::new(&words)));
                     }
                 }
             }
@@ -1654,23 +1845,24 @@ mod orders {
 
     /// Whether any card has it.
     fn offered(s: &App, w: &World, q: &Question) -> bool {
-        let decided = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).flat_map(|d| answers::open_of(s, d)).any(|r| r.id == q.id);
+        let decided = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.session_id == w.chats[q.chat]).flat_map(|d| answers::open_of(s, d)).any(|r| r.id == q.id);
         decided || answers::open_in(s, &w.chats[q.chat]).iter().any(|r| r.id == q.id)
     }
 
     fn check(s: &App, w: &mut World) {
-        for q in &w.questions {
+        for (i, q) in w.questions.iter().enumerate() {
             let can = w.sendable(s, q);
             assert!(!(can && w.known_closed(q)), "{} is closed, and can be answered", q.id);
             let shown = answers::open_in(s, &w.chats[q.chat]).iter().any(|r| r.id == q.id);
             assert!(!(shown && q.stale), "{} is closed, and its chat still shows it", q.id);
             let Some(read) = w.whole[q.chat].as_ref().filter(|read| read.at == w.own[q.chat] && read.lists[0].2.contains(&q.id)) else { continue };
-            let waits = w.going.iter().any(|g| g.questions.iter().any(|i| w.questions[*i].id == q.id)) || q.stale || q.sent.is_some_and(|at| read.at < at + 7);
+            let waits = w.going.iter().any(|g| g.questions.contains(&i)) || q.stale || q.sent.is_some_and(|at| read.at < at + 7);
             assert!(waits || can && shown, "{} is listed by the newest read, and can't be answered", q.id);
         }
         let boxes: std::collections::BTreeMap<String, String> = s.typed.iter().map(|(key, edit)| (key.clone(), edit.text.clone())).collect();
-        assert_eq!(boxes, w.boxes, "what's typed is the person's, whatever became of its question");
-        assert_eq!((&s.asks.quotes, &s.asks.comment_views), (&w.quotes, &w.views));
+        assert_eq!(boxes, w.boxes.iter().map(|(key, said)| (w.key(key), said.clone())).collect(), "what's typed is the person's, whatever became of its question");
+        assert_eq!(s.asks.quotes, w.quotes.iter().map(|(key, said)| (w.key(key), said.clone())).collect());
+        assert_eq!(s.asks.comment_views, w.views.iter().map(|(key, pin)| (w.key(key), pin.clone())).collect());
         // What was offered and is still open stays somewhere, though lists leave it out.
         for i in 0..w.questions.len() {
             let there = offered(s, w, &w.questions[i]);

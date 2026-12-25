@@ -1059,7 +1059,7 @@ fn answer_three_and_type_the_third(rt: &mut Runtime<App>, actions: &Actions) {
         rt.key(rune::KeyEvent { key: rune::Key::Text(c.to_string()), mods: rune::Mods::default() });
         rt.frame(DT);
     }
-    assert_eq!(rt.state.typed.get("ask-4|2").map(|t| t.text.as_str()), Some("check gitlab instead"), "the words go into the third question");
+    assert_eq!(rt.state.typed.iter().find(|(key, _)| key.ends_with("|ask-4|2")).map(|(_, t)| t.text.as_str()), Some("check gitlab instead"), "the words go into the third question");
     scroll_questions(rt, -800.0);
     press(rt, "pick-submit");
     calm(rt);

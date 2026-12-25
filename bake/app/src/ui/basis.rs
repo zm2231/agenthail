@@ -201,12 +201,12 @@ fn comments_el(basis: &Basis, k: &Kit) -> Option<El> {
 }
 
 fn composer(s: &App, request: &OpenRequest, session: &str, busy: bool, k: &Kit) -> El {
-    let id = request.id.clone();
+    let id = super::answers::key(s, session, &request.id);
     let key = crate::over::inbox::comment_key(&id);
     let quote = s.asks.quotes.get(&id).cloned();
     let on_view = s.asks.comment_views.get(&id).map(|v| v.name.clone());
     let typed = s.typed.get(&key).is_some_and(|t| !t.text.trim().is_empty());
-    let (session_id, request_id) = (session.to_string(), id.clone());
+    let (session_id, request_id) = (session.to_string(), request.id.clone());
     let send: Option<super::waiting::Submit> = (!busy).then(|| {
         let (session_id, request_id) = (session_id.clone(), request_id.clone());
         Box::new(move |s: &mut App, _: String| crate::over::inbox::comment(s, &session_id, &request_id)) as super::waiting::Submit
@@ -228,7 +228,8 @@ fn composer(s: &App, request: &OpenRequest, session: &str, busy: bool, k: &Kit) 
 
 pub(crate) fn basis_el(s: &App, request: &OpenRequest, session: &str, busy: bool, k: &Kit) -> Option<El> {
     let basis = request.basis()?;
-    let id = request.id.as_str();
+    let id = super::answers::key(s, session, &request.id);
+    let id = id.as_str();
     let mut head = col()
         .w_full()
         .gap(4.0)
@@ -249,7 +250,7 @@ pub(crate) fn basis_el(s: &App, request: &OpenRequest, session: &str, busy: bool
         head = head.child(text(format!("This is revision {}; a newer one replaced it.", basis.revision)).font(k.text(META)).color(you()).wrap());
     }
     let body = col()
-        .key(format!("basis-{id}"))
+        .key(format!("basis-{}", request.id))
         .w_full()
         .gap(14.0)
         .child(head)

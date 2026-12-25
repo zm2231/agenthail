@@ -792,7 +792,7 @@ pub fn open_link(url: &str) {
 }
 
 pub fn answer_request(s: &mut App, session: &str, request: &str, response: feed::request::Response) {
-    let words = ui::answers::words_in(s, request, &response);
+    let words = ui::answers::words_in(s, session, request, &response);
     settle_request(s, session, request, words, move |client, id, request| client.answer(id, request, &response));
 }
 
