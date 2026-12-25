@@ -890,9 +890,7 @@ fn pulls_page(rt: &mut Runtime<App>, from: (f32, f32), to: f32) -> bool {
     }
     let sliding = crate::shell::swipe::sliding(&rt.state);
     rt.touch(6, rune::TouchPhase::Ended, to, from.1, 0.6);
-    for _ in 0..40 {
-        rt.frame(DT);
-    }
+    landed(rt);
     sliding
 }
 
@@ -1448,14 +1446,7 @@ fn swipe_back(rt: &mut Runtime<App>, size: (f32, f32), to: f32, mid: impl FnOnce
     }
     mid(rt);
     rt.touch(4, rune::TouchPhase::Ended, to, y, 1.5);
-    let started = std::time::Instant::now();
-    while crate::shell::swipe::sliding(&rt.state) && started.elapsed() < WAIT {
-        rt.frame(DT);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
-    for _ in 0..60 {
-        rt.frame(DT);
-    }
+    landed(rt);
 }
 
 #[test]

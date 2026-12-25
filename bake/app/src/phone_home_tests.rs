@@ -577,7 +577,7 @@ fn slide(rt: &mut Runtime<App>, end: rune::TouchPhase, mut during: impl FnMut(&R
         during(rt);
     }
     rt.touch(5, end, 244.0, y, 10.42);
-    frames(rt);
+    landed(rt);
 }
 
 #[test]

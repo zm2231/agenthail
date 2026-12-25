@@ -126,6 +126,19 @@ pub(super) fn frames<S: 'static>(rt: &mut Runtime<S>) {
     }
 }
 
+/// Until a swipe let go of has landed. It lands by the real clock, so no number of frames is sure to be enough.
+pub(super) fn landed(rt: &mut Runtime<App>) {
+    // The app hears that the finger lifted with this one.
+    rt.frame(DT);
+    let started = std::time::Instant::now();
+    while crate::shell::swipe::sliding(&rt.state) {
+        assert!(started.elapsed() < WAIT, "the swipe never landed");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rt.frame(DT);
+    }
+    frames(rt);
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Arrives {
     Together,

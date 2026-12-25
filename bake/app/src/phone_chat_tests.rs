@@ -359,7 +359,7 @@ fn stroke(rt: &mut Runtime<App>, at: &mut f64, points: &[(f32, f32)], step: f64)
     *at += step;
     rt.touch(5, rune::TouchPhase::Ended, last.0, last.1, *at);
     *at += 1.0;
-    settle(rt);
+    landed(rt);
 }
 
 fn actions_open(rt: &Runtime<App>) -> Vec<String> {
