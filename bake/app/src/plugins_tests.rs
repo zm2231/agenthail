@@ -1122,3 +1122,29 @@ fn a_list_without_a_version_follows_what_the_page_reads_and_rests_while_scrolled
     }
     assert!(calls[1] * 4 < calls[0], "a version of its own saves drawing rows again: {calls:?}");
 }
+
+#[test]
+fn a_chat_only_the_list_knows_opens_from_a_plugin_like_any_other() {
+    if !isolated("plugins::a_chat_only_the_list_knows_opens_from_a_plugin_like_any_other") {
+        return;
+    }
+    let dir = Dir::new("plugin-listed-chat");
+    let ui = r#"import { open } from "@agenthail/api";
+    export function render() {
+        return <col><row key="here" onPress={() => open("session/old")}>Here</row><row key="tab" onPress={() => open("session/old", { tab: true })}>Tab</row></col>;
+    }"#;
+    for (key, more) in [("tab", 1), ("here", 0)] {
+        let (mut rt, _) = with(&dir, "opens", json!({ "title": "Opens", "page": true }), ui);
+        rt.update(|s, _| {
+            let view = serde_json::from_value(json!({"projects": [{"id": "p1", "name": "Alpha", "counts": {"families": 1, "sessions": 1}, "collapsedFamilyIds": ["old"]}], "families": [{"id": "old", "rootId": "old", "projectId": "p1", "members": [{"id": "old"}]}]})).unwrap();
+            crate::over::listing::show(s, feed::listing::Listing::first(feed::listing::Page { sessions: vec![session("old", 9, json!({"archived": true}))], view, next: None }));
+            crate::over::nav::go(s, page("opens"));
+        });
+        settle(&mut rt);
+        let tabs = rt.state.chat().nav.ids().len();
+        press(&mut rt, key);
+        assert_eq!(rt.state.route(), Some(&Route::session("old")), "{key}: {:?}", rt.state.chat().nav.state());
+        assert_eq!(rt.state.chat().nav.ids().len(), tabs + more, "{key}");
+        assert!(!matches!(crate::over::search::pinned(&rt.state, "old"), feed::search::Pinned::Unpinned), "{key}: what's known of it is kept");
+    }
+}

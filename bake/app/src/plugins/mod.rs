@@ -1182,9 +1182,19 @@ fn answer(s: &mut App, by: &str, from: Id, what: What, tx: &mut Tx) {
                 return;
             };
             chat_pane::within(s, from, |s| {
-                let landing = crate::over::nav::facts(s).landing(&link);
+                // One only a list of chats has read, such as an archived one, needn't be looked up.
+                let listed = match &link {
+                    agenthail_ui::nav::Link::Session { reference, panel: None } => crate::over::listing::row(s, reference).map(|x| x.id.clone()),
+                    _ => None,
+                };
+                if let Some(id) = &listed {
+                    crate::over::nav::keep_listed(s, id);
+                }
+                let landing = crate::over::nav::facts(s).landing(&link).or(listed.clone().map(Route::session));
                 if let (true, true, Some(at)) = (in_use, tab, &landing) {
                     crate::ui::window::asked(s, |s| crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(at.clone())));
+                } else if let (true, Some(id)) = (in_use, listed) {
+                    crate::ui::window::asked(s, |s| crate::over::nav::go(s, Route::session(id)));
                 } else if in_use {
                     crate::ui::window::asked(s, |s| crate::link::follow(s, link, tx));
                 } else if let Some(at) = landing {
