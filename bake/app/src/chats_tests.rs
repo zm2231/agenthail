@@ -51,10 +51,15 @@ impl Server {
                     let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
                     let mut first = String::new();
                     let _ = reader.read_line(&mut first);
-                    let mut line = String::new();
+                    let (mut line, mut length) = (String::new(), 0);
                     while reader.read_line(&mut line).unwrap_or(0) > 2 {
+                        if let Some((_, n)) = line.trim_end().split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("content-length")) {
+                            length = n.trim().parse().unwrap_or(0);
+                        }
                         line.clear();
                     }
+                    // Hanging up on what's sent, unread, can cut the answer off.
+                    let _ = std::io::Read::read_exact(&mut reader, &mut vec![0; length]);
                     let path = first.split_whitespace().nth(1).unwrap_or_default().to_string();
                     let list = path.starts_with("/api/v1/snapshot?") && path.contains("members=1");
                     let (code, body) = if list && server.down.load(Ordering::SeqCst) { ("500 Oh", json!({"message": "The list is being mended"})) } else if list { ("200 OK", server.answer(&path)) } else { ("200 OK", json!({})) };
