@@ -164,6 +164,8 @@ pub struct Plugin {
     pub name: &'static str,
     pub manifest: Manifest,
     script: Script,
+    /// Not when its first go failed, and it's here to say why.
+    started: bool,
     /// What this load's drawings are kept under, so none of the last one's are taken for them.
     drawn_as: String,
     shared: Rc<Shared>,
@@ -221,7 +223,7 @@ pub fn standing() -> BTreeMap<String, Standing> {
 
 fn tell_standing(s: &State) {
     let mut all: BTreeMap<String, Standing> = s.refused.iter().map(|name| (name.clone(), Standing { running: None, refused: true })).collect();
-    for plugin in &s.plugins {
+    for plugin in s.plugins.iter().filter(|p| p.started) {
         all.entry(plugin.name.to_string()).or_default().running = Some(plugin.manifest.clone());
     }
     *STANDING.lock().unwrap_or_else(|e| e.into_inner()) = all;
@@ -829,7 +831,7 @@ fn load(name: &str, built: Built, now: Rc<Data>) -> Plugin {
             }
         });
     let script = Script::with_compiled(name, built.files, built.compiled, options);
-    Plugin { name: plugin, manifest: built.manifest, script, drawn_as: format!("page-{}", LOADS.fetch_add(1, Ordering::Relaxed)), shared, render: RefCell::default(), broke: RefCell::default(), spent: Cell::default() }
+    Plugin { started: script.error().is_none(), name: plugin, manifest: built.manifest, script, drawn_as: format!("page-{}", LOADS.fetch_add(1, Ordering::Relaxed)), shared, render: RefCell::default(), broke: RefCell::default(), spent: Cell::default() }
 }
 
 impl Plugin {
@@ -1029,8 +1031,7 @@ fn take(s: &mut App) -> bool {
                     if let Some(why) = why {
                         refuse(s, &name, &why.message);
                     }
-                    // It's in, and its page says what's wrong with it.
-                    s.plugins.refused.remove(&name);
+                    // One that failed is in too, and its page says why.
                     s.plugins.plugins.push(plugin);
                     s.plugins.plugins.sort_by_key(|p| p.name);
                 }

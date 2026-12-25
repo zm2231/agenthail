@@ -1057,6 +1057,10 @@ fn settings_tells_of_the_version_that_runs_and_looks_only_while_seen() {
     until(&mut rt, "one that never ran", |_| about() == format!("{runs} It isn't running, as its files couldn't be loaded."));
     assert!(says(&rt, "This plugin isn't running, as its files couldn't be loaded."));
 
+    write(&folder, "mine", json!({ "title": "Mine", "page": true, "can": ["send"] }), "throw new Error('no'); export function render() { return <text>x</text>; }");
+    until(&mut rt, "one that fails as it starts", |rt| says(rt, "Mine has a problem"));
+    assert_eq!(about(), format!("{runs} It isn't running, as its files couldn't be loaded."));
+
     let hidden = |on| crate::settings::PLUGINS_HIDDEN_FOR_TEST.store(on, std::sync::atomic::Ordering::Relaxed);
     hidden(true);
     let mut settings = super::text_scale::settings_on(crate::settings::GENERAL_TAB);
