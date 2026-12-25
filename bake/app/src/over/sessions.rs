@@ -56,14 +56,28 @@ fn mark(s: &App, x: &Session) -> Option<Mark> {
     if need_of(s, x).is_some() { Some(Mark::YourMove) } else { Mark::of(x, live(x, &s.ov.needs)) }
 }
 
-pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, computer: Option<String>, k: &Kit) -> El {
+/// All a chat's row in the list shows, for it to be drawn without the app at hand.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Shown {
+    pub row: rows::ChatRow,
+    place: String,
+}
+
+impl Shown {
+    pub fn el(&self, k: &Kit) -> El {
+        let (id, place) = (format!("srow-{}", self.row.id), &self.place);
+        agenthail_ui::rows::memo(id.clone(), self, || crate::shell::sidebar::chat_row(&self.row, crate::shell::sidebar::LISTED, k).key(id).help(place.clone()))
+    }
+}
+
+pub fn session_row(s: &App, x: &Session, depth: u8, computer: Option<String>, k: &Kit) -> Shown {
     let branch = x.checkout.branch.clone().unwrap_or_default();
     let mut place = vec![s.ov.d.role(x).to_string(), agent(x), x.host.name.clone()];
     if !branch.is_empty() {
         place.push(branch);
     }
     let place = place.join(" · ");
-    let mut c = rows::chat_row(s, x, depth, s.ov.d.is_lead(&x.id), selected.then_some(x.id.as_str()));
+    let mut c = rows::chat_row(s, x, depth, s.ov.d.is_lead(&x.id), None);
     c.mark = mark(s, x);
     c.computer = computer;
     if c.second.is_none() {
@@ -77,7 +91,7 @@ pub fn session_row(s: &App, x: &Session, depth: u8, selected: bool, computer: Op
     } else {
         None
     };
-    agenthail_ui::rows::memo(format!("srow-{}", x.id), (&c, &place), || crate::shell::sidebar::chat_row(&c, crate::shell::sidebar::LISTED, k).key(format!("srow-{}", x.id)).help(place.clone()))
+    Shown { row: c, place }
 }
 
 const ALL_PROJECTS: &str = "All projects";
@@ -99,18 +113,30 @@ fn needs_count(n: usize, k: &Kit) -> El {
     text(n.to_string()).font(k.text(CAPTION)).color(theme::you())
 }
 
-fn shown_in<'a>(s: &App, p: &TreeProject<'a>) -> TreeProject<'a> {
+pub fn shown_in<'a>(s: &App, p: &TreeProject<'a>) -> TreeProject<'a> {
     p.shown(state(s).expanded.contains(&p.id), s.selected())
+}
+
+/// What a project's heading says of its chats.
+pub struct Facts {
+    pub needs: usize,
+    pub working: usize,
+    pub hosts: Vec<String>,
+}
+
+pub fn facts(s: &App, p: &TreeProject) -> Facts {
+    let rows: Vec<&Session> = p.checkouts.iter().flat_map(|c| c.families.iter().flat_map(|f| f.rows.iter().filter(|r| !r.context_only).map(|r| r.session))).collect();
+    let needy = feed::derive::needs::needy(&s.ov.needs, None);
+    let working = rows.iter().filter(|x| feed::derive::sessions::counted_working(x, &needy)).count();
+    let needs = if s.ov.own() == Own::Heard { rows.iter().filter(|x| !x.archived && need_of(s, x).is_some()).count() } else { 0 };
+    Facts { needs, working, hosts: p.hosts(&crate::pairing::here()) }
 }
 
 fn project_group(s: &App, p: &TreeProject, computers: &HashMap<String, String>, k: &Kit) -> El {
     let expanded = state(s).expanded.contains(&p.id);
     let keeping = s.selected();
     let shown = shown_in(s, p);
-    let rows: Vec<&Session> = p.checkouts.iter().flat_map(|c| c.families.iter().flat_map(|f| f.rows.iter().filter(|r| !r.context_only).map(|r| r.session))).collect();
-    let needy = feed::derive::needs::needy(&s.ov.needs, None);
-    let working = rows.iter().filter(|x| feed::derive::sessions::counted_working(x, &needy)).count();
-    let needs = if s.ov.own() == Own::Heard { rows.iter().filter(|x| !x.archived && need_of(s, x).is_some()).count() } else { 0 };
+    let Facts { needs, working, hosts } = facts(s, p);
     let name = text(p.name.clone()).font(k.text(BODY_STRONG)).color(theme::ink()).truncate();
     let name = if form::compact() { name.max_w(k.text_size(200.0)).shrink_by(0.0) } else { name.shrink() };
     let mut head = row()
@@ -130,7 +156,6 @@ fn project_group(s: &App, p: &TreeProject, computers: &HashMap<String, String>, 
     if working > 0 {
         facts.push(format!("{working} working"));
     }
-    let hosts = p.hosts(&crate::pairing::here());
     if !hosts.is_empty() {
         facts.push(format!("on {}", hosts.join(", ")));
     }
@@ -149,7 +174,7 @@ fn project_group(s: &App, p: &TreeProject, computers: &HashMap<String, String>, 
         }
         for f in &c.families {
             for r in &f.rows {
-                body = body.child(session_row(s, r.session, r.depth, false, computers.get(&r.session.id).cloned(), k));
+                body = body.child(session_row(s, r.session, r.depth, computers.get(&r.session.id).cloned(), k).el(k));
             }
         }
     }
@@ -190,6 +215,12 @@ fn project_choice(s: &App, id: &str, name: &str) -> Choice {
         }
     }
     c
+}
+
+/// The projects to choose from, by id, with those of one name told apart.
+pub fn known_projects(s: &App) -> Vec<(String, String)> {
+    let known: Vec<Choice> = s.ov.d.projects.iter().map(|p| (p.key.as_str(), p.name.as_str())).chain(state(s).projects().iter().map(|(id, name)| (id.as_str(), name.as_str()))).map(|(id, name)| project_choice(s, id, name)).collect();
+    project_choices(&known)
 }
 
 fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
@@ -234,8 +265,7 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
         })
         .build(k, layer);
 
-    let known: Vec<Choice> = s.ov.d.projects.iter().map(|p| (p.key.as_str(), p.name.as_str())).chain(state(s).projects().iter().map(|(id, name)| (id.as_str(), name.as_str()))).map(|(id, name)| project_choice(s, id, name)).collect();
-    let choices = project_choices(&known);
+    let choices = known_projects(s);
     let mut names: Vec<String> = vec![ALL_PROJECTS.into()];
     names.extend(choices.iter().map(|(_, label)| label.clone()));
     let current = state(s).project.as_deref().and_then(|key| choices.iter().find(|(id, _)| id == key)).map_or(ALL_PROJECTS.to_string(), |(_, label)| label.clone());
@@ -291,7 +321,7 @@ fn bar(s: &App, layer: &mut Vec<El>, k: &Kit) -> El {
     col().w_full().gap(theme::space::S16).child(head).child(bar.child(project))
 }
 
-fn empty_note(s: &App) -> &'static str {
+pub fn empty_note(s: &App) -> &'static str {
     if s.hosts.client().is_none() {
         "Connect to Agenthail to list chats."
     } else if state(s).loading() || !crate::over::listing::current(s) && state(s).error.is_none() {
@@ -310,15 +340,27 @@ fn empty_note(s: &App) -> &'static str {
 }
 
 pub fn lists_rows(s: &App) -> bool {
-    let listing = state(s).listing.as_ref().filter(|_| crate::over::listing::current(s));
-    listing.is_some_and(|l| !tree(&l.view, |id| s.ov.d.session(id).or_else(|| l.rows.get(id))).is_empty())
+    !groups(s).is_empty()
+}
+
+/// What was read, if it's what's asked for now.
+pub fn listed(s: &App) -> Option<&feed::listing::Listing> {
+    state(s).listing.as_ref().filter(|_| crate::over::listing::current(s))
+}
+
+pub fn groups(s: &App) -> Vec<TreeProject<'_>> {
+    listed(s).map(|l| tree(&l.view, |id| s.ov.d.session(id).or_else(|| l.rows.get(id)))).unwrap_or_default()
+}
+
+/// The computers of chats that would otherwise look alike, by the chats' ids.
+pub fn computers(s: &App, visible: &[TreeProject]) -> HashMap<String, String> {
+    rows::alike(s, visible.iter().flat_map(|p| &p.checkouts).flat_map(|c| &c.families).flat_map(|f| &f.rows).map(|r| r.session))
 }
 
 pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> El {
     let k = cx.kit();
     let mut list = col().w_full().max_w(880.0).gap(theme::space::S24).px(form::gutter(theme::space::S32)).pt(form::gutter(theme::space::S24)).pb(theme::space::S32).child(bar(s, layer, &k));
-    let listing = state(s).listing.as_ref().filter(|_| crate::over::listing::current(s));
-    let projects = listing.map(|l| tree(&l.view, |id| s.ov.d.session(id).or_else(|| l.rows.get(id)))).unwrap_or_default();
+    let (listing, projects) = (listed(s), groups(s));
     if projects.is_empty() {
         let note = empty_note(s);
         if !note.is_empty() {
@@ -326,7 +368,7 @@ pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> E
         }
     }
     let visible: Vec<TreeProject> = projects.iter().map(|p| shown_in(s, p)).collect();
-    let computers = rows::alike(s, visible.iter().flat_map(|p| &p.checkouts).flat_map(|c| &c.families).flat_map(|f| &f.rows).map(|r| r.session));
+    let computers = computers(s, &visible);
     for p in &projects {
         list = list.child(project_group(s, p, &computers, &k));
     }
