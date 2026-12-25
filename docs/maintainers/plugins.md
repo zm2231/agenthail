@@ -21,10 +21,10 @@ returns `null`. The command's keys are used only while nothing else has them.
 
 `@rune/ui` to draw, and `@agenthail/api` (`bake/app/src/plugins/api.d.ts`) for what it reads and does. There are no files, no
 network, no timers and no `onHover`; `hover` and `revealOnHover` show what the pointer is over. `open` and `run` work only
-straight from a press or a command.
+straight from a press or a command, not from a drag.
 
 `send(chat, words)` sends a message as the person who pressed. A plugin that does says so, for whoever adds it to see:
-`"can": ["send"]` in `plugin.json`. Words that can't be sent end up in the chat's message box.
+`"can": ["send"]` in `plugin.json`. If the plugin's code fails, nothing it asked for in that go is done.
 
 ## Text boxes
 
@@ -33,7 +33,8 @@ straight from a press or a command.
 ```
 
 Every `input` needs a `name` of its own on the page. `typed("say")` is what's in it while drawing, for a list that narrows as a
-person types. Return hands the words to `onSubmit` and empties the box, unless that code fails. `lines` lets it hold more than one
+person types. Return hands the words to `onSubmit` and empties the box. If that code fails or a message can't be sent, nothing
+goes, the words stay and a person is told why. `lines` lets it hold more than one
 line. What's typed outlives a new version of the plugin, but not the pane. An input can't be in a `virtualList`'s row.
 
 ## Layout

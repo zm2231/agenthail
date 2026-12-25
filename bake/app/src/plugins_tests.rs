@@ -651,8 +651,8 @@ export function render() {
         <input name="find" placeholder="Find" />
         <text>{`Finding: ${words}`}</text>
         {app.chats.filter((c) => c.title.includes(words)).map((c) => <text key={c.id}>{`Found ${c.title}`}</text>)}
-        <input name="say" placeholder="Say" onSubmit={(e) => { if (e.text === "bad") throw new Error("no"); send("b", e.text); }} />
-        <row key="sneaky" w={120} h={30} onPress={() => { Promise.resolve().then(() => 0); }}>Press</row>
+        <input name="say" placeholder="Say" onSubmit={(e) => { send("b", e.text); if (e.text === "bad") throw new Error("no"); }} />
+        <row key="drag" w={120} h={30} onDrag={() => { try { send("b", "dragged"); } catch {} }}>Drag</row>
     </col>;
 }
 "#;
@@ -706,16 +706,29 @@ fn a_message_goes_only_when_allowed_and_is_never_lost() {
     enter(&mut rt);
     let boxed = |rt: &Runtime<App>, name: &str| rt.state.plugins.typed_for_test("says", 0, name);
     assert_eq!((boxed(&rt, "say").as_deref(), crate::unsent_text(&rt.state, "b").as_str()), (Some("hello"), ""), "it may not, so the words stay in its box");
+    assert!(rt.state.ov.notice.as_deref().is_some_and(|n| n.contains("still where you wrote it")), "{:?}", rt.state.ov.notice);
     write(&folder, "says", json!({ "title": "Says", "page": true, "can": ["send"] }), SAY);
     until(&mut rt, "it may now", |rt| rt.state.plugins.plugins[0].manifest.can.len() == 1);
     settle(&mut rt);
-    press(&mut rt, "plugin-input-say-0");
-    enter(&mut rt);
-    assert_eq!((boxed(&rt, "say").as_deref(), crate::unsent_text(&rt.state, "b").as_str()), (Some(""), "hello"), "with nothing to send it, it waits in the chat's own box");
-    assert!(rt.state.ov.notice.as_deref().is_some_and(|n| n.starts_with("Not sent to b")), "{:?}", rt.state.ov.notice);
-    write_in(&mut rt, "plugin-input-say-0", "bad");
-    enter(&mut rt);
-    assert_eq!(boxed(&rt, "say").as_deref(), Some("bad"), "code that fails doesn't empty the box");
+    let stays = |rt: &mut Runtime<App>, words: &str, why: &str| {
+        press(rt, "plugin-input-say-0");
+        rt.update({
+            let words = words.to_string();
+            move |s, _| *s.plugins.box_for_test("says", 0, "say") = rune::TextEdit::new(words.as_str())
+        });
+        rt.update(|s, _| s.plugins.box_for_test("says", 0, "say").focused = true);
+        settle(rt);
+        enter(rt);
+        assert_eq!(boxed(rt, "say").as_deref(), Some(words), "{why}: the words stay");
+        assert_eq!(crate::unsent_text(&rt.state, "b"), "", "{why}: and are nowhere else");
+        assert!(rt.state.ov.notice.as_deref().is_some_and(|n| n.contains(why) && n.contains("still where you wrote it")), "{why}: {:?}", rt.state.ov.notice);
+    };
+    stays(&mut rt, "hello", "isn't connected");
+    stays(&mut rt, "bad", "couldn't do that");
+    stays(&mut rt, &"x".repeat(100_001), "couldn't do that");
+    relisted(&mut rt, &["a"]);
+    rt.update(|s, _| s.sessions = s.ov.live.shared_sessions());
+    stays(&mut rt, "too late", "isn't here any more");
 }
 
 #[test]
@@ -763,7 +776,26 @@ fn an_allowed_message_goes_out_once_as_the_person_who_pressed() {
     });
     settle(&mut rt);
     write_in(&mut rt, "plugin-input-say-0", "hello there");
-    assert!(bodies.try_recv().is_err(), "typing sends nothing");
+    let (x, y) = rt.find("drag").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    for by in 1..6 {
+        rt.pointer_move(x + 10.0 * by as f32, y);
+        rt.frame(DT);
+    }
+    rt.pointer_up(x + 60.0, y);
+    write_in(&mut rt, "plugin-input-say-0", "");
+    wait(&mut rt, 200);
+    assert!(bodies.try_recv().is_err(), "typing and dragging send nothing");
+    rt.update(|s, _| *s.plugins.box_for_test("says", 0, "say") = rune::TextEdit::new("bad"));
+    rt.update(|s, _| s.plugins.box_for_test("says", 0, "say").focused = true);
+    settle(&mut rt);
+    enter(&mut rt);
+    wait(&mut rt, 200);
+    assert!(bodies.try_recv().is_err(), "code that fails after asking sends nothing");
+    rt.update(|s, _| *s.plugins.box_for_test("says", 0, "say") = rune::TextEdit::new("hello there"));
+    rt.update(|s, _| s.plugins.box_for_test("says", 0, "say").focused = true);
+    settle(&mut rt);
     enter(&mut rt);
     let sent = bodies.recv_timeout(std::time::Duration::from_secs(5)).expect("it goes out").to_string();
     assert!(sent.contains("\"hello there\"") && sent.contains("\"b\"") && sent.contains("\"person\""), "{sent}");

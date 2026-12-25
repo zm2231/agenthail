@@ -31,7 +31,8 @@ declare module "@agenthail/api" {
 
     /**
      * Sends a message to a chat, by its id. Needs `"can": ["send"]` in plugin.json, and only works straight from a press, a
-     * command or an input's onSubmit. Words that can't be sent are put in the chat's message box.
+     * command or an input's onSubmit; anywhere else it throws. From onSubmit, the box empties only once the message has been
+     * handed over.
      */
     export function send(chat: string, words: string): void;
 
