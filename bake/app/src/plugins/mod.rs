@@ -150,6 +150,8 @@ struct Room {
     /// How much the page has drawn this frame.
     drawn: Cell<usize>,
     tall: Cell<usize>,
+    /// A mark of everything the page reads.
+    reads: Cell<u64>,
     pane: Cell<Id>,
     /// What's typed in the page's text boxes, by name.
     typed: RefCell<HashMap<String, TextEdit>>,
@@ -383,7 +385,7 @@ fn limit_drawing(host: &mut Host, shared: &Rc<Shared>) -> JsResult<()> {
                     if ctx.is_object(*x) && !ctx.is_array(*x) {
                         *x = props(ctx, *x, &shared)?;
                         if name == "virtualList" {
-                            tell_height(ctx, *x, shared.room().tall.get());
+                            tell_version(ctx, *x, &shared.room());
                             fit(ctx, *x, shared.room().tall.get());
                         }
                     }
@@ -562,12 +564,16 @@ fn by_hand(ctx: &mut Ctx, f: Val, submits: bool, shared: &Rc<Shared>) -> Val {
     })
 }
 
-/// Rows are kept until their list's version changes. A list in one of them fits the page's height, so that's part of it.
-fn tell_height(ctx: &mut Ctx, list: Val, page: usize) {
-    let version = ctx.obj_get_str(list, "version").filter(|x| !x.is_nullish());
-    let version = version.and_then(|x| ctx.as_str(x).map(|x| x.to_string()).or_else(|| x.as_f64().map(|n| n.to_string())));
+/// Rows are kept until their list's version changes. A list in one of them fits the page's height, so that's part of it. One
+/// that gives none has the page's, as its rows may read anything the page does.
+fn tell_version(ctx: &mut Ctx, list: Val, room: &Room) {
+    let given = ctx.obj_get_str(list, "version").filter(|x| !x.is_nullish());
+    let version = match given {
+        Some(x) => ctx.as_str(x).map(|x| x.to_string()).or_else(|| x.as_f64().map(|n| n.to_string())).map(|x| format!("{x}@{}", room.tall.get())),
+        None => Some(format!("page {}", room.reads.get())),
+    };
     if let Some(version) = version {
-        let version = ctx.new_str(&format!("{version}@{page}"));
+        let version = ctx.new_str(&version);
         ctx.obj_set_str(list, "version", version);
     }
 }
@@ -865,15 +871,19 @@ impl Plugin {
             (name, h.to_bits()).hash(&mut version);
         }
         room.heights.replace(heights);
+        let mut reads = version.clone();
         if let Some(typed) = s.plugins.typed.get(&(self.name, pane)) {
             let mut names: Vec<_> = typed.iter().collect();
             names.sort_by_key(|(name, _)| *name);
+            // Not where the cursor is, which only the box shows.
+            names.iter().for_each(|(name, edit)| (name, &edit.text).hash(&mut reads));
             for (name, edit) in names {
                 (name, &edit.text, edit.anchor, edit.focus, edit.focused, edit.preedit()).hash(&mut version);
             }
             room.typed.replace(typed.clone());
         }
         let version = version.finish();
+        room.reads.set(reads.finish());
         // Cards show what the app knows this moment, so a page with any is drawn again whenever the window is. One it asks for
         // that wasn't ready is made, and the page drawn once more.
         let mut wanted = room.wanted.take();

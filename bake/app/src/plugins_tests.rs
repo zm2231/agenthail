@@ -1075,3 +1075,50 @@ fn settings_tells_of_the_version_that_runs_and_looks_only_while_seen() {
     std::fs::remove_dir_all(folder.join("mine")).unwrap();
     until(&mut rt, "gone for good", |rt| says(rt, "This plugin isn't installed."));
 }
+
+#[test]
+fn a_list_without_a_version_follows_what_the_page_reads_and_rests_while_scrolled() {
+    if !isolated("plugins::a_list_without_a_version_follows_what_the_page_reads_and_rests_while_scrolled") {
+        return;
+    }
+    let dir = Dir::new("plugin-unversioned");
+    let ui = |version: &str| {
+        format!(
+            r#"import {{ typed }} from "@agenthail/api";
+            const all = Array.from({{ length: 5000 }}, (_, i) => `Item ${{i}}`);
+            export function render() {{
+                const found = all.filter((x) => x.includes(typed("find")));
+                return <col h="full"><input name="find" /><virtualList key="rows" count={{found.length}} estimatedRowHeight={{24}} {version} renderRow={{(i) => <row h={{24}}><text>{{found[i]}}</text></row>}} /></col>;
+            }}"#
+        )
+    };
+    let shown = |rt: &Runtime<App>| rt.elements().iter().filter(|e| !e.exiting).filter_map(|e| e.text.clone()).filter(|t| t.starts_with("Item ")).collect::<Vec<_>>();
+    let mut calls = Vec::new();
+    for (name, version) in [("loose", ""), ("kept", "version=\"same\"")] {
+        let (mut rt, _) = with(&dir, name, json!({ "title": name, "page": true }), &ui(version));
+        rt.update(move |s, _| crate::over::nav::go(s, page(name)));
+        settle(&mut rt);
+        let renders = |rt: &Runtime<App>| rt.state.plugins.plugins[0].renders_for_test();
+        let was = renders(&rt);
+        press(&mut rt, "plugin-input-find-0");
+        rt.key(KeyEvent { key: Key::Text("77".into()), mods: Mods::default() });
+        settle(&mut rt);
+        let typing = renders(&rt) - was;
+        if name == "loose" {
+            assert_eq!(shown(&rt)[..2], ["Item 77", "Item 177"], "the rows are what's found");
+        }
+        rt.key(KeyEvent { key: Key::Backspace, mods: Mods::default() });
+        rt.key(KeyEvent { key: Key::Backspace, mods: Mods::default() });
+        settle(&mut rt);
+        let (was, rows) = (renders(&rt), shown(&rt).len());
+        assert!(rows < 300, "only what's near is drawn: {rows}");
+        for _ in 0..20 {
+            rt.wheel(700.0, 500.0, -24.0);
+            rt.frame(DT);
+        }
+        assert!(renders(&rt) - was < rows as u64 / 2, "a scroll draws only the rows it brings: {} of {rows}", renders(&rt) - was);
+        calls.push(typing);
+        std::fs::remove_dir_all(std::path::PathBuf::from(dir.path()).join("plugins").join(name)).unwrap();
+    }
+    assert!(calls[1] * 4 < calls[0], "a version of its own saves drawing rows again: {calls:?}");
+}
