@@ -141,14 +141,14 @@ fn drop_words(s: &mut App, asked: &str) {
     s.typed.retain(|key, _| asked_of(key) != asked);
     s.asks.quotes.remove(asked);
     s.asks.comment_views.remove(asked);
-    s.asks.unsettled.retain(|u| asked_of(&u.words.key) != asked);
+    s.asks.unsettled.retain(|u| asked_of(&u.said.words.key) != asked);
     super::waiting::forget_picks(s, asked);
 }
 
 /// The chat was removed, and what was typed for its questions with it.
 pub(crate) fn forget_chat(s: &mut App, chat: &str) {
     let secret = s.secrets.typed.keys().map(|key| asked_of(key).to_string());
-    let sent = s.asks.unsettled.iter().map(|u| asked_of(&u.words.key).to_string());
+    let sent = s.asks.unsettled.iter().map(|u| asked_of(&u.said.words.key).to_string());
     let all: Vec<String> = with_words(s).into_iter().chain(secret).chain(sent).filter(|asked| asked.split_once('|').is_some_and(|(of, _)| of == chat)).collect();
     for asked in &all {
         drop_words(s, asked);

@@ -19,6 +19,7 @@ use crate::ui::answers;
 
 /// How long a question that may have been answered stays held while nothing lists it.
 const HELD_FOR: Duration = Duration::from_secs(600);
+const RECHECK_AGAIN: Duration = Duration::from_secs(15);
 
 pub const COULDNT_ASK: &str = "Couldn't ask: ";
 
@@ -53,12 +54,11 @@ enum Done {
     Version(Option<String>, Option<String>),
 }
 
-/// A reply to a decision: whom it went to, by which computer, what was typed and what was sent.
+/// A reply to a decision: whom it went to, by which computer, and what was said.
 struct Replied {
     id: String,
     who: String,
-    words: String,
-    message: String,
+    said: answers::Said,
     host: String,
 }
 
@@ -139,6 +139,8 @@ pub struct State {
     pub open: Option<String>,
     pub replies: HashMap<String, TextEdit>,
     pub replying: HashSet<String>,
+    /// The work each card with something parked covers, or did when it was last listed.
+    covers: HashMap<String, Vec<String>>,
     pub replied: HashMap<String, String>,
     pub drawn: std::cell::RefCell<agenthail_ui::revisions::Revisions<Decision>>,
     pub reviewed: HashMap<WorkKey, Sent>,
@@ -154,7 +156,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, acting: HashSet::new(), going: HashMap::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), recheck: None, known: HashMap::new(), telling: Vec::new(), told: String::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, unreached: false, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default(), menu: None, shown: Default::default(), settled_log: Default::default() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), going: HashMap::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), recheck: None, known: HashMap::new(), telling: Vec::new(), told: String::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, unreached: false, open: None, replies: HashMap::new(), replying: HashSet::new(), covers: HashMap::new(), replied: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default(), menu: None, shown: Default::default(), settled_log: Default::default() }
     }
 }
 
@@ -171,7 +173,17 @@ impl State {
     fn hold_since(&mut self, hold: String, at: Instant) {
         self.unconfirmed_at.insert(hold.clone(), at);
         self.unconfirmed.insert(hold);
-        self.recheck = Some(answers::now() + crate::SETTLE_GRACE + Duration::from_millis(100));
+        self.recheck_at(at + crate::SETTLE_GRACE + Duration::from_millis(100));
+    }
+
+    /// As if this much time went by for what's held.
+    #[cfg(test)]
+    pub fn later_for_test(&mut self, by: Duration) {
+        self.unconfirmed_at.values_mut().chain(&mut self.recheck).for_each(|at| *at -= by);
+    }
+
+    fn recheck_at(&mut self, at: Instant) {
+        self.recheck = Some(self.recheck.map_or(at, |sooner| sooner.min(at)));
     }
 
     pub fn held_at(&self, hold: &str) -> Option<Instant> {
@@ -349,7 +361,7 @@ pub fn acted_for_test(s: &mut crate::App, d: &Decision, outcome: &str, (done, go
 
 #[cfg(test)]
 pub fn replied_for_test(s: &mut crate::App, d: &Decision, words: &str, result: Result<(), RespondError>) {
-    let sent = Replied { id: d.id(), who: "the chat".into(), words: words.into(), message: d.parked_reply(words), host: d.host.clone() };
+    let sent = Replied { id: d.id(), who: "the chat".into(), said: reply_said(d, words), host: d.host.clone() };
     let _ = s.ov.inbox.tx.send(Done::Replied(sent, result.map(|()| "Sent".into())));
 }
 
@@ -384,6 +396,7 @@ fn drain_done(s: &mut crate::App) -> bool {
     let held = s.ov.inbox.review_old.len();
     if s.ov.inbox.recheck.is_some_and(agenthail_ui::wake::due) {
         s.ov.inbox.recheck = None;
+        recheck_chats(s);
         self::changed(s);
         if let Some(client) = s.hosts.client().filter(|_| s.ov.inbox.ask.is_none()) {
             refresh(client, &s.ov.inbox);
@@ -466,6 +479,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 }
                 let was = shown_review(s);
                 s.ov.inbox.inbox = Some(inbox);
+                follow_cards(&mut s.ov.inbox);
                 if let Some((host, true, _)) = &heard {
                     answers::everyones_sighted(s, host, &asked, started);
                 }
@@ -598,7 +612,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                     settle_part(s, &acted_id, &over, &done);
                 }
                 if outcome == COMMENTED {
-                    words.iter().for_each(|w| answers::came_of(s, w, error.as_ref()));
+                    words.iter().for_each(|w| answers::came_of(s, &answers::Said::comment(w.clone()), error.as_ref()));
                 }
                 // Words go with what was taken, or may have been. A comment that may have been stays in its box, to ask about.
                 let went = |w: &&answers::Words| {
@@ -666,16 +680,22 @@ fn drain_done(s: &mut crate::App) -> bool {
                     }
                 }
             }
-            Done::Replied(Replied { id, who, words, message, host }, result) => {
+            Done::Replied(Replied { mut id, who, said, host }, result) => {
                 changed = true;
+                // Its card can go by another id by now.
+                if !st.replying.contains(&id)
+                    && let Some((now, _)) = st.covers.iter().find(|(now, works)| st.replying.contains(*now) && works.iter().any(|work| said.covers.contains(work)))
+                {
+                    id = now.clone();
+                }
                 let replied_id = id.clone();
                 st.replying.remove(&id);
-                answers::came_of(s, &reply_words(&id, &message), result.as_ref().err());
+                answers::came_of(s, &said, result.as_ref().err());
                 let st = &mut s.ov.inbox;
                 match result {
                     Ok(outcome) => {
                         st.notes.remove(&id);
-                        if st.replies.get(&id).is_some_and(|t| t.text.trim() == words) {
+                        if st.replies.get(&id).is_some_and(|t| t.text.trim() == said.words.text) {
                             st.replies.remove(&id);
                         }
                         st.replied.insert(id, outcome);
@@ -723,6 +743,30 @@ fn drain_done(s: &mut crate::App) -> bool {
         changed = true;
     }
     changed
+}
+
+/// Reads the chats that have a question whose answer isn't confirmed, as everyone's list leaves some out, such as those a lead
+/// sees to. One that's still held, as when the read fails, is read again in a while.
+fn recheck_chats(s: &mut crate::App) {
+    let now = answers::now();
+    let held: Vec<(String, Instant)> = s.ov.inbox.unconfirmed.iter().filter(|hold| is_request_hold(hold)).filter_map(|hold| Some((hold.clone(), s.ov.inbox.held_at(hold)?))).collect();
+    let mut chats = HashSet::new();
+    for (hold, at) in held {
+        let Some((chat, request)) = hold.split_once('|') else { continue };
+        if feed::composer::current(&s.rekeyed, chat) != chat || answers::closed(s, chat, request) || now.saturating_duration_since(at) > HELD_FOR {
+            continue;
+        }
+        if now < at + crate::SETTLE_GRACE {
+            s.ov.inbox.recheck_at(at + crate::SETTLE_GRACE + Duration::from_millis(100));
+            continue;
+        }
+        chats.insert(chat.to_string());
+    }
+    if !chats.is_empty() {
+        // Nothing is connected for a moment after changing computers.
+        s.ov.inbox.recheck_at(now + if s.hosts.client().is_some() { RECHECK_AGAIN } else { Duration::from_secs(1) });
+    }
+    chats.iter().for_each(|chat| crate::fetch_requests(s, chat));
 }
 
 fn led_requests(s: &crate::App) -> Vec<String> {
@@ -849,7 +893,7 @@ pub fn carry(s: &mut crate::App, next: &mut crate::App, moved: Option<&feed::mov
         }
         next.ov.inbox.hold_since(now, s.ov.inbox.held_at(hold).unwrap_or_else(answers::now));
     }
-    for (was, (hold, note)) in s.ov.inbox.notes.iter().filter(|(was, (hold, _))| s.ov.inbox.unconfirmed.contains(hold) || next.asks.unsettled.iter().any(|u| u.words.key.strip_prefix(REPLY) == Some(was.as_str()))) {
+    for (was, (hold, note)) in s.ov.inbox.notes.iter().filter(|(was, (hold, _))| s.ov.inbox.unconfirmed.contains(hold) || next.asks.unsettled.iter().any(|u| u.said.words.key.strip_prefix(REPLY) == Some(was.as_str()))) {
         next.ov.inbox.notes.insert(there_of(was), (held(hold), note.clone()));
     }
     for (was, (d, title, words)) in std::mem::take(&mut s.ov.inbox.words) {
@@ -887,10 +931,11 @@ pub fn carry(s: &mut crate::App, next: &mut crate::App, moved: Option<&feed::mov
         tells.push((d.map(|d| there(d).id()).into_iter().chain(chat.map(|chat| id(&chat))).collect(), name, said));
     }
     // Replies: the words of all, and which may have got there.
-    for key in next.asks.unsettled.iter_mut().map(|u| &mut u.words.key) {
+    for key in next.asks.unsettled.iter_mut().map(|u| &mut u.said.words.key) {
         *key = key.strip_prefix(REPLY).map(|was| format!("{REPLY}{}", there_of(was))).unwrap_or_else(|| key.clone());
     }
     next.ov.inbox.replies = std::mem::take(&mut s.ov.inbox.replies).into_iter().map(|(was, words)| (there_of(&was), words)).collect();
+    next.ov.inbox.covers = s.ov.inbox.covers.iter().map(|(was, works)| (there_of(was), works.clone())).collect();
     for d in all.iter().filter(|d| s.ov.inbox.replying.contains(&d.id())) {
         let now = there(d);
         let said = format!("Sent to {}, not confirmed: {}", title_of(s, d), feed::moved::NO_ANSWER_CAME);
@@ -998,16 +1043,40 @@ pub fn reply(s: &mut crate::App, d: &Decision) {
     }
 }
 
-pub fn reply_words(id: &str, message: &str) -> answers::Words {
-    answers::Words::new(format!("{REPLY}{id}"), message)
+pub fn reply_said(d: &Decision, words: &str) -> answers::Said {
+    answers::Said { words: answers::Words::new(format!("{REPLY}{}", d.id()), words), covers: works(d), message: d.parked_reply(words) }
+}
+
+/// The work a card covers.
+fn works(d: &Decision) -> Vec<String> {
+    let all = if d.covers.is_empty() { std::slice::from_ref(d) } else { &d.covers };
+    all.iter().map(|c| c.work_item.clone()).filter(|work| !work.is_empty()).collect()
 }
 
 const REPLY: &str = "reply:";
 
+/// A list that adds work to a card or takes some away can give it another id. What's typed on it goes along, and what's said of
+/// it, even if a list or two left it out.
+fn follow_cards(st: &mut State) {
+    let now: HashMap<String, (Vec<String>, String)> = st.inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.is_parked()).map(|d| (d.id(), (works(d), d.hold_key()))).collect();
+    let used = |st: &State, id: &str| st.replies.contains_key(id) || st.replying.contains(id);
+    for old in st.covers.keys().filter(|id| !now.contains_key(*id) && used(st, id)).cloned().collect::<Vec<_>>() {
+        let Some((new, (_, hold))) = now.iter().find(|(_, (all, _))| all.iter().any(|work| st.covers[&old].contains(work))) else { continue };
+        crate::move_key(&mut st.replies, &old, new);
+        crate::move_member(&mut st.replying, &old, new);
+        if let Some((_, note)) = st.notes.remove(&old) {
+            st.notes.entry(new.clone()).or_insert((hold.clone(), note));
+        }
+    }
+    let gone: Vec<String> = st.covers.keys().filter(|id| !used(st, id)).cloned().collect();
+    gone.iter().for_each(|id| _ = st.covers.remove(id));
+    st.covers.extend(now.into_iter().map(|(id, (all, _))| (id, all)));
+}
+
 /// Whether the reply in the decision's box may be there already: see `answers::may_be_there`.
 pub fn reply_may_be_there(s: &crate::App, d: &Decision) -> Option<bool> {
     let words = s.ov.inbox.replies.get(&d.id())?.text.trim();
-    answers::may_be_there(s, &reply_words(&d.id(), &d.parked_reply(words)), &d.session_id)
+    answers::may_be_there(s, &reply_said(d, words), &d.session_id)
 }
 
 pub fn reply_as_new(s: &mut crate::App, d: &Decision) {
@@ -1029,8 +1098,9 @@ fn send_reply(s: &mut crate::App, d: &Decision) {
     s.ov.inbox.replying.insert(id.clone());
     s.ov.inbox.notes.remove(&id);
     s.ov.inbox.replied.remove(&id);
-    let message = d.parked_reply(&words);
-    let key = answers::key_for(s, reply_words(&id, &message), &d.session_id, &client);
+    let said = reply_said(d, &words);
+    let message = said.message.clone();
+    let key = answers::key_for(s, said.clone(), &d.session_id, &client);
     let (tx, session, host) = (s.ov.inbox.tx.clone(), d.session_id.clone(), d.host.clone());
     std::thread::spawn(move || {
         let result = client.send_as(&session, &message, &[], None, None, &key).and_then(|delivered| match delivered {
@@ -1039,7 +1109,7 @@ fn send_reply(s: &mut crate::App, d: &Decision) {
             Delivered::QueuedUntilAnswer(_) => Ok(format!("Queued for {who} until it answers")),
             Delivered::Sent | Delivered::Steered | Delivered::NotSteered => Ok(format!("Sent to {who}")),
         });
-        let _ = tx.send(Done::Replied(Replied { id, who, words, message, host }, result));
+        let _ = tx.send(Done::Replied(Replied { id, who, said, host }, result));
     });
 }
 
@@ -1090,7 +1160,7 @@ pub fn comment_again(s: &mut crate::App, session: &str, request: &str) {
     let (quote, view) = (words.quote.clone().unwrap_or_default(), words.view.clone());
     let (asked, request) = (request, request.to_string());
     let free = !s.ov.inbox.acting.contains(&d.id()) && !answers::busy(s, &d.session_id, asked);
-    let key = s.hosts.client().cloned().filter(|_| free).map(|client| answers::key_for(s, words.clone(), &d.session_id, &client)).unwrap_or_default();
+    let key = s.hosts.client().cloned().filter(|_| free).map(|client| answers::key_for(s, answers::Said::comment(words.clone()), &d.session_id, &client)).unwrap_or_default();
     let sent = answers::Attempt { comment: true, words: vec![words], ..Default::default() };
     act(s, &d, COMMENTED, &[asked], Vec::new(), sent, move |client, d| {
         client.comment_decision(&d.session_id, &request, &text, &quote, view.as_ref(), &key).map_err(|e| (e, request_hold(&d.session_id, &request)))?;

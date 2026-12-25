@@ -45,7 +45,7 @@ impl Asks {
         self.replying = self.replying.drain().map(|key| moved(&key).unwrap_or(key)).collect();
         self.kept.iter_mut().for_each(|k| k.asked = moved(&k.asked).unwrap_or_else(|| std::mem::take(&mut k.asked)));
         for u in &mut self.unsettled {
-            u.words.key = moved(&u.words.key).unwrap_or_else(|| std::mem::take(&mut u.words.key));
+            u.said.words.key = moved(&u.said.words.key).unwrap_or_else(|| std::mem::take(&mut u.said.words.key));
         }
         let mut had = HashSet::new();
         self.kept.retain(|k| had.insert(k.asked.clone()));
@@ -54,7 +54,7 @@ impl Asks {
     /// Takes along to another computer where each question was, and what's known of what was typed for it.
     pub(crate) fn carry(&mut self, next: &mut Asks, named: &dyn Fn(&str) -> String, chat: &dyn Fn(&str) -> String) {
         next.unsettled = std::mem::take(&mut self.unsettled);
-        for words in next.unsettled.iter_mut().map(|u| &mut u.words) {
+        for words in next.unsettled.iter_mut().map(|u| &mut u.said.words) {
             words.key = named(&words.key);
             words.view.iter_mut().for_each(|view| view.session_id = chat(&view.session_id));
         }

@@ -47,8 +47,7 @@ impl Words {
 /// A comment or a reply that was sent and may have got there. No list says whether it did, and the service takes a second one,
 /// so this stays until it's known what became of it.
 pub struct Unsettled {
-    /// What was sent, by the box it's from.
-    pub words: Words,
+    pub said: Said,
     /// The service takes it once for this, however often it's asked.
     key: String,
     /// Who asked, about which chat, and when. The service knows the key only from them, and for a month.
@@ -62,52 +61,83 @@ pub struct Unsettled {
     older: bool,
 }
 
+/// What a person said: a comment's words, or a reply's.
+#[derive(Clone)]
+pub struct Said {
+    /// What's typed, by the box it's from.
+    pub words: Words,
+    /// For a reply, the work it covers and the message that made. A list can add to the card's work, take from it, or give the
+    /// card another id, and the same words are still the same reply as long as any of the work is.
+    pub covers: Vec<String>,
+    pub message: String,
+}
+
+impl Said {
+    pub fn comment(words: Words) -> Said {
+        Said { words, covers: Vec::new(), message: String::new() }
+    }
+
+    fn same(&self, other: &Said) -> bool {
+        if self.covers.is_empty() && other.covers.is_empty() {
+            return self.words == other.words;
+        }
+        self.words.text == other.words.text && self.covers.iter().any(|work| other.covers.contains(work))
+    }
+}
+
 const DAY: Duration = Duration::from_secs(24 * 3600);
 const KEY_KEPT: Duration = Duration::from_secs(29 * 24 * 3600);
 const UNSETTLED_KEPT: usize = 200;
 
 /// Whether these words may be there already, and if so, whether sending them again can't put them there twice.
-pub fn may_be_there(s: &App, words: &Words, chat: &str) -> Option<bool> {
+pub fn may_be_there(s: &App, said: &Said, chat: &str) -> Option<bool> {
     let chat = feed::composer::current(&s.rekeyed, chat);
-    let u = s.asks.unsettled.iter().find(|u| u.words == *words)?;
+    let u = s.asks.unsettled.iter().find(|u| u.said.same(said))?;
     let same = |client: &feed::catalog::Client| client.asks_as(&u.asked.0, chat) && u.asked.1 == chat;
     // The clock on the wall goes on while the device sleeps, and can be set back a little.
     let kept = wall().duration_since(u.at).map_or_else(|back| back.duration() < DAY, |passed| passed < KEY_KEPT);
-    Some(!u.lost && kept && s.hosts.client().is_some_and(same))
+    Some(!u.lost && kept && u.said.message == said.message && s.hosts.client().is_some_and(same))
 }
 
 /// As `may_be_there`, for what's in a question's comment box.
 pub fn unsettled(s: &App, chat: &str, request: &str) -> Option<bool> {
-    may_be_there(s, &comment_box(s, &key(s, chat, request)), chat)
+    may_be_there(s, &Said::comment(comment_box(s, &key(s, chat, request))), chat)
 }
 
 /// These words go out: the key to send them with, which is the one they had if that still counts.
-pub fn key_for(s: &mut App, words: Words, chat: &str, client: &feed::catalog::Client) -> String {
-    let before = may_be_there(s, &words, chat);
+pub fn key_for(s: &mut App, mut said: Said, chat: &str, client: &feed::catalog::Client) -> String {
+    let before = may_be_there(s, &said, chat);
     if before == Some(true)
-        && let Some(u) = s.asks.unsettled.iter_mut().find(|u| u.words == words)
+        && let Some(u) = s.asks.unsettled.iter_mut().find(|u| u.said.same(&said))
     {
         u.again += 1;
         return u.key.clone();
     }
-    s.asks.unsettled.retain(|u| u.words != words);
+    // Whatever else the ones before covered may have them still.
+    let older: Vec<Unsettled> = s.asks.unsettled.extract_if(.., |u| u.said.same(&said)).collect();
+    said.covers.extend(older.into_iter().flat_map(|u| u.said.covers));
     let key = feed::catalog::request_key();
-    s.asks.unsettled.push(Unsettled { words, key: key.clone(), asked: (client.clone(), chat.to_string()), at: wall(), lost: false, again: 0, older: before.is_some() });
+    s.asks.unsettled.push(Unsettled { said, key: key.clone(), asked: (client.clone(), chat.to_string()), at: wall(), lost: false, again: 0, older: before.is_some() });
     let over = s.asks.unsettled.len().saturating_sub(UNSETTLED_KEPT);
     s.asks.unsettled.drain(..over);
     key
 }
 
-/// What came of sending these.
-pub fn came_of(s: &mut App, words: &Words, error: Option<&RespondError>) {
+/// What came of sending this.
+pub fn came_of(s: &mut App, said: &Said, error: Option<&RespondError>) {
     let rekeyed = &s.rekeyed;
     s.asks.unsettled.retain_mut(|u| {
-        if u.words != *words {
+        if !u.said.same(said) {
             return true;
         }
         // What's said to an id the chat no longer has says nothing of the first one.
         let retired = feed::composer::current(rekeyed, &u.asked.1) != u.asked.1;
-        let Some(e) = error else { return false };
+        let Some(e) = error else {
+            // This one's there. One before it may be as well, for work this one didn't cover.
+            u.said.covers.retain(|work| !said.covers.contains(work));
+            u.lost = true;
+            return !u.said.covers.is_empty();
+        };
         let refused = if u.again > 0 { !retired && SETTLES.contains(&e.code.as_str()) } else { !e.maybe_delivered && e.code != KEY_TAKEN };
         u.lost |= u.older || e.outcome_unknown() || e.code == KEY_TAKEN || u.again > 0 && !ask_again(e, u.again);
         u.older || !refused
@@ -130,8 +160,8 @@ fn ask_again(e: &RespondError, times: u32) -> bool {
 }
 
 #[cfg(test)]
-pub fn key_of(s: &App, words: &Words) -> Option<String> {
-    s.asks.unsettled.iter().find(|u| u.words == *words).map(|u| u.key.clone())
+pub fn key_of(s: &App, said: &Said) -> Option<String> {
+    s.asks.unsettled.iter().find(|u| u.said.same(said)).map(|u| u.key.clone())
 }
 
 /// The time on the wall. Tests can be ahead of it.
