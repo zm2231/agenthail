@@ -161,7 +161,7 @@ fn live(s: &mut App) {
 fn rows_touched(s: &mut App, touched: Option<Vec<String>>) -> bool {
     lead_requests_changed(s, touched.as_deref());
     let mut moved = false;
-    for (w, id) in ui::window::shown(s).into_iter().filter(|(_, id)| touched.as_ref().is_none_or(|t| t.contains(id))) {
+    for (w, id) in ui::follow::chats(s, ui::follow::ANY).into_iter().filter(|(_, id)| touched.as_ref().is_none_or(|t| t.contains(id))) {
         ui::window::within(s, w, |s| {
             moved |= selected_changed(s, &id);
             if touched.is_some() {

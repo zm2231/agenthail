@@ -93,6 +93,11 @@ pub trait Kind: Sync {
         None
     }
 
+    /// The chat it shows, and what of it besides the conversation, kept up to date the same way.
+    fn follows(&self, _: &App, _: &Route) -> Option<(String, crate::ui::follow::Follows)> {
+        None
+    }
+
     /// The project it's about.
     fn project(&self, _: &App, _: &Route) -> Option<String> {
         None

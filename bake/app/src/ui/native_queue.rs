@@ -187,7 +187,7 @@ pub fn drain(s: &mut App) -> bool {
     while let Ok(done) = s.native_queue.rx.try_recv() {
         changed |= settled(s, done);
     }
-    let shown: Vec<String> = super::window::shown_sessions(s).into_iter().filter(|id| session(s, id).is_some_and(nq::shown)).collect();
+    let shown: Vec<String> = super::follow::ids(s, super::follow::FACTS).into_iter().filter(|id| session(s, id).is_some_and(nq::shown)).collect();
     if s.hosts.client().is_some() {
         for id in shown.iter().filter(|id| !s.native_queue.queues.contains_key(id.as_str())).cloned().collect::<Vec<_>>() {
             load(s, &id);

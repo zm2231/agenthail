@@ -182,7 +182,7 @@ pub fn load(s: &mut App, id: &str) {
 }
 
 pub(crate) fn changed(s: &mut App, id: &str) {
-    if s.hosts.client().is_none() || !super::window::shown_sessions(s).iter().any(|x| x == id) {
+    if s.hosts.client().is_none() || !super::follow::has(s, id, super::follow::FACTS) {
         return;
     }
     s.menus.refreshed.insert(id.to_string(), Instant::now());
@@ -251,7 +251,7 @@ fn refresh_shown(s: &mut App) {
     if s.hosts.client().is_none() {
         return;
     }
-    let shown = super::window::shown_sessions(s);
+    let shown = super::follow::ids(s, super::follow::FACTS);
     s.menus.refreshed.retain(|id, _| shown.contains(id));
     for id in shown {
         refresh_one(s, &id);

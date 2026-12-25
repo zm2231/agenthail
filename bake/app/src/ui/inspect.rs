@@ -69,7 +69,7 @@ impl Inspect {
 }
 
 fn showing(s: &App, id: &str) -> bool {
-    super::window::showing(s, id).is_some()
+    super::follow::has(s, id, super::follow::FACTS)
 }
 
 fn spawn(s: &App, job: impl FnOnce(&feed::catalog::Client) -> Done + Send + 'static) -> bool {

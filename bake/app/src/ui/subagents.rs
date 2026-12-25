@@ -75,7 +75,7 @@ fn lineage(s: &App, id: &str) -> Vec<String> {
 }
 
 fn held(s: &App) -> HashSet<String> {
-    super::window::shown(s).into_iter().flat_map(|(_, id)| lineage(s, &id)).collect()
+    super::follow::ids(s, super::follow::FACTS).into_iter().flat_map(|id| lineage(s, &id)).collect()
 }
 
 #[cfg(test)]
@@ -126,7 +126,7 @@ pub(crate) fn load(s: &mut App, id: &str) {
 }
 
 pub(crate) fn refresh(s: &mut App, id: &str) -> bool {
-    if s.hosts.client().is_none() || s.selected().is_none() {
+    if s.hosts.client().is_none() || (s.selected().is_none() && !super::follow::has(s, id, super::follow::FACTS)) {
         return false;
     }
     let line = lineage(s, id);

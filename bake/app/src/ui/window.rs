@@ -261,6 +261,11 @@ pub fn held_anywhere(s: &App) -> Vec<String> {
             out.push(id.to_string());
         }
     }
+    for id in super::follow::ids(s, super::follow::FACTS) {
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
     out
 }
 
@@ -708,6 +713,11 @@ pub fn shown_sessions(s: &App) -> Vec<String> {
 pub fn read_sessions(s: &App, drawn: bool) -> Vec<String> {
     let panes = on_screen(s).flat_map(|(_, panes)| panes.iter().filter(move |p| !drawn || crate::shell::splits::drawn(panes).any(|d| d.id == p.id)));
     panes.filter_map(|p| crate::kinds::drawn(&p.nav)).filter_map(|at| crate::kinds::of(at).reads(s, at)).collect()
+}
+
+/// The pages in view, in any window.
+pub fn drawn_pages(s: &App) -> impl Iterator<Item = (Id, &Route)> {
+    on_screen(s).flat_map(|(w, panes)| crate::shell::splits::drawn(panes).filter_map(move |p| Some((w, crate::kinds::drawn(&p.nav)?))))
 }
 
 /// Whether this one pane still shows `session`.

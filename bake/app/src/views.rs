@@ -288,7 +288,7 @@ fn decision_views(s: &App) -> (Lists, Lists) {
     if let Some(d) = s.ov.inbox.open.as_deref().and_then(|id| inbox.iter().find(|d| d.id() == id)) {
         shown.extend(crate::ui::answers::open_of(s, d));
     }
-    for (_, id) in crate::ui::window::shown(s) {
+    for (_, id) in crate::ui::follow::chats(s, crate::ui::follow::QUESTIONS) {
         if let Some(x) = crate::session(s, &id) {
             shown.extend(crate::ui::waiting::open_request(s, x));
         }

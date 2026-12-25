@@ -147,7 +147,7 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
 }
 
 pub fn load(s: &mut App, id: &str) {
-    let keep: Vec<String> = super::window::shown(s).into_iter().map(|(_, x)| x).chain(std::iter::once(id.to_string())).collect();
+    let keep: Vec<String> = super::follow::ids(s, super::follow::FACTS).into_iter().chain(std::iter::once(id.to_string())).collect();
     s.roles.shown.retain(|k, _| keep.contains(k));
     s.roles.newest.retain(|k, _| keep.contains(k));
     s.roles.failed.retain(|k, _| keep.contains(k) && k != id);
@@ -215,7 +215,7 @@ pub fn drain(s: &mut App) -> bool {
             }
         }
     }
-    let shown = super::window::shown_sessions(s);
+    let shown = super::follow::ids(s, super::follow::FACTS);
     let due: Vec<String> = s.roles.failed.iter().filter(|(id, at)| shown.contains(id) && agenthail_ui::wake::due_after(**at, RETRY)).map(|(id, _)| id.clone()).collect();
     for id in due {
         s.roles.failed.remove(&id);

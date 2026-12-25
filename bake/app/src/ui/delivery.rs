@@ -58,8 +58,8 @@ impl Default for Delivery {
 
 fn shown(s: &App) -> Vec<Session> {
     let mut out: Vec<Session> = Vec::new();
-    for (_, id) in super::window::shown(s) {
-        if super::window::showing(s, &id).is_some()
+    for id in super::follow::ids(s, super::follow::FACTS) {
+        if super::follow::has(s, &id, super::follow::FACTS)
             && !out.iter().any(|x| x.id == id)
             && let Some(x) = super::gone::shown(s, &id)
         {

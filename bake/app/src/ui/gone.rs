@@ -51,7 +51,7 @@ fn due(m: &Missing, clock: f64) -> bool {
 }
 
 pub fn watch(s: &mut App) -> bool {
-    let shown = super::window::shown_sessions(s);
+    let shown = super::follow::ids(s, super::follow::ANY);
     let before = s.missing.len();
     s.missing.retain(|id, _| shown.contains(id));
     s.last_rows.retain(|id, _| shown.contains(id));

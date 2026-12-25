@@ -191,6 +191,7 @@ pub struct App {
     pub delivery: ui::delivery::Delivery,
     pub readies: ui::ready::Readies,
     pub earlier: over::earlier::Earlier,
+    pub following: ui::follow::Following,
     pub worktrees: over::worktrees::Worktrees,
     pub new_session: Option<ui::new_session::Sheet>,
     bar: menubar::Bar,
@@ -418,6 +419,7 @@ fn empty(live: Overview, persist: bool) -> App {
         delivery: ui::delivery::Delivery::default(),
         readies: ui::ready::Readies::default(),
         earlier: over::earlier::Earlier::default(),
+        following: Default::default(),
         worktrees: over::worktrees::Worktrees::default(),
         new_session: None,
         bar: menubar::Bar::default(),
@@ -556,10 +558,15 @@ pub fn select(s: &mut App, id: &str) {
     switch_composer(s);
     s.chat_mut().composer.focused = ui::chat_pane::is_active(s) && !agenthail_ui::form::follows_width();
     load_pane(s, id);
+    fetch_requests(s, id);
+    read_facts(s, id);
+}
+
+/// Reads what's known of a chat besides its conversation and its questions.
+pub fn read_facts(s: &mut App, id: &str) {
     if let Some(work) = session(s, id).and_then(|x| x.primary_work(s.work_pick.get(id)).cloned()) {
         fetch_item(s, &work.key());
     }
-    fetch_requests(s, id);
     ui::session_menu::load(s, id);
     ui::queue::fetch(s, id);
     ui::subagents::load(s, id);
@@ -651,7 +658,12 @@ pub fn fetch_ledger(s: &mut App, project: &str) {
 
 fn selected_changed(s: &mut App, id: &str) -> bool {
     ui::gone::changed(s, id);
-    fetch_requests(s, id);
+    if ui::follow::has(s, id, ui::follow::QUESTIONS) {
+        fetch_requests(s, id);
+    }
+    if !ui::follow::has(s, id, ui::follow::FACTS) {
+        return false;
+    }
     if ui::queue::wants(s, id) {
         ui::queue::fetch(s, id);
     }
@@ -711,7 +723,7 @@ fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) -> bool {
         lead_requests_changed(s, Some(std::slice::from_ref(id)));
     }
     if let Some(id) = wants.session
-        && let Some((w, _)) = ui::window::shown(s).into_iter().find(|(_, x)| *x == id)
+        && let Some((w, _)) = ui::follow::chats(s, ui::follow::ANY).into_iter().find(|(_, x)| *x == id)
     {
         ui::window::within(s, w, |s| {
             moved |= selected_changed(s, &id);
@@ -729,6 +741,9 @@ fn lead_requests_changed(s: &mut App, touched: Option<&[String]>) {
 }
 
 fn selected_moved(s: &mut App, id: &str) {
+    if !ui::follow::has(s, id, ui::follow::FACTS) {
+        return;
+    }
     ui::role::refresh(s, id);
     ui::session_menu::agent_mode_changed(s, id);
 }
@@ -746,6 +761,7 @@ fn reopened(s: &mut App) {
     over::inbox::reopened(s);
     over::extensions::reopened(s);
     lead_requests_changed(s, None);
+    ui::follow::again(s);
     for (w, id) in ui::window::shown(s) {
         ui::window::within(s, w, |s| {
             selected_changed(s, &id);
@@ -859,7 +875,7 @@ fn fetch_item(s: &mut App, key: &WorkKey) {
 
 fn items_changed(s: &mut App, ledger: Option<&str>) -> bool {
     let before = s.items.clone();
-    let shown: Vec<WorkKey> = ui::window::shown(s).into_iter().filter_map(|(_, id)| session(s, &id).and_then(|x| x.primary_work(s.work_pick.get(&id))).map(|w| w.key())).collect();
+    let shown: Vec<WorkKey> = ui::follow::ids(s, ui::follow::FACTS).into_iter().filter_map(|id| session(s, &id).and_then(|x| x.primary_work(s.work_pick.get(&id))).map(|w| w.key())).collect();
     let kept = |k: &WorkKey| shown.contains(k) || ledger.is_some_and(|l| l != k.ledger);
     s.items.retain(|k, _| kept(k));
     s.item_reads.1.retain(|k, _| kept(k));
@@ -1761,6 +1777,7 @@ fn poll_all(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= over::worksearch::drain(s);
     changed |= notify::tick(s, tx);
     alerts::tick(s);
+    ui::follow::poll(s);
     changed |= ui::gone::watch(s);
     changed |= ui::limit::drain(s) | ui::accounts::drain(s) | ui::pr_link::drain(s) | ui::inspect::drain(s);
     changed |= ui::role::drain(s);
@@ -1770,7 +1787,7 @@ fn poll_all(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= ui::panel_views::pump(s);
     ui::panel::reveal(s, tx);
     changed |= ui::send_bar::expire_notes(s) | shell::swipe::settle(s);
-    let retries: Vec<_> = ui::window::shown(s).into_iter().filter(|(_, id)| ui::subagents::retry_due(s, id)).collect();
+    let retries: Vec<_> = ui::follow::chats(s, ui::follow::FACTS).into_iter().filter(|(_, id)| ui::subagents::retry_due(s, id)).collect();
     for (w, id) in retries {
         ui::window::within(s, w, |s| ui::subagents::retry(s, &id));
     }
