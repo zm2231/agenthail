@@ -41,6 +41,8 @@ pub struct Confirm {
 pub struct Menus {
     pub open: Option<Open>,
     pub chip: Option<(String, &'static str)>,
+    /// Where the menu that's open was pressed: this one, or a role's, a queued input's or a decision's.
+    pub at: super::spot::Spot,
     pub confirm: Option<Confirm>,
     pub renaming: Option<String>,
     pub rename_text: TextEdit,
@@ -71,7 +73,7 @@ impl Menus {
         let (tx, rx) = channel();
         Menus {
             open: None,
-            chip: None,
+            chip: None, at: super::spot::Spot::Panel,
             confirm: None,
             renaming: None,
             rename_text: TextEdit::new(""),
@@ -690,6 +692,13 @@ pub fn drain(s: &mut App) -> bool {
     }
     if let Some(at) = s.ov.live.next_expiry() {
         agenthail_ui::wake::by(at);
+    }
+    // A page's menu goes with the page.
+    if s.menus.at != super::spot::Spot::Panel && s.menus.at.chat(s).is_none() {
+        s.menus.at = super::spot::Spot::Panel;
+        changed |= s.menus.chip.take().is_some() | super::role::menu_open(s) | super::native_queue::menu_open(s) | s.ov.inbox.menu.take().is_some();
+        super::role::close_menu(s);
+        super::native_queue::close_menu(s);
     }
     if let Some((id, key)) = s.menus.chip.clone()
         && !chips_for(s, &id).iter().any(|c| c.key == key && c.changeable)

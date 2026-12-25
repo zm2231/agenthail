@@ -116,7 +116,7 @@ fn session_menu(s: &App, open: &Open, layer: &mut Vec<El>, k: &Kit) {
 
 fn chip_menu(s: &App, id: &str, key: &'static str, layer: &mut Vec<El>, k: &Kit) {
     let Some(chip) = chips_for(s, id).into_iter().find(|c| c.key == key) else { return };
-    let mut m = Menu::new(format!("chip-{key}")).open(true).min_width(200.0).placement(Placement::BottomStart).on_close(|s: &mut App| s.menus.chip = None).group_label(chip.name);
+    let mut m = Menu::new(s.menus.at.key(&format!("chip-{key}"))).open(true).min_width(200.0).placement(Placement::BottomStart).on_close(|s: &mut App| s.menus.chip = None).group_label(chip.name);
     for choice in &chip.choices {
         let (id, chip_, choice_) = (id.to_string(), chip.clone(), choice.clone());
         m = m.item(MenuItem::new(choice.label.clone()).checked(choice.id == chip.value).on_select(move |s: &mut App| choose(s, &id, &chip_, &choice_)));

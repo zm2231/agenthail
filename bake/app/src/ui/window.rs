@@ -24,6 +24,7 @@ pub struct Local {
     wake: agenthail_ui::wake::Wake,
     menu: Option<super::session_menu::Open>,
     chip: Option<(String, &'static str)>,
+    menu_at: super::spot::Spot,
     confirm: Option<super::session_menu::Confirm>,
     renaming: Option<String>,
     rename_text: TextEdit,
@@ -47,6 +48,7 @@ impl Local {
             wake: agenthail_ui::wake::Wake::default(),
             menu: None,
             chip: None,
+            menu_at: super::spot::Spot::Panel,
             confirm: None,
             renaming: None,
             rename_text: TextEdit::new(""),
@@ -182,6 +184,7 @@ fn swap_in(s: &mut App, l: &mut Local) {
     swap(&mut s.wake, &mut l.wake);
     swap(&mut s.menus.open, &mut l.menu);
     swap(&mut s.menus.chip, &mut l.chip);
+    swap(&mut s.menus.at, &mut l.menu_at);
     swap(&mut s.menus.confirm, &mut l.confirm);
     swap(&mut s.menus.renaming, &mut l.renaming);
     swap(&mut s.menus.rename_text, &mut l.rename_text);

@@ -713,6 +713,7 @@ fn pick_model(s: &mut App, id: &str, query: &str) {
         (Some(_), true) => {
             s.menus.open = None;
             super::panel::select(s, super::panel::OVERVIEW);
+            s.menus.at = super::spot::Spot::Panel;
             s.menus.chip = Some((id.to_string(), "model"));
         }
         (Some(chip), false) => {

@@ -6,6 +6,7 @@ use feed::catalog::OpenRequest;
 use feed::decisions::Decision;
 use feed::review::Verdict;
 
+use crate::ui::spot::Spot;
 use crate::App;
 use agenthail_ui::theme::{BODY, META, READ, TITLE};
 use crate::over::{WorkKey, World, inbox, need_acts};
@@ -118,14 +119,15 @@ fn head(s: &App, d: &Decision, id: &str, switcher: Option<El>, k: &Kit) -> El {
         let part = text(format!("· {part}")).font(k.text(META)).color(agenthail_ui::theme::ink3());
         facts = facts.child(if whole { part } else { part.truncate().shrink().min_w(0.0) });
     }
-    let menu_key = menu_key(id);
+    let at = Spot::drawn(s);
+    let menu_key = at.key(&menu_key(id));
     let more = IconButton::new(&agenthail_ui::icons::MORE)
         .variant(IconButtonVariant::Ghost)
         .control_size(ControlSize::Small)
         .label("Decision actions")
         .on_press({
             let id = id.to_string();
-            move |s: &mut App| s.ov.inbox.menu = if s.ov.inbox.menu.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) }
+            move |s: &mut App| s.ov.inbox.menu = if std::mem::replace(&mut s.menus.at, at) == at && s.ov.inbox.menu.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) }
         })
         .build(k)
         .key(format!("{menu_key}-trigger"));
@@ -284,7 +286,7 @@ pub fn forget_gone_menu(s: &mut App) -> bool {
 pub fn menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let Some(id) = s.ov.inbox.menu.as_deref() else { return };
     let Some(d) = listed(s, id) else { return };
-    let mut m = Menu::new(menu_key(id)).title("Decision").open(true).min_width(200.0).on_close(|s: &mut App| s.ov.inbox.menu = None);
+    let mut m = Menu::new(s.menus.at.key(&menu_key(id))).title("Decision").open(true).min_width(200.0).on_close(|s: &mut App| s.ov.inbox.menu = None);
     if !d.session_id.is_empty() {
         let session = d.session_id.clone();
         m = m.item(MenuItem::new("Open chat").key("decision-open-session").on_select(move |s: &mut App| {

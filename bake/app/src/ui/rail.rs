@@ -3,6 +3,7 @@ use feed::derive::PHASES;
 use rune_kit::Kit;
 use super::*;
 use super::chat_look as look;
+use super::spot::Spot;
 
 pub(crate) fn rail_section(title: &str, body: El, k: &Kit) -> El {
     rail_section_with(title, Vec::new(), body, k)
@@ -162,6 +163,7 @@ fn session_facts(s: &App, x: &Session, k: &Kit) -> El {
         let role = if super::role::writing(s, &x.id) { "Changing…".to_string() } else { role.to_string() };
         facts.insert(0, ("Role", role, source));
     }
+    let at = Spot::drawn(s);
     let rows = col().w_full().gap(space::S4).children(super::chips::rows(s, x, k)).children(facts.into_iter().map(|(name, v, why)| {
         let picks = name == "Role";
         let fact = row()
@@ -178,15 +180,16 @@ fn session_facts(s: &App, x: &Session, k: &Kit) -> El {
             return fact;
         }
         let id = x.id.clone();
-        let fact = fact.key(format!("{}-trigger", super::role::MENU)).px(space::S8).mx(-space::S8).radius(radius::CONTROL).role("button").label("Change role");
-        if super::role::busy(s) { fact.opacity(0.6) } else { fact.hover(agenthail_ui::theme::hover()).on_press(move |s: &mut App| super::role::open_menu(s, &id)) }
+        let fact = fact.key(format!("{}-trigger", at.key(super::role::MENU))).px(space::S8).mx(-space::S8).radius(radius::CONTROL).role("button").label("Change role");
+        if super::role::busy(s) { fact.opacity(0.6) } else { fact.hover(agenthail_ui::theme::hover()).on_press(move |s: &mut App| super::role::open_menu_at(s, at, &id)) }
     }));
     rail_section("Chat", rows, k)
 }
 
 pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
     let led = super::ready::led_by(s, &x.id).and_then(|p| super::ready::link(s, &p.key, k)).map(|link| row().w_full().pt(space::S16).gap(space::S8).items_center().child(look::lead_pill(k)).child(spacer()).child(link));
-    let mut parts = vec![crate::shell::beside::head("rail", 0.0, col().w_full().children(led).child(session_facts(s, x, k)))];
+    let list = Spot::drawn(s).key("rail");
+    let mut parts = vec![crate::shell::beside::head(&list, 0.0, col().w_full().children(led).child(session_facts(s, x, k)))];
     parts.extend(super::lead_rail::sections(s, x, k));
     if let Some(work) = x.primary_work(s.work_pick.get(&x.id)) {
         let yours = x.state(s.ov.d.shown) == State::NeedsYou;
@@ -223,5 +226,5 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
     parts.extend(super::subagents::section(s, x, k));
     parts.extend(super::inspect::below(s, x, k));
     parts.extend(super::delivery::section(s, x, k));
-    crate::shell::beside::scrolls_headed("rail", col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(col().w_full().px(space::S16).pb(space::S24).children(parts))
+    crate::shell::beside::scrolls_headed(&list, col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(col().w_full().px(space::S16).pb(space::S24).children(parts))
 }

@@ -17,6 +17,19 @@ impl Spot {
         Spot::Page(s.chat().id, nav.ids()[nav.active()])
     }
 
+    /// Where what this pane draws of a chat is: its page, or the panel when it shows the chat itself.
+    pub fn drawn(s: &App) -> Spot {
+        if s.route().is_some_and(|at| at.chat().is_some() && at.session_id().is_none()) { Spot::here(s) } else { Spot::Panel }
+    }
+
+    /// The chat it shows, while it's in view.
+    pub fn chat(self, s: &App) -> Option<&str> {
+        let Spot::Page(pane, tab) = self else { return s.selected() };
+        let pane = crate::shell::splits::drawn(&s.chats).find(|p| p.id == pane)?;
+        let nav = &pane.nav;
+        nav.route().filter(|_| nav.ids()[nav.active()] == tab)?.chat().map(|id| feed::composer::current(&s.rekeyed, id))
+    }
+
     /// A name for one of its elements, as it may be drawn in several places at once.
     pub fn key(self, name: &str) -> String {
         match self {

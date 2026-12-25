@@ -209,12 +209,26 @@ pub fn drain(s: &mut App) -> bool {
     changed
 }
 
+pub fn menu_open(s: &App) -> bool {
+    s.native_queue.menu.is_some()
+}
+
+pub fn close_menu(s: &mut App) {
+    s.native_queue.menu = None;
+}
+
+#[cfg(test)]
 pub fn open_row_menu(s: &mut App, session: &str, item: &str) {
+    open_row_menu_at(s, super::spot::Spot::Panel, session, item);
+}
+
+fn open_row_menu_at(s: &mut App, at: super::spot::Spot, session: &str, item: &str) {
     if !super::window::may_open(s, super::window::Kind::Queue) {
         return;
     }
     let open = (session.to_string(), item.to_string());
-    s.native_queue.menu = if s.native_queue.menu.as_ref() == Some(&open) { None } else { Some(open) };
+    let here = std::mem::replace(&mut s.menus.at, at) == at;
+    s.native_queue.menu = if here && s.native_queue.menu.as_ref() == Some(&open) { None } else { Some(open) };
 }
 
 fn open_editor(s: &mut App, id: &str, item: Option<String>, original: String) {

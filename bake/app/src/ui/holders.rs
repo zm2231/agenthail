@@ -1,3 +1,4 @@
+use super::spot::Spot;
 use feed::catalog::Session;
 use feed::holders::{self, pins};
 use rune::{El, icon, text};
@@ -21,19 +22,20 @@ pub fn row(s: &App, x: &Session, k: &Kit) -> Option<El> {
     let open = s.chat().holder_menu.as_deref() == Some(x.id.as_str());
     let value = rune::row().gap(5.0).items_center().child(icon(&icons::TERMINAL, k.text_size(12.0)).color(agenthail_ui::theme::ink3())).child(text(words).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink()));
     let fact = super::chips::fact("Terminal", value, k).help(holders::summary(shared));
-    Some(super::chips::pickable(fact, "holder-picker-trigger".into(), said, k).on_press(super::chat_pane::act(s.chat().id, move |s, _| s.chat_mut().holder_menu = if open { None } else { Some(id.clone()) })))
+    Some(super::chips::pickable(fact, format!("{}-trigger", Spot::drawn(s).key("holder-picker")), said, k).on_press(super::chat_pane::act(s.chat().id, move |s, _| s.chat_mut().holder_menu = if open { None } else { Some(id.clone()) })))
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let pane = s.chat().id;
-    let Some(x) = s.chat().holder_menu.as_deref().and_then(|id| crate::session(s, id)) else { return };
+    let here = Spot::drawn(s).chat(s);
+    let Some(x) = s.chat().holder_menu.as_deref().filter(|id| here == Some(*id)).and_then(|id| crate::session(s, id)) else { return };
     let shared = x.shared_holders();
     if shared.is_empty() {
         return;
     }
     let picked = pins().picked(x).map(|h| h.pid);
     let id = x.id.clone();
-    let mut m = Menu::new("holder-picker").open(true).min_width(220.0).placement(Placement::BottomStart).on_close(move |s: &mut App| {
+    let mut m = Menu::new(Spot::drawn(s).key("holder-picker")).open(true).min_width(220.0).placement(Placement::BottomStart).on_close(move |s: &mut App| {
         within(s, pane, |s| s.chat_mut().holder_menu = None);
     }).group_label("Terminal");
     let none = id.clone();
