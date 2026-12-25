@@ -980,3 +980,42 @@ fn a_press_or_a_scroll_stays_with_the_plugin_it_was_meant_for() {
     run(&mut rt, "plugin.second.down");
     assert!(top(&rt) < was - 500.0, "and it scrolls its own page");
 }
+
+#[test]
+fn a_plugin_turned_off_goes_with_its_files_kept_and_comes_back() {
+    if !isolated("plugins::a_plugin_turned_off_goes_with_its_files_kept_and_comes_back") {
+        return;
+    }
+    let folder = crate::plugins::dir().unwrap();
+    write(&folder, "my-home", json!({ "title": "My home", "replaces": "home", "can": ["send"], "commands": [{ "name": "a", "title": "A" }] }), UI);
+    let dir = Dir::new("plugin-off");
+    let mut rt = runtime(app(sessions(&["a", "b", "c"]), &dir), (1440.0, 900.0));
+    let at = folder.clone();
+    rt.update(move |s, _| {
+        crate::plugins::start(s, at);
+        crate::over::nav::go(s, Route::home());
+    });
+    until(&mut rt, "it draws Home", |rt| says(rt, "3 chats, 0 waiting"));
+    let mut settings = super::text_scale::settings_on(crate::settings::GENERAL_TAB);
+    let words = |rt: &Runtime<crate::settings::Prefs>| rt.elements().into_iter().filter(|e| !e.exiting).filter_map(|e| e.text).collect::<Vec<_>>();
+    assert!(words(&settings).iter().any(|t| t == "My home") && words(&settings).iter().any(|t| t == "Draws home instead of the app, adds a command, can send messages when you tell it to."), "{:?}", words(&settings));
+    let flip = |settings: &mut Runtime<crate::settings::Prefs>| {
+        settings.update(|_, tx| tx.scroll_into_view("settings-plugin-my-home"));
+        settings.settle_all();
+        settings.frame(DT);
+        let (x, y) = settings.find("settings-plugin-my-home").expect("its switch");
+        settings.pointer_down(x, y);
+        settings.pointer_up(x, y);
+        settings.frame(DT);
+    };
+    flip(&mut settings);
+    until(&mut rt, "the app's Home is back", |rt| rt.presented("home-page").is_some());
+    assert!(crate::commands::command("plugin.my-home.a").is_none() && folder.join("my-home/ui.tsx").exists());
+    flip(&mut settings);
+    until(&mut rt, "and the plugin's again", |rt| says(rt, "3 chats, 0 waiting"));
+    std::fs::write(folder.join("off.json"), "not json").unwrap();
+    until(&mut rt, "with a file nobody can read, none is on", |rt| rt.presented("home-page").is_some());
+    assert!(!crate::plugins::installed(&folder)[0].on);
+    crate::plugins::turn(&folder, "my-home", true).unwrap();
+    until(&mut rt, "until one is turned on", |rt| says(rt, "3 chats, 0 waiting"));
+}

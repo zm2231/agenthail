@@ -4,6 +4,8 @@
 //! each go, and one that takes too long is stopped until its files change.
 mod files;
 
+pub use files::{Installed, installed, turn};
+
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::hash::{Hash, Hasher};

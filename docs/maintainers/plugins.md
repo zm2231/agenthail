@@ -14,6 +14,9 @@ Saving a file loads the plugin again within a second or so. A version that doesn
 and says why. To keep something across versions, export `saveHotState()` and `loadHotState(state)`; one that throws from either
 isn't taken in.
 
+Settings, under General, lists plugins with what each does and may do, and turns them on and off. `off.json` beside the
+folders keeps which are off.
+
 `replaces` names a built-in page: `home`, `chats` or `apps`. The app draws its own again when the plugin goes, breaks, or
 returns `null`, and always on a phone or tablet, where a
 plugin's page doesn't make room for the keyboard yet. The command's keys are used only while nothing else has them.

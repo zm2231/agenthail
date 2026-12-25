@@ -1,5 +1,5 @@
 //! Reads and builds plugins away from the window, and says what changed.
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Receiver;
 use std::sync::{Arc, Weak};
@@ -45,7 +45,8 @@ pub fn watch(dir: PathBuf) -> (Receiver<News>, Arc<()>) {
 fn follow(dir: &Path, tx: &Sender<News>, still: &Weak<()>) {
     let mut seen: BTreeMap<String, Result<Print, String>> = BTreeMap::new();
     while still.strong_count() > 0 {
-        let names = folders(dir);
+        let off = off(dir);
+        let names: Vec<String> = folders(dir).into_iter().filter(|name| off.as_ref().is_some_and(|off| !off.contains(name))).collect();
         let gone: Vec<String> = seen.keys().filter(|name| !names.contains(name)).cloned().collect();
         let mut news: Vec<News> = Vec::new();
         for name in gone {
@@ -69,6 +70,71 @@ fn follow(dir: &Path, tx: &Sender<News>, still: &Weak<()>) {
         }
         std::thread::sleep(LOOK_EVERY);
     }
+}
+
+/// The names of the plugins that are off, kept beside their folders.
+const OFF: &str = "off.json";
+
+/// Nothing if the file is there but can't be read, so nobody takes a plugin for on.
+fn off(dir: &Path) -> Option<BTreeSet<String>> {
+    match std::fs::read(dir.join(OFF)) {
+        Ok(kept) => serde_json::from_slice(&kept).ok(),
+        Err(error) => (error.kind() == std::io::ErrorKind::NotFound).then(BTreeSet::new),
+    }
+}
+
+/// A plugin as Settings lists it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Installed {
+    pub name: String,
+    pub title: String,
+    pub on: bool,
+    manifest: Result<Manifest, String>,
+}
+
+impl Installed {
+    /// What it adds and may do.
+    pub fn about(&self) -> String {
+        let Ok(m) = &self.manifest else { return "Its plugin.json can't be read.".into() };
+        let mut does: Vec<String> = Vec::new();
+        if m.page {
+            does.push("adds a page".into());
+        }
+        if let Some(page) = &m.replaces {
+            does.push(format!("draws {page} instead of the app"));
+        }
+        if !m.commands.is_empty() {
+            does.push(format!("adds {}", if m.commands.len() == 1 { "a command".into() } else { format!("{} commands", m.commands.len()) }));
+        }
+        if m.can.contains(&super::Can::Send) {
+            does.push("can send messages when you tell it to".into());
+        }
+        let said = does.join(", ");
+        let mut letters = said.chars();
+        letters.next().map(|first| first.to_uppercase().collect::<String>() + letters.as_str() + ".").unwrap_or_default()
+    }
+}
+
+pub fn installed(dir: &Path) -> Vec<Installed> {
+    let off = off(dir);
+    let read = |name: &String| std::fs::read_to_string(dir.join(name).join("plugin.json")).map_err(|e| e.to_string()).and_then(|text| serde_json::from_str::<Manifest>(&text).map_err(|e| e.to_string()));
+    folders(dir)
+        .into_iter()
+        .map(|name| {
+            let manifest = read(&name);
+            let title = manifest.as_ref().map_or_else(|_| name.clone(), |m| m.title.clone());
+            Installed { title, on: off.as_ref().is_some_and(|off| !off.contains(&name)), name, manifest }
+        })
+        .collect()
+}
+
+/// Turns a plugin on or off.
+pub fn turn(dir: &Path, name: &str, on: bool) -> Result<(), String> {
+    let mut names = off(dir).unwrap_or_else(|| folders(dir).into_iter().collect());
+    if on { names.remove(name) } else { names.insert(name.to_string()) };
+    let staged = dir.join(format!("{OFF}.new"));
+    let kept = serde_json::to_vec(&names).map_err(|e| e.to_string())?;
+    std::fs::write(&staged, kept).and_then(|()| std::fs::rename(&staged, dir.join(OFF))).map_err(|e| e.to_string())
 }
 
 fn folders(dir: &Path) -> Vec<String> {
