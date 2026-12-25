@@ -169,6 +169,8 @@ struct Room {
     /// The page's `<select>`s as it last drew them, by name, and the one that's open.
     selects: RefCell<HashMap<String, choices::Choices>>,
     open: RefCell<Option<String>>,
+    /// Whether the page is in place of the app's now. The app draws its own when the plugin can't, or draws nothing.
+    stands_in: Cell<bool>,
     /// The pane's list of chats, while the page is in place of the one that shows it.
     list: RefCell<Option<Rc<chats::List>>>,
 }
@@ -1340,7 +1342,11 @@ pub fn call(s: &mut App, plugin: &str, function: &str) -> bool {
     let Some(plugin) = get(s, plugin).filter(|p| !p.stopped()) else { return false };
     plugin.refresh(s);
     let room = plugin.shared.rooms.borrow_mut().entry(pane).or_default().clone();
-    plugin.list_chats(s, pane, &room);
+    if room.stands_in.get() {
+        plugin.list_chats(s, pane, &room);
+    } else {
+        room.list.take();
+    }
     let found = plugin.script.module().and_then(|module| {
         plugin.script.with_ctx(|ctx| {
             let f = module.get(ctx, function).filter(|f| ctx.is_fn(*f))?;
@@ -1380,7 +1386,9 @@ pub fn instead(s: &App, cx: &mut Cx<App>, at: &Route, d: &mut Drawing) -> Option
         return None;
     }
     let plugin = replacing(s, at)?;
-    let page = plugin.page(s, cx, s.chat().id, d.chrome).ok()??;
+    let page = plugin.page(s, cx, s.chat().id, d.chrome);
+    plugin.shared.rooms.borrow_mut().entry(s.chat().id).or_default().stands_in.set(matches!(page, Ok(Some(_))));
+    let page = page.ok()??;
     choices::popup(s, plugin, d.layer);
     Some(framed(s, cx, plugin, page, d.chrome, Some(at)))
 }

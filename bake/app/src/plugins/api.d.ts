@@ -117,9 +117,9 @@ declare module "@agenthail/api" {
         list(): ChatList;
         /** Changes what's shown. What's left out stays as it is, and null is any. */
         narrow(change: Partial<ChatQuery>): void;
-        /** Shows all of a project's chats, by its group's key, or only the first few. */
+        /** Shows all of a project's chats, by its group's key, or only the first few. After `narrow`, that's in the new list. */
         unfold(project: string, all: boolean): void;
-        /** Reads the next page, or tries again. */
+        /** Reads the next page, or tries again. "more" can't go with `narrow` in the same press. */
         load(what: "more" | "again"): void;
     };
 

@@ -1339,6 +1339,24 @@ fn an_edit_taken_back_is_noted_as_it_happens_and_no_longer_than_needed() {
         assert_eq!(paths(&rt), want, "unseen {unseen}");
     }
 
+    // A chat branched from it has calls by the same ids, and says nothing of what was taken back here.
+    let dir = Dir::new("split-changes-branch");
+    let mut rt = opened(&dir);
+    edits(&mut rt, "c", &["old.rs", "withdrawn.rs"]);
+    link(&mut rt, "changes/c");
+    rt.update(|s, _| crate::over::nav::send(s, agenthail_ui::nav::Event::NewTab(Route::home())));
+    settle(&mut rt);
+    news(&mut rt, vec![vec![feed::wire::Event::Remove("c-withdrawn.rs".into())]]);
+    rt.update(|s, _| {
+        crate::load_pane(s, "d");
+        let batch = feed::source::Batch { seq: 1, events: vec![feed::wire::Event::Upsert(edit("c-withdrawn.rs", "withdrawn.rs"))] };
+        s.panes.get_mut("d").unwrap().waiting.push(feed::source::Message::Batch(batch));
+    });
+    settle(&mut rt);
+    rt.update(|s, _| drop(s.panes.remove("c")));
+    link(&mut rt, "changes/c");
+    assert_eq!(paths(&rt), ["old.rs"]);
+
     let dir = Dir::new("split-changes-bound");
     let mut rt = opened(&dir);
     edits(&mut rt, "c", &["kept.rs"]);

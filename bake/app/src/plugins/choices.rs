@@ -2,6 +2,7 @@
 use std::rc::Weak;
 
 use agenthail_ui::menu::Select;
+use agenthail_ui::nav::Route;
 use agenthail_ui::theme;
 use rune::{El, Tx};
 use rune_kit::{Kit, SegmentedControl};
@@ -17,12 +18,19 @@ const MOST_BESIDE: usize = 12;
 const LONGEST: usize = 200;
 const LONGEST_BESIDE: usize = 60;
 
-/// The `<select>` that's open: whose, in which pane, and its name.
-#[derive(Clone, Debug, PartialEq)]
+/// The `<select>` that's open: whose, in which pane, on which page there, and its name.
+#[derive(Clone, Debug)]
 pub struct Open {
     pub by: &'static str,
     pub pane: Id,
+    pub at: Option<Route>,
     pub name: String,
+}
+
+impl Open {
+    fn here(&self, s: &App) -> bool {
+        s.chats.get(self.pane).is_some_and(|pane| pane.nav.route() == self.at.as_ref())
+    }
 }
 
 #[derive(Clone)]
@@ -77,14 +85,18 @@ fn short(words: &str, longest: usize) -> String {
 
 impl Choices {
     fn control(&self, plugin: &'static str, pane: Id, open: bool) -> Select {
-        let (toggled, chosen) = (Open { by: plugin, pane, name: self.name.clone() }, self.choose.clone());
+        let (name, chosen) = (self.name.clone(), self.choose.clone());
         Select::known(format!("plugin-select-{}-{pane}", self.name), self.options.clone())
             .label(self.label.clone())
             .placeholder(&self.label)
             .current(self.value.as_deref())
             .disabled(self.options.is_empty())
             .open(open && !self.options.is_empty())
-            .on_toggle(move |s: &mut App| s.plugins.open = if s.plugins.open.as_ref() == Some(&toggled) { None } else { Some(toggled.clone()) })
+            .on_toggle(move |s: &mut App| {
+                let open = opened(s, plugin, pane).as_ref() == Some(&name);
+                let at = s.chats.get(pane).and_then(|pane| pane.nav.route().cloned());
+                s.plugins.open = (!open).then(|| Open { by: plugin, pane, at, name: name.clone() });
+            })
             .on_close(|s: &mut App| s.plugins.open = None)
             .on_choose(move |s: &mut App, value: &str, tx: &mut Tx| {
                 s.plugins.open = None;
@@ -142,7 +154,7 @@ fn wide(labels: &[&str], k: &Kit) -> f32 {
 
 /// The name of this plugin's select that's open in a pane.
 pub fn opened(s: &App, plugin: &str, pane: Id) -> Option<String> {
-    s.plugins.open.as_ref().filter(|open| open.by == plugin && open.pane == pane).map(|open| open.name.clone())
+    s.plugins.open.as_ref().filter(|open| open.by == plugin && open.pane == pane && open.here(s)).map(|open| open.name.clone())
 }
 
 /// The open select's options, over the window.
@@ -157,6 +169,9 @@ pub fn popup(s: &App, plugin: &Plugin, layer: &mut Vec<El>) {
 
 /// Whether what's open is still on a page that's drawn.
 fn stands(s: &App, open: &Open) -> bool {
+    if !open.here(s) {
+        return false;
+    }
     let drawn = s.chats.get(open.pane).and_then(|pane| crate::kinds::drawn(&pane.nav)).and_then(|at| drawing(s, at)).is_some_and(|p| p.name == open.by);
     let Some(plugin) = get(s, open.by).filter(|p| drawn && p.broke.borrow().is_none()) else { return false };
     let rooms = plugin.shared.rooms.borrow();

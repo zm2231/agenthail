@@ -293,7 +293,11 @@ impl LaidOut {
                     withdrawn.entry(id.to_string()).or_default().insert(item.clone());
                     self.takes.set(self.takes.get() + 1);
                 }
-                Event::Upsert(item) => withdrawn.values_mut().for_each(|items| _ = items.remove(&item.id)),
+                // Only here: a chat branched from another has calls by the same ids.
+                Event::Upsert(item) => {
+                    let of = withdrawn.iter_mut().filter(|(chat, _)| feed::composer::current(rekeyed, chat) == feed::composer::current(rekeyed, id));
+                    of.for_each(|(_, items)| _ = items.remove(&item.id));
+                }
                 _ => {}
             }
         }

@@ -18,6 +18,7 @@ use crate::ui::chat_pane::{self, Id};
 
 pub const ELSEWHERE: &str = "chats works only on a page that draws Chats instead of the app";
 const NOT_ON_CHATS: &str = "That works only on the Chats page.";
+const NOT_BOTH: &str = "It asked for more of a list and for another list at once.";
 const NOT_UNDERSTOOD: &str = "The plugin asked for chats in a way there isn't.";
 /// What a row counts for, besides the call that draws it.
 pub const ROW: usize = 4;
@@ -219,6 +220,12 @@ pub fn api(ctx: &mut Ctx, module: Val, shared: &Rc<Shared>) {
                 refuse(NOT_UNDERSTOOD);
                 JsError::type_error(why).to_val(ctx)
             })?;
+            // More of what: the list there is, or the one asked for that hasn't been read?
+            let with = |other: fn(&Ask) -> bool| asked.go.borrow().iter().flat_map(|go| &go.asked).any(|what| matches!(what, What::Chats(had) if other(had)));
+            if matches!(ask, Ask::More) && with(|had| matches!(had, Ask::Narrow(_))) || matches!(ask, Ask::Narrow(_)) && with(|had| matches!(had, Ask::More)) {
+                refuse(NOT_BOTH);
+                return Err(JsError::runtime("load(\"more\") and narrow can't go together: there's no more of a list that hasn't been read").to_val(ctx));
+            }
             asked.ask(What::Chats(ask)).map(|()| Val::UNDEFINED).map_err(|why| JsError::runtime(why).to_val(ctx))
         });
         ctx.obj_set_str(chats, name, ask);
@@ -272,6 +279,7 @@ fn load(given: &[Data]) -> Result<Ask, String> {
 pub fn answer(s: &mut App, from: Id, ask: Ask) {
     match ask {
         Ask::Narrow(change) => listing::change(s, from, |list: &mut State| {
+            list.opened.clear();
             if let Some(search) = change.search.filter(|x| *x != list.query.text) {
                 let focused = list.query.focused;
                 list.query = TextEdit::new(&search);
@@ -284,16 +292,26 @@ pub fn answer(s: &mut App, from: Id, ask: Ask) {
                 }
             }
         }),
-        Ask::Unfold { project, all } => listing::change(s, from, |list| {
-            if all { list.expanded.insert(project) } else { list.expanded.remove(&project) };
-        }),
+        Ask::Unfold { project, all } => {
+            // Of the list that's asked for, which may not be the one that's read.
+            let read = chat_pane::within(s, from, |s| listing::current(s)).unwrap_or(true);
+            listing::change(s, from, |list| {
+                for of in std::iter::once(&mut list.expanded).chain((!read).then_some(&mut list.opened)) {
+                    if all { of.insert(project.clone()) } else { of.remove(&project) };
+                }
+            });
+        }
         Ask::More | Ask::Again => {
             chat_pane::within(s, from, |s| {
                 // The page's own reads stop when it's turned from.
                 if !s.route().is_some_and(|at| at.is(CHATS)) {
                     return;
                 }
-                if matches!(ask, Ask::More) { listing::more(s) } else { listing::retry(s) }
+                match ask {
+                    Ask::More if listing::current(s) => listing::more(s),
+                    Ask::More => {}
+                    _ => listing::retry(s),
+                }
             });
         }
     }

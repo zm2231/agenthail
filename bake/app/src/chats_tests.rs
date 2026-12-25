@@ -736,3 +736,76 @@ fn two_panes_that_read_as_often_but_not_the_same_each_show_their_own() {
     let n = |name: &str| words.iter().filter(|w| w.as_str() == name).count();
     assert_eq!((n("Only in the first"), n("Only in the second")), (2, 5), "{words:?}");
 }
+
+#[test]
+fn one_press_narrows_and_opens_up_the_list_it_asks_for_and_a_page_that_breaks_has_no_say() {
+    if !isolated("chats::one_press_narrows_and_opens_up_the_list_it_asks_for_and_a_page_that_breaks_has_no_say") {
+        return;
+    }
+    let ui = r#"import { chats } from "@agenthail/api";
+    let broken = false;
+    const list = () => { try { return chats.list(); } catch { return null; } };
+    export function render() {
+        const here = list();
+        if (broken && here !== null) throw new Error("broken");
+        return <col gap={300}>
+            <select name="pick" label="Pick" options={[{ value: "a", label: here ? "Of the chats" : "Of the page" }]} onChoose={() => {}} />
+            <row key="both" h={30} onPress={() => { chats.narrow({ scope: "all" }); chats.unfold("p4", true); }}>Both</row>
+            <row key="mixed" h={30} onPress={() => { chats.narrow({ scope: "archived" }); try { chats.load("more"); } catch {} }}>Mixed</row>
+            {here ? here.groups.flatMap((g) => g.unfolded ? [<text key={g.key}>{`open ${g.key}`}</text>] : []) : null}
+        </col>;
+    }
+    export function archived() { chats.narrow({ scope: "archived" }); }
+    export function fail() { broken = true; }"#;
+    let dir = Dir::new("chats-together");
+    let plugins = std::path::PathBuf::from(dir.path()).join("plugins");
+    std::fs::create_dir_all(plugins.join("mine")).unwrap();
+    std::fs::write(plugins.join("mine/ui.tsx"), ui).unwrap();
+    std::fs::write(plugins.join("mine/plugin.json"), json!({"title": "Mine", "page": true, "replaces": "chats", "commands": [{"name": "archived", "title": "Archived"}, {"name": "fail", "title": "Fail"}]}).to_string()).unwrap();
+    let (mut rt, server) = opened(&dir, (1440.0, 900.0), false);
+    rt.update(move |s, _| crate::plugins::start(s, plugins));
+    let start = std::time::Instant::now();
+    while rt.state.plugins.plugins.is_empty() {
+        assert!(start.elapsed() < WAIT, "it loads");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        rt.frame(DT);
+    }
+    rest(&mut rt);
+    let tap = |rt: &mut Runtime<App>, key: &str| {
+        let at = rt.find(key).unwrap_or_else(|| panic!("{key}: {:?}", texts(rt)));
+        click(rt, at);
+    };
+    let says = |rt: &Runtime<App>, words: &str| texts(rt).iter().any(|t| t == words);
+    let asked = |server: &Server| server.asked.lock().unwrap().len();
+    tap(&mut rt, "both");
+    rest(&mut rt);
+    assert!(says(&rt, "open p4") && listing::request(&rt.state).scope == "all", "{:?}", texts(&rt));
+    let was = asked(&server);
+    tap(&mut rt, "mixed");
+    rest(&mut rt);
+    assert_eq!((asked(&server), listing::request(&rt.state).scope.as_str()), (was, "all"), "neither is done");
+    assert!(rt.state.ov.notice.take().is_some_and(|x| x.contains("another list at once")));
+
+    // A menu is its page's, whatever another page calls one.
+    tap(&mut rt, "plugin-select-pick-0-trigger");
+    assert!(says(&rt, "Of the chats"));
+    rt.update(|s, _| crate::over::nav::go(s, Route::at("plugin", vec!["mine".into()])));
+    rt.frame(DT);
+    assert!(rt.find("both").is_some() && !says(&rt, "Of the page"), "{:?}", texts(&rt));
+    frames(&mut rt);
+    assert_eq!(rt.state.plugins.open_for_test(), None);
+
+    rt.update(|s, _| crate::over::nav::go(s, Route::chats()));
+    rest(&mut rt);
+    let run = |rt: &mut Runtime<App>, id: &'static str| {
+        rt.update(move |s, tx| _ = crate::commands::run(s, id, tx));
+        rest(rt);
+    };
+    run(&mut rt, "plugin.mine.fail");
+    assert!(says(&rt, "All statuses"), "the app's own page is back");
+    rt.state.ov.notice = None;
+    let was = asked(&server);
+    run(&mut rt, "plugin.mine.archived");
+    assert_eq!((asked(&server), listing::request(&rt.state).scope.as_str()), (was, "all"), "it has no say over the app's page");
+    assert!(rt.state.ov.notice.is_some());
+}

@@ -52,6 +52,8 @@ pub struct State {
     stale: bool,
     visible: bool,
     seq: u64,
+    /// Projects opened up in a list that's been asked for but not read yet.
+    pub opened: HashSet<String>,
     /// Counts changes to what was read.
     pub changes: u64,
     tx: Sender<Reply>,
@@ -84,6 +86,7 @@ impl Default for State {
             stale: false,
             visible: false,
             seq: 0,
+            opened: HashSet::new(),
             changes: 0,
             tx,
             rx,
@@ -293,7 +296,7 @@ fn take(s: &mut App, read: Read, request: Request, got: Result<Got, String>) {
                 }
             }
             if read == Read::First {
-                st.expanded.clear();
+                st.expanded = std::mem::take(&mut st.opened);
             }
             if read != Read::More {
                 st.filled.clear();
