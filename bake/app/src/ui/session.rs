@@ -132,8 +132,8 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         (true, attention) => (Some(stuck(s, &x.id, attention.unwrap_or_else(|| text("")), k)), None),
         (false, attention) => (None, attention.map(|a| row().key("composer-attention").w_full().px(space::S12).pb(space::S8).child(a.truncate().shrink().min_w(0.0)))),
     };
-    let stuck = stuck.map(|el| super::answers::saying(s, &x.id, &said, false, el));
-    let line = line.map(|el| super::answers::saying(s, &x.id, &said, false, el));
+    let stuck = stuck.map(|el| super::answers::saying(s, &[&x.id], &said, false, el));
+    let line = line.map(|el| super::answers::saying(s, &[&x.id], &said, false, el));
     let input = super::composer_fit::finger_sized(input, k.text(BODY).line_px(), super::composer_fit::slot(k));
     let input = super::composer_fit::hinted(input, crate::shell::swipe::draft(s), placeholder(s, x), k.text(BODY), agenthail_ui::theme::ink3(), super::composer_fit::slot(k));
     let (edge, around) = if form::touch() { (space::S4, 0.0) } else { (space::S8, space::S2) };

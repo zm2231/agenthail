@@ -342,7 +342,7 @@ fn a_decision_menu_closes_when_its_decision_goes_and_keys_work_again() {
 
     open.lock().unwrap().clear();
     rt.update(|s, _| crate::over::inbox::refresh(s.hosts.client().unwrap(), &s.ov.inbox));
-    until(&mut rt, |s| s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.is_empty()));
+    until(&mut rt, |s| s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.iter().all(|d| crate::ui::answers::over(s, d))));
     drawn(&mut rt);
     assert_eq!(rt.state.ov.inbox.menu, None, "answered elsewhere, its menu closes");
     rt.key(rune::KeyEvent { key: rune::Key::Command('s'), mods: rune::Mods { cmd: true, shift: true, ..rune::Mods::default() } });

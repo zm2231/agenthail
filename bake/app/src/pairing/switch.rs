@@ -43,6 +43,8 @@ fn restart(s: &mut App, kept: Value, moved: Option<Move>) {
         (None, _) => key.to_string(),
     };
     next.picks = s.picks.drain().map(|(key, picks)| (named(&key), picks)).collect();
+    next.asks.quotes = s.asks.quotes.drain().map(|(key, quote)| (named(&key), quote)).collect();
+    next.asks.comment_views = s.asks.comment_views.drain().map(|(key, view)| (named(&key), feed::basis::ViewPin { session_id: named(&view.session_id), ..view })).collect();
     next.typed = crate::ui::secret::ordinary_typed(s).into_iter().map(|(key, text)| (named(&key), text)).collect();
     crate::shell::panes::carry(s, &mut next);
     let drawer = s.ov.drawer.open;

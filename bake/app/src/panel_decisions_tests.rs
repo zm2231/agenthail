@@ -257,9 +257,7 @@ fn a_permission_approval_stays_in_the_chat() {
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("quiet")));
     settle(&mut rt);
     let approval: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "perm-1", "kind": "approval", "tool": "Bash", "title": "Run git push", "actions": [{"id": "allow", "title": "Allow"}, {"id": "deny", "title": "Deny"}]})).unwrap();
-    rt.update(move |s, _| {
-        s.requests.insert("quiet".into(), vec![approval]);
-    });
+    send(&rt, Bg::Requests("quiet".into(), vec![approval], std::time::Instant::now() + std::time::Duration::from_secs(60)));
     settle(&mut rt);
     assert!(in_chat(&rt, "waiting-card"), "an approval holding the turn keeps its card in the chat");
     assert!(line(&rt).is_none(), "and is not a question line");

@@ -51,7 +51,7 @@ pub struct ReviewShown {
     approve: &'static str,
     ready: bool,
     old: bool,
-    note: Option<String>,
+    pub note: Option<String>,
 }
 
 impl ReviewShown {
@@ -175,7 +175,8 @@ pub(crate) fn brief_help(s: &App, project: &str) -> String {
 pub fn brief_note(s: &App, project: &str, k: &Kit) -> Option<El> {
     let shown = brief_shown(s, project);
     let (note, failed) = shown.notice?;
-    let said = text(note).font(k.text(META)).color(if failed { ui::needs_color(k) } else { base(k) }).wrap().shrink().min_w(0.0);
+    let said = text(note.clone()).font(k.text(META)).color(if failed { ui::needs_color(k) } else { base(k) }).wrap().shrink().min_w(0.0);
+    let said = crate::ui::answers::saying(s, &[&inbox::brief_line(project)], &note, true, said);
     let Some(lead) = shown.open else { return Some(said) };
     let open = Button::new("Open chat")
         .variant(ButtonVariant::Ghost)

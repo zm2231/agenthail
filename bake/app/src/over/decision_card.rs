@@ -161,7 +161,8 @@ fn review_body(s: &App, d: &Decision, tag: &str, k: &Kit) -> El {
         c = c.child(text(proof).font(k.text(META)).color(agenthail_ui::theme::ink2()));
     }
     let actions = row().w_full().flex_wrap().gap(8.0).items_center().justify_end();
-    c.child(crate::over::decisions::shown_review_buttons(&shown, ControlSize::Regular, tag, actions, k, approve, changes))
+    let buttons = crate::over::decisions::shown_review_buttons(&shown, ControlSize::Regular, tag, actions, k, approve, changes);
+    c.child(crate::ui::answers::saying(s, &[&d.id()], shown.note.as_deref().unwrap_or_default(), true, buttons))
 }
 
 fn turn_body(s: &App, d: &Decision, tag: &str, k: &Kit) -> El {
@@ -197,7 +198,7 @@ fn state_lines(s: &App, d: &Decision, k: &Kit) -> Vec<El> {
     if let Some(said) = said
         && let Some(line) = out.pop()
     {
-        out.push(crate::ui::answers::saying(s, &d.session_id, &said, true, line));
+        out.push(crate::ui::answers::saying(s, &[&d.id(), &d.session_id], &said, true, line));
     }
     out
 }
@@ -265,7 +266,7 @@ fn dismiss_label(d: &Decision, held: &std::collections::HashSet<String>) -> Stri
 }
 
 fn listed<'a>(s: &'a App, id: &str) -> Option<&'a Decision> {
-    s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|d| d.id() == id)
+    s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|d| d.id() == id && !crate::ui::answers::over(s, d))
 }
 
 pub fn menu_open(s: &App) -> bool {

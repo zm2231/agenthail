@@ -429,7 +429,8 @@ fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decis
         note
     };
     if let Some(n) = note {
-        r = r.child(text(n).font(k.text(META)).color(if missing { theme::ink2() } else { theme::you() }).wrap().shrink().min_w(0.0));
+        let line = text(n.clone()).font(k.text(META)).color(if missing { theme::ink2() } else { theme::you() }).wrap().shrink().min_w(0.0);
+        r = r.child(crate::ui::answers::saying_in_row(s, &[&d.id()], &n, line));
     }
     r
 }

@@ -159,7 +159,7 @@ pub struct App {
     pub items: HashMap<WorkKey, WorkItem>,
     pub item_reads: (u64, HashMap<WorkKey, u64>),
     pub requests: HashMap<String, Vec<OpenRequest>>,
-    pub answering: Option<String>,
+    pub answering: Option<ui::answers::Attempt>,
     pub settled: HashMap<String, Option<std::time::Instant>>,
     pub answer_status: HashMap<String, String>,
     pub status_line: HashMap<String, String>,
@@ -792,14 +792,15 @@ pub fn open_link(url: &str) {
 }
 
 pub fn answer_request(s: &mut App, session: &str, request: &str, response: feed::request::Response) {
-    settle_request(s, session, request, move |client, id, request| client.answer(id, request, &response));
+    let words = ui::answers::words_in(s, request, &response);
+    settle_request(s, session, request, words, move |client, id, request| client.answer(id, request, &response));
 }
 
 pub fn withdraw_request(s: &mut App, session: &str, request: &str) {
-    settle_request(s, session, request, |client, id, request| client.withdraw_request(id, request));
+    settle_request(s, session, request, Vec::new(), |client, id, request| client.withdraw_request(id, request));
 }
 
-fn settle_request(s: &mut App, session: &str, request: &str, run: impl FnOnce(&Client, &str, &str) -> Result<(), feed::catalog::RespondError> + Send + 'static) {
+fn settle_request(s: &mut App, session: &str, request: &str, words: Vec<ui::answers::Words>, run: impl FnOnce(&Client, &str, &str) -> Result<(), feed::catalog::RespondError> + Send + 'static) {
     let id = feed::composer::current(&s.rekeyed, session).to_string();
     let Some(client) = s.hosts.client().cloned() else {
         note(s, &id, "Fixture mode: not sent".into());
@@ -809,8 +810,7 @@ fn settle_request(s: &mut App, session: &str, request: &str, run: impl FnOnce(&C
         return;
     }
     let key = ui::answers::key(s, &id, request);
-    s.answering = Some(key.clone());
-    ui::answers::sent(s, &key);
+    s.answering = Some(ui::answers::Attempt { keys: vec![key.clone()], since: Some(ui::answers::now()), words, ..Default::default() });
     s.settled.insert(key, None);
     note(s, &id, "Answering…".into());
     let (out, request) = (s.outbox.clone(), request.to_string());

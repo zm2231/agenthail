@@ -102,8 +102,8 @@ pub struct State {
     rx: Receiver<Done>,
     pub inbox: Option<Inbox>,
     pub acting: HashSet<String>,
-    /// The requests each of those answers, dismisses or comments on, as `answers::key`.
-    pub going: HashMap<String, Vec<String>>,
+    /// What each of those is, where it's for a question or a review.
+    pub going: HashMap<String, answers::Attempt>,
     pub unconfirmed: HashSet<String>,
     unconfirmed_at: HashMap<String, Instant>,
     /// When to read again, to learn whether what isn't confirmed got there.
@@ -128,16 +128,13 @@ pub struct State {
     ask: Option<std::sync::mpsc::Sender<Ask>>,
     pub unreached: bool,
     pub open: Option<String>,
-    commenting: HashMap<String, Comment>,
     pub replies: HashMap<String, TextEdit>,
     pub replying: HashSet<String>,
     pub replied: HashMap<String, String>,
     reply_keys: HashMap<String, (String, String)>,
     pub reply_unknown: HashSet<String>,
-    answered: HashMap<String, String>,
     pub drawn: std::cell::RefCell<agenthail_ui::revisions::Revisions<Decision>>,
     pub reviewed: HashMap<WorkKey, Sent>,
-    covers: HashMap<String, Vec<(String, String)>>,
     moved: HashMap<String, (time::OffsetDateTime, String)>,
     words: HashMap<String, (Decision, String, String)>,
     refused: std::collections::VecDeque<(Decision, String, String)>,
@@ -150,7 +147,7 @@ pub struct State {
 impl Default for State {
     fn default() -> Self {
         let (tx, rx) = channel();
-        State { tx, rx, inbox: None, commenting: HashMap::new(), acting: HashSet::new(), going: HashMap::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), recheck: None, known: HashMap::new(), telling: Vec::new(), told: String::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, unreached: false, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), answered: HashMap::new(), drawn: Default::default(), reviewed: HashMap::new(), covers: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default(), menu: None, shown: Default::default(), settled_log: Default::default() }
+        State { tx, rx, inbox: None, acting: HashSet::new(), going: HashMap::new(), unconfirmed: HashSet::new(), unconfirmed_at: HashMap::new(), recheck: None, known: HashMap::new(), telling: Vec::new(), told: String::new(), notes: HashMap::new(), briefs: HashMap::new(), version: None, read_here: None, decided: HashMap::new(), permissions: HashMap::new(), review_old: HashMap::new(), note: None, daemon: None, fresh: Fresh::default(), reading: Reading::default(), rev: None, ask: None, unreached: false, open: None, replies: HashMap::new(), replying: HashSet::new(), replied: HashMap::new(), reply_keys: HashMap::new(), reply_unknown: HashSet::new(), drawn: Default::default(), reviewed: HashMap::new(), moved: HashMap::new(), words: HashMap::new(), refused: Default::default(), hurried: Hurried::default(), menu: None, shown: Default::default(), settled_log: Default::default() }
     }
 }
 
@@ -182,7 +179,7 @@ impl State {
         if let Some(inbox) = &mut self.inbox {
             inbox.decisions.iter_mut().chain(inbox.parts.iter_mut().flat_map(|p| &mut p.decisions)).for_each(|d| by_now(rekeyed, d));
         }
-        for key in self.going.values_mut().flatten() {
+        for key in self.going.values_mut().flat_map(|a| &mut a.keys) {
             *key = moved(key).unwrap_or_else(|| key.clone());
         }
         let held: Vec<(String, Instant)> = self.unconfirmed_at.iter().filter_map(|(hold, at)| Some((moved(hold)?, *at))).collect();
@@ -312,8 +309,8 @@ pub fn answered(s: &mut crate::App, session: &str) {
 
 #[cfg(test)]
 pub fn unsure_for_test(s: &mut crate::App, d: &Decision, request: &str) {
-    s.ov.inbox.answered.insert(d.id(), request.to_string());
     let error = RespondError { message: "the daemon restarted".into(), code: "submitted".into(), maybe_delivered: true, answered: false, reply: serde_json::Value::Null, status: 0 };
+    s.ov.inbox.going.insert(d.id(), answers::Attempt { keys: vec![answers::key(s, &d.session_id, request)], since: Some(answers::now()), answers: Some(request.to_string()), ..Default::default() });
     acted_for_test(s, d, "Answered", (&[], &[]), Err((error, request)));
 }
 
@@ -326,9 +323,21 @@ pub fn read_for_test(s: &mut crate::App, started: Instant, decisions: Vec<Decisi
 #[cfg(test)]
 pub fn acted_for_test(s: &mut crate::App, d: &Decision, outcome: &str, (done, gone): (&[String], &[String]), result: Result<(), (RespondError, &str)>) {
     let hold = |request: &str| request_hold(&d.session_id, request);
-    let sending = Sending { id: d.id(), to: d.session_id.clone(), outcome: outcome.into(), reviewed: false, host: d.host.clone(), shown: if outcome == COMMENTED { Vec::new() } else { d.seen() } };
+    let kept: HashSet<String> = d.requests.iter().filter(|r| !done.contains(&r.id) && !gone.contains(&r.id)).map(|r| hold(&r.id)).collect();
+    let shown = match outcome {
+        COMMENTED => Vec::new(),
+        "Answered" => d.seen(),
+        _ => d.seen_for(&kept),
+    };
+    let sending = Sending { id: d.id(), to: d.session_id.clone(), outcome: outcome.into(), reviewed: false, host: d.host.clone(), shown };
     let came = Came { done: done.iter().map(|r| hold(r)).collect(), gone: gone.iter().map(|r| hold(r)).collect() };
     let _ = s.ov.inbox.tx.send(Done::Acted(Box::new(sending), came, result.map(|()| None).map_err(|(e, request)| (e, hold(request)))));
+}
+
+#[cfg(test)]
+pub fn parked_for_test(s: &mut crate::App, d: &Decision, result: Result<(), RespondError>) {
+    let sending = Sending { id: d.id(), to: d.session_id.clone(), outcome: "Not now".into(), reviewed: false, host: d.host.clone(), shown: d.seen() };
+    let _ = s.ov.inbox.tx.send(Done::Acted(Box::new(sending), Came::default(), result.map(|()| None).map_err(|e| (e, d.hold_key()))));
 }
 
 #[cfg(test)]
@@ -345,7 +354,6 @@ pub fn rev_seen(s: &mut crate::App, rev: &str) {
 pub fn drain(s: &mut crate::App) -> bool {
     let changed = drain_done(s);
     if changed {
-        forget_drafts(s);
     }
     changed
 }
@@ -395,6 +403,11 @@ fn drain_done(s: &mut crate::App) -> bool {
                     Read::Part(p) => Some((p.host.clone(), p.read, Inbox { decisions: p.decisions.clone(), ..Default::default() })),
                     Read::Paired(_) => None,
                 };
+                let left_out = match &mut read {
+                    Read::Part(part) if part.read => still_offered(s, part, started),
+                    _ => Vec::new(),
+                };
+                let st = &mut s.ov.inbox;
                 let inbox = Inbox::merged(st.inbox.as_ref(), read, started);
                 let held = (st.words.len(), st.unconfirmed.len());
                 if let Some(ask) = &st.ask
@@ -437,6 +450,9 @@ fn drain_done(s: &mut crate::App) -> bool {
                     requests.retain(|r| !answers::closed(s, &chat, &r.id));
                     changed |= s.reopen_undelivered(&chat, &requests, started);
                 }
+                for chat in left_out {
+                    crate::fetch_requests(s, &chat);
+                }
                 if let Some(key) = was.filter(|_| shown_review(s).is_none()) {
                     crate::over::worksearch::read_back(s, &key);
                 }
@@ -460,8 +476,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 let unsure = result.as_ref().is_err_and(|(e, _)| e.maybe_delivered);
                 let mut decided: Vec<crate::over::Target> = Vec::new();
                 st.acting.remove(&id);
-                let going = st.going.remove(&id).unwrap_or_default();
-                let answered = st.answered.remove(&id);
+                let answers::Attempt { keys: going, since, words, answers: answered, covers: covered, .. } = st.going.remove(&id).unwrap_or_default();
                 let mut failed = None;
                 let refusal = result.as_ref().err().filter(|_| !unsure).map(|(e, _)| e.clone());
                 // The one it ended on. Those after it weren't tried.
@@ -474,6 +489,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                     Err((e, _)) if reviewed && review::needs_newer(&e) => {
                         st.review_old.insert(host, Instant::now());
                         st.notes.remove(&id);
+                        failed = Some(review::needs_newer_note());
                     }
                     Ok(read) => {
                         settled = true;
@@ -485,7 +501,6 @@ fn drain_done(s: &mut crate::App) -> bool {
                             st.reviewed.insert(key.clone(), Sent { outcome: outcome.clone(), submitted, project });
                             back = Some(key);
                         }
-                        let covered = st.covers.remove(&id).unwrap_or_default();
                         if let Some(inbox) = &st.inbox {
                             for d in inbox.decisions.iter().filter(|d| d.id() != id && covered.iter().any(|(c, since)| *c == d.id() && *since == d.since)) {
                                 let loaded = s.ov.d.work.get(&WorkKey::new(&d.ledger_key, &d.work_item));
@@ -506,7 +521,6 @@ fn drain_done(s: &mut crate::App) -> bool {
                         }
                     }
                     Err((e, _)) if reviewed && review::moved_on(&e) => {
-                        st.covers.remove(&id);
                         st.notes.remove(&id);
                         back = id.strip_prefix("review:").and_then(|r| r.rsplit_once(':')).map(|(ledger, item)| WorkKey::new(ledger, item));
                         let said = review::refusal(&e);
@@ -517,6 +531,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                             }
                             None => said,
                         };
+                        failed = Some(said.clone());
                         st.moved.insert(id, (time::OffsetDateTime::now_utc(), said));
                     }
                     Err((e, hold)) if e.maybe_delivered => {
@@ -530,7 +545,6 @@ fn drain_done(s: &mut crate::App) -> bool {
                         failed = Some(said);
                     }
                     Err((e, hold)) => {
-                        st.covers.remove(&id);
                         let why = if reviewed { review::refusal(&e) } else { e.message };
                         let said = format!("Not sent: {why}");
                         st.notes.insert(id, (hold, said.clone()));
@@ -545,21 +559,30 @@ fn drain_done(s: &mut crate::App) -> bool {
                 }
                 for (chat, request) in closed.iter().filter(|hold| !retired && is_request_hold(hold)).filter_map(|hold| hold.split_once('|')) {
                     let key = answers::key(s, chat, request);
-                    answers::shut(s, &key);
+                    answers::told(s, &key, false);
                 }
                 if partly {
                     settle_part(s, &acted_id, &done);
                 }
-                let untried = going.iter().filter(|key| failed.is_some() && !ended.contains(key));
-                untried.chain(ended.iter().filter(|_| outcome == COMMENTED && refusal.is_none())).for_each(|key| answers::says_nothing(s, key));
+                // Words go with what was taken, or may have been.
+                let went = |w: &&answers::Words| {
+                    let of = |keys: &[String]| keys.iter().any(|key| key.split_once('|').map(|(_, r)| r) == w.key.split_once('|').map(|(r, _)| r));
+                    settled || unsure && of(&ended) || of(&done)
+                };
+                let went: Vec<answers::Words> = words.iter().filter(went).cloned().collect();
+                answers::took(s, &went);
                 if let Some(said) = failed {
-                    if let Some(why) = &refusal {
-                        ended.iter().for_each(|key| answers::refused(s, key, why, retired, answered.is_some()));
+                    for key in &ended {
+                        match &refusal {
+                            Some(why) => answers::refused(s, key, why, retired, since.filter(|_| answered.is_some())),
+                            None if outcome != COMMENTED => answers::unknown(s, key, since),
+                            None => {}
+                        }
                     }
-                    match ended.first().and_then(|key| key.split_once('|')) {
-                        Some((chat, _)) if outcome == COMMENTED => answers::tell(s, chat, &said),
-                        _ => answers::failed(s, &ended, &said, unsure),
+                    if outcome != COMMENTED {
+                        answers::failed(s, &ended, &said);
                     }
+                    answers::tell_of(s, Some(&acted_id), &to, &said);
                 }
                 if let Some(key) = back.as_ref().filter(|key| !decided.is_empty() && s.route() == Some(&agenthail_ui::nav::Route::work((*key).clone()))) {
                     let who = s.ov.d.work.get(key).and_then(|w| w.assignee.clone()).map(|a| s.ov.d.name_of(&a));
@@ -567,21 +590,18 @@ fn drain_done(s: &mut crate::App) -> bool {
                     crate::over::advance(s, &decided, said);
                 }
                 match answered {
-                    Some(request) if settled || unsure => crate::ui::secret::forget_sent(s, &request),
+                    Some(request) if settled || unsure => crate::ui::secret::sent(s, &request),
                     Some(request) => crate::ui::secret::refused(s, &request),
                     None => {}
                 }
                 if let Some(key) = back {
                     crate::over::worksearch::read_back(s, &key);
                 }
-                if outcome == COMMENTED {
-                    settle_comment(s, &acted_id, settled);
-                }
                 acted_on_host(s, OnNeed::Decision(acted_id), acted_host);
             }
             Done::Brief(project, result) => {
                 changed = true;
-                let b = st.briefs.entry(project).or_default();
+                let b = st.briefs.entry(project.clone()).or_default();
                 b.asking = false;
                 match result {
                     Ok(brief) => {
@@ -605,6 +625,8 @@ fn drain_done(s: &mut crate::App) -> bool {
                             format!("{COULDNT_ASK}{}", e.message)
                         });
                         b.failed = true;
+                        let (said, title) = (b.notice.clone().unwrap_or_default(), s.ov.d.project(&project).map_or_else(|| "A project".into(), |p| p.name.clone()));
+                        answers::tell(s, vec![brief_line(&project)], title, &said);
                     }
                 }
             }
@@ -632,7 +654,9 @@ fn drain_done(s: &mut crate::App) -> bool {
                         } else {
                             format!("Couldn't send to {who}: {}. Open the chat to retry.", e.message)
                         };
-                        st.notes.insert(id, (hold, why));
+                        let chat = st.inbox.as_ref().and_then(|i| i.decisions.iter().find(|d| d.id() == id)).map(|d| d.session_id.clone()).unwrap_or_default();
+                        st.notes.insert(id, (hold, why.clone()));
+                        answers::tell_of(s, Some(&replied_id), &chat, &why);
                     }
                 }
                 acted_on_host(s, OnNeed::Decision(replied_id), host);
@@ -732,31 +756,55 @@ fn card_stale(s: &crate::App, id: &str) -> bool {
     held_asks != asks || missing || dropped
 }
 
+/// Puts back what a newer list of everyone's leaves out and isn't known to be closed, as it may only be that an agent didn't
+/// answer in time. The chats to read to find out.
+fn still_offered(s: &crate::App, part: &mut feed::decisions::Part, started: Instant) -> Vec<String> {
+    let mut chats = Vec::new();
+    let before = s.ov.inbox.inbox.iter().flat_map(|i| &i.parts).filter(|p| p.host == part.host).flat_map(|p| &p.decisions);
+    for d in before.filter(|d| !d.is_review() && !part.lead_handling.iter().any(|h| h.session_id == d.session_id)) {
+        let listed = |request: &str| part.decisions.iter().any(|n| n.session_id == d.session_id && n.requests.iter().any(|r| r.id == request));
+        let open: Vec<_> = answers::open_of(s, d).into_iter().filter(|r| !listed(&r.id) && !answers::settled(s, &d.session_id, &r.id)).cloned().collect();
+        if open.is_empty() {
+            continue;
+        }
+        if answers::whole_read(s, &d.session_id).is_none_or(|whole| whole < started) {
+            chats.push(d.session_id.clone());
+        }
+        match part.decisions.iter_mut().find(|n| n.id() == d.id()) {
+            Some(now) => now.requests.extend(open),
+            None => part.decisions.push(Decision { requests: open, ..d.clone() }),
+        }
+    }
+    chats
+}
+
+pub fn brief_line(project: &str) -> String {
+    format!("brief:{project}")
+}
+
 fn title_of(s: &crate::App, d: &Decision) -> String {
     s.ov.d.reply_name(d)
 }
 
 /// Does it unless an answer to one of `requests` is on its way or was sent, from this card or another.
-/// Whether it was started.
-fn act(s: &mut crate::App, d: &Decision, outcome: &str, requests: &[&str], shown: Vec<(String, String, Vec<String>)>, run: impl FnOnce(&Client, &Decision) -> Acted + Send + 'static) -> bool {
-    act_each(s, d, outcome, requests, shown, move |client, d, _| run(client, d))
+fn act(s: &mut crate::App, d: &Decision, outcome: &str, requests: &[&str], shown: Vec<(String, String, Vec<String>)>, sent: answers::Attempt, run: impl FnOnce(&Client, &Decision) -> Acted + Send + 'static) {
+    act_each(s, d, outcome, requests, shown, sent, move |client, d, _| run(client, d));
 }
 
 /// As `act`, for several at once: `run` notes what came of each.
-fn act_each(s: &mut crate::App, d: &Decision, outcome: &str, requests: &[&str], shown: Vec<(String, String, Vec<String>)>, run: impl FnOnce(&Client, &Decision, &mut Came) -> Acted + Send + 'static) -> bool {
+fn act_each(s: &mut crate::App, d: &Decision, outcome: &str, requests: &[&str], shown: Vec<(String, String, Vec<String>)>, sent: answers::Attempt, run: impl FnOnce(&Client, &Decision, &mut Came) -> Acted + Send + 'static) {
     let reviewed = review::target(d).is_some();
     let host = d.host.clone();
     let id = d.id();
     if s.ov.inbox.acting.contains(&id) || requests.iter().any(|r| answers::busy(s, &d.session_id, r)) {
-        return false;
+        return;
     }
     let Some(client) = s.hosts.client().cloned() else {
         s.ov.inbox.notes.insert(id, (d.hold_key(), "Fixture mode: not sent".into()));
-        return false;
+        return;
     };
-    let going: Vec<String> = requests.iter().map(|r| answers::key(s, &d.session_id, r)).collect();
-    going.iter().for_each(|key| answers::sent(s, key));
-    s.ov.inbox.going.insert(id.clone(), going);
+    let keys = requests.iter().map(|r| answers::key(s, &d.session_id, r)).collect();
+    s.ov.inbox.going.insert(id.clone(), answers::Attempt { keys, since: Some(answers::now()), ..sent });
     s.ov.inbox.acting.insert(id.clone());
     s.ov.inbox.notes.remove(&id);
     s.ov.inbox.moved.remove(&id);
@@ -767,7 +815,6 @@ fn act_each(s: &mut crate::App, d: &Decision, outcome: &str, requests: &[&str], 
         let result = run(&client, &d, &mut came);
         let _ = tx.send(Done::Acted(sending, came, result));
     });
-    true
 }
 
 /// Gives a decision its chat's id as it is now. A card can hold one from before.
@@ -817,9 +864,8 @@ pub fn answer(s: &mut crate::App, d: &Decision, request: &str, response: Respons
     }
     let (asked, request) = (request, request.to_string());
     let outcome = if response.choices.is_empty() { "Answered in your own words" } else { "Answered" };
-    if act(s, d, outcome, &[asked], d.seen(), move |client, d| client.answer(&d.session_id, &request, &response).map(|_| None).map_err(|e| (e, request_hold(&d.session_id, &request)))) {
-        s.ov.inbox.answered.insert(d.id(), asked.to_string());
-    }
+    let sent = answers::Attempt { words: answers::words_in(s, asked, &response), answers: Some(asked.to_string()), ..Default::default() };
+    act(s, d, outcome, &[asked], d.seen(), sent, move |client, d| client.answer(&d.session_id, &request, &response).map(|_| None).map_err(|e| (e, request_hold(&d.session_id, &request))));
 }
 
 pub fn reply(s: &mut crate::App, d: &Decision) {
@@ -872,7 +918,10 @@ pub fn comment_key(request: &str) -> String {
 
 fn dismiss_reasons(s: &mut crate::App, d: &Decision, request: Option<&str>) -> Option<HashMap<String, String>> {
     let mut reasons = HashMap::new();
-    for r in answers::open_of(s, d).into_iter().filter(|r| request.is_none_or(|id| r.id == id) && r.basis().is_some()) {
+    // One that may have been answered isn't dismissed, so its words stay.
+    let held = |request: &str| answers::unsure(s, &d.session_id, request);
+    let asked: Vec<_> = answers::open_of(s, d).into_iter().filter(|r| request.is_none_or(|id| r.id == id) && r.basis().is_some() && !held(&r.id)).collect();
+    for r in asked {
         let reason = s.typed.get(&comment_key(&r.id)).map(|t| t.text.trim().to_string()).unwrap_or_default();
         if reason.is_empty() {
             s.ov.inbox.notes.insert(d.id(), (d.hold_key(), "Say why you dismiss it: write the reason in the comment box under Answer…; the asker is told.".into()));
@@ -890,14 +939,6 @@ fn reason_for<'a>(reasons: &'a HashMap<String, String>, target: &feed::action::D
     }
 }
 
-pub fn forget_drafts(s: &mut crate::App) {
-    let Some(inbox) = s.ov.inbox.inbox.as_ref().filter(|i| !i.failed && !i.pending && i.parts.iter().all(|p| !p.failed)) else { return };
-    // One left out of this list may still be in its chat's.
-    let open: HashSet<String> = inbox.decisions.iter().flat_map(|d| &d.requests).chain(s.requests.values().flatten()).map(|r| r.id.clone()).collect();
-    s.asks.quotes.retain(|id, _| open.contains(id));
-    s.asks.comment_views.retain(|id, _| open.contains(id));
-}
-
 pub fn comment(s: &mut crate::App, session: &str, request: &str) {
     let Some(d) = dismissed(s, session, Some(request)).cloned() else { return };
     let key = comment_key(request);
@@ -908,41 +949,16 @@ pub fn comment(s: &mut crate::App, session: &str, request: &str) {
     }
     let quote = s.asks.quotes.get(request).cloned().unwrap_or_default();
     let view = s.asks.comment_views.get(request).cloned();
-    let typed = s.typed.get(&key).map(|t| t.text.clone()).unwrap_or_default();
-    let comment = Comment { request: request.to_string(), typed, quote: quote.clone(), view: view.clone() };
+    let words = answers::Words { quote: s.asks.quotes.get(request).cloned(), view: view.clone(), ..answers::Words::new(key, &text) };
     let (asked, request) = (request, request.to_string());
-    let started = act(s, &d, COMMENTED, &[asked], Vec::new(), move |client, d| {
+    let sent = answers::Attempt { comment: true, words: vec![words], ..Default::default() };
+    act(s, &d, COMMENTED, &[asked], Vec::new(), sent, move |client, d| {
         client.comment_decision(&d.session_id, &request, &text, &quote, view.as_ref()).map_err(|e| (e, request_hold(&d.session_id, &request)))?;
         Ok(None)
     });
-    // One that didn't start leaves the one on its way to clear its own words.
-    if started {
-        s.ov.inbox.commenting.insert(d.id(), comment);
-    }
 }
 
 const COMMENTED: &str = "Commented";
-
-struct Comment {
-    request: String,
-    typed: String,
-    quote: String,
-    view: Option<feed::basis::ViewPin>,
-}
-
-fn settle_comment(s: &mut crate::App, id: &str, sent: bool) {
-    let Some(c) = s.ov.inbox.commenting.remove(id).filter(|_| sent) else { return };
-    let key = comment_key(&c.request);
-    if s.typed.get(&key).is_some_and(|t| t.text == c.typed) {
-        s.typed.remove(&key);
-    }
-    if s.asks.quotes.get(&c.request).cloned().unwrap_or_default() == c.quote {
-        s.asks.quotes.remove(&c.request);
-    }
-    if s.asks.comment_views.get(&c.request) == c.view.as_ref() {
-        s.asks.comment_views.remove(&c.request);
-    }
-}
 
 fn asked_in<'a>(targets: &[feed::action::Dismiss<'a>]) -> Vec<&'a str> {
     targets.iter().filter_map(|t| if let feed::action::Dismiss::Request { request, .. } = t { Some(*request) } else { None }).collect()
@@ -953,6 +969,11 @@ pub fn dismissable(s: &crate::App, d: &Decision, request: Option<&str>) -> bool 
     let held = answers::undismissable(s, d);
     let targets = d.dismissals_of(&held, request);
     !s.ov.inbox.acting.contains(&d.id()) && !targets.is_empty() && !asked_in(&targets).iter().any(|r| answers::busy(s, &d.session_id, r))
+}
+
+/// The reasons go out as they are in their boxes.
+fn reasoned(reasons: &HashMap<String, String>) -> answers::Attempt {
+    answers::Attempt { words: reasons.iter().map(|(request, reason)| answers::Words::new(comment_key(request), reason)).collect(), ..Default::default() }
 }
 
 fn dismiss_each(client: &Client, d: &Decision, targets: Vec<feed::action::Dismiss>, reasons: &HashMap<String, String>, came: &mut Came) -> Acted {
@@ -975,7 +996,7 @@ pub fn not_now(s: &mut crate::App, d: &Decision) {
         return;
     }
     let Some(reasons) = dismiss_reasons(s, d, None) else { return };
-    act_each(s, d, "Not now", &asked_in(&d.open_dismissals(&held)), d.seen_for(&held), move |client, d, came| dismiss_each(client, d, d.open_dismissals(&held), &reasons, came));
+    act_each(s, d, "Not now", &asked_in(&d.open_dismissals(&held)), d.seen_for(&held), reasoned(&reasons), move |client, d, came| dismiss_each(client, d, d.open_dismissals(&held), &reasons, came));
 }
 
 fn dismissed<'a>(s: &'a crate::App, session: &str, request: Option<&str>) -> Option<&'a Decision> {
@@ -1002,7 +1023,7 @@ pub fn dismiss_in_session(s: &mut crate::App, session: &str, request: Option<&st
     }
     let Some(reasons) = dismiss_reasons(s, &d, request) else { return };
     let request = request.map(String::from);
-    act_each(s, &d, "Dismissed", &asked_in(&d.dismissals_of(&held, request.as_deref())), d.seen_of(&held, request.as_deref()), move |client, d, came| {
+    act_each(s, &d, "Dismissed", &asked_in(&d.dismissals_of(&held, request.as_deref())), d.seen_of(&held, request.as_deref()), reasoned(&reasons), move |client, d, came| {
         dismiss_each(client, d, d.dismissals_of(&held, request.as_deref()), &reasons, came)
     });
 }
@@ -1040,12 +1061,9 @@ pub fn review(s: &mut crate::App, d: &Decision, verdict: Verdict, note: &str) {
     let covered = if covered.is_empty() { vec![(d.id(), d.since.clone())] } else { covered };
     let (submitted, project) = s.ov.d.work.get(&key).map(|w| (w.submitted_at(), w.project.clone())).unwrap_or_default();
     let submits = review::submits(d, verdict);
-    let started = act(s, d, verdict.outcome(), &[], d.seen(), move |client, d| {
+    act(s, d, verdict.outcome(), &[], d.seen(), answers::Attempt { covers: covered, ..Default::default() }, move |client, d| {
         client.work_review(&t, verdict, &note, &submits).map(|_| Some((key, submitted, project))).map_err(|e| (e, d.hold_key()))
     });
-    if started {
-        s.ov.inbox.covers.insert(d.id(), covered);
-    }
 }
 
 pub fn loaded_current(s: &crate::App, d: &Decision) -> bool {

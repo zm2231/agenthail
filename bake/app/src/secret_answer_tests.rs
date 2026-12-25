@@ -176,8 +176,8 @@ fn a_secret_answer_outlasts_a_question_list_read_without_the_agent() {
     let open: feed::catalog::OpenRequest = serde_json::from_value(secret_ask(json!(true))).unwrap();
     send(&rt, Bg::RequestsInPart("lead".into(), Vec::new(), later(1)));
     settle(&mut rt);
-    assert!(!shown(&rt, "other-ask-s|0"));
-    assert_eq!(held(&rt).as_deref(), Some(FAKE), "the agent couldn't be read, so the question may still be open");
+    assert!(shown(&rt, "other-ask-s|0"), "the agent couldn't be read, so the question may still be open and stays");
+    assert_eq!(held(&rt).as_deref(), Some(FAKE));
     send(&rt, Bg::Requests("lead".into(), vec![open], later(2)));
     settle(&mut rt);
     open_decisions(&mut rt);
@@ -185,7 +185,7 @@ fn a_secret_answer_outlasts_a_question_list_read_without_the_agent() {
     assert_eq!(held(&rt).as_deref(), Some(FAKE), "it is back with what was typed");
     send(&rt, Bg::RequestsInPart("lead".into(), Vec::new(), later(3)));
     settle(&mut rt);
-    send(&rt, Bg::Requests("lead".into(), Vec::new(), later(2)));
+    send(&rt, Bg::Requests("lead".into(), Vec::new(), later(1)));
     settle(&mut rt);
     assert_eq!(held(&rt).as_deref(), Some(FAKE), "an older list says nothing");
     send(&rt, Bg::Requests("lead".into(), Vec::new(), later(4)));
@@ -218,8 +218,7 @@ fn a_secret_answer_follows_its_chat_to_a_new_id() {
     answered.store(true, Ordering::SeqCst);
     send(&rt, Bg::RequestsInPart("lead-2".into(), Vec::new(), later(6)));
     settle(&mut rt);
-    assert!(rt.state.request_reads.wanted() > reads, "the app asks whether it is closed");
-    assert_eq!(held(&rt).as_deref(), Some(FAKE));
+    assert_eq!(held(&rt).as_deref(), Some(FAKE), "a list that's only a part closes nothing");
     send(&rt, Bg::Requests("lead-2".into(), Vec::new(), later(7)));
     settle(&mut rt);
     assert!(!rt.state.secrets.holds_words());
@@ -572,8 +571,8 @@ fn a_refused_secret_answer_is_hidden_kept_for_another_try_and_never_turned_into_
 }
 
 #[test]
-fn what_was_typed_for_an_ordinary_question_is_dropped_once_it_closes() {
-    if !isolated("lead_ask::secret_answer::what_was_typed_for_an_ordinary_question_is_dropped_once_it_closes") {
+fn what_was_typed_for_an_ordinary_question_outlasts_it() {
+    if !isolated("lead_ask::secret_answer::what_was_typed_for_an_ordinary_question_outlasts_it") {
         return;
     }
     let dir = Dir::new("typed-closed");
@@ -586,7 +585,7 @@ fn what_was_typed_for_an_ordinary_question_is_dropped_once_it_closes() {
     send(&rt, snapshot(2, vec![session("other", 1, json!({})), session("lead", 0, json!({}))], None));
     until(&mut rt, |s| s.requests.get("lead").is_none_or(|r| r.is_empty()));
     settle(&mut rt);
-    assert!(rt.state.typed.is_empty(), "nothing typed outlives its question");
+    assert_eq!(rt.state.typed.get("ask-s|0").map(|t| t.text.as_str()), Some("eu-1"), "a person's words stay theirs");
 }
 
 #[test]

@@ -300,7 +300,7 @@ fn review(s: &App, w: &Work, d: &Decision, k: &Kit) -> El {
         .child(if w.proof.is_empty() { checks } else { labelled("Checks", checks, k) })
         .children((!raised.is_empty()).then(|| labelled("Raised since it was sent", col().w_full().gap(space::S8).children(raised.into_iter().map(|t| words(t, k))), k)))
         .child(verdict_buttons(s, d, v.label, v.ready, k))
-        .children(note.map(|n| text(n).font(k.text(META)).color(theme::you()).wrap()))
+        .children(note.map(|n| crate::ui::answers::saying(s, &[&d.id()], &n, false, text(n.clone()).font(k.text(META)).color(theme::you()).wrap())))
         .child(text("Covers only what was sent. Newer work asks you again. This doesn't merge it.".to_string()).font(k.text(META)).color(theme::ink2()).wrap())
 }
 

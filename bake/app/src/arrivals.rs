@@ -99,7 +99,6 @@ pub(crate) fn take(s: &mut App, message: Bg, tx: &mut Tx, arrived: &mut bool) ->
         Bg::LeadReplacements(list) => ui::notice::take_replacements(s, list),
         Bg::Requests(id, requests, fetched_at) => {
             let id = feed::composer::current(&s.rekeyed, &id).to_string();
-            ui::secret::listed(s, &id, &requests, fetched_at);
             take_requests(s, id, requests, true, fetched_at)
         }
         Bg::RequestsInPart(id, requests, fetched_at) => {
@@ -220,16 +219,17 @@ fn send_settings(s: &mut App, busy: &str, rekeyed: HashMap<String, String>, queu
 
 fn take_requests(s: &mut App, id: String, mut requests: Vec<OpenRequest>, whole: bool, fetched_at: std::time::Instant) -> bool {
     ui::answers::heard(s, &id, &requests, whole, fetched_at);
+    ui::secret::listed(s, &id);
     if s.requests_at.get(&id).is_some_and(|newest| *newest > fetched_at) {
         return false;
     }
     let led = over::request_led(s, &id);
     s.requests_at.insert(id.clone(), fetched_at);
     requests.retain(|r| !ui::answers::closed(s, &id, &r.id));
-    // One whose answer is on its way stays until that's known.
-    let going: Vec<OpenRequest> = s.requests.get(&id).into_iter().flatten().filter(|r| ui::answers::sending(s, &id, &r.id) && !requests.iter().any(|n| n.id == r.id)).cloned().collect();
-    requests.extend(going);
     let reopened = s.reopen_undelivered(&id, &requests, fetched_at);
+    // What this one leaves out stays, unless that means it's closed.
+    let held: Vec<OpenRequest> = s.requests.get(&id).into_iter().flatten().filter(|r| !requests.iter().any(|n| n.id == r.id) && !ui::answers::closed(s, &id, &r.id)).cloned().collect();
+    requests.extend(held);
     let mut moved = reopened || over::request_led(s, &id) != led;
     if requests.iter().any(|r| !ui::answers::settled(s, &id, &r.id) && ui::answers::status(s, &id, &r.id).is_none()) && s.status_line.get(&id).is_some_and(|l| s.answer_status.values().any(|a| a == l)) {
         moved |= s.status_line.remove(&id).is_some();
@@ -256,7 +256,7 @@ fn stopped(s: &mut App, id: &str, result: Result<feed::composer::Stop, feed::cat
 }
 
 fn answered(s: &mut App, id: String, request: String, result: Result<(), feed::catalog::RespondError>) {
-    s.answering = None;
+    let sent = s.answering.take().unwrap_or_default();
     let retired = feed::composer::current(&s.rekeyed, &id) != id;
     let id = feed::composer::current(&s.rekeyed, &id).to_string();
     let key = ui::answers::key(s, &id, &request);
@@ -264,7 +264,8 @@ fn answered(s: &mut App, id: String, request: String, result: Result<(), feed::c
         *done_at = Some(ui::answers::now());
     }
     if result.as_ref().err().is_none_or(|e| e.maybe_delivered) {
-        ui::secret::forget_sent(s, &request);
+        ui::answers::took(s, &sent.words);
+        ui::secret::sent(s, &request);
     } else {
         ui::secret::refused(s, &request);
     }
@@ -274,18 +275,19 @@ fn answered(s: &mut App, id: String, request: String, result: Result<(), feed::c
             "Answered".to_string()
         }
         Err(error) if error.maybe_delivered => {
+            ui::answers::unknown(s, &key, sent.since);
             ui::answers::not_confirmed(s, &id, &request, &error.message);
             format!("Sent, not confirmed: {}", error.message)
         }
         Err(error) => {
             s.settled.remove(&key);
-            ui::answers::refused(s, &key, &error, retired, true);
+            ui::answers::refused(s, &key, &error, retired, sent.since);
             format!("Not answered: {}", error.message)
         }
     };
     note(s, &id, status.clone());
     if status != "Answered" {
-        ui::answers::tell(s, &id, &status);
+        ui::answers::tell_of(s, None, &id, &status);
     }
     s.answer_status.insert(key, status);
     fetch_requests_at(s, &id, &[0, 2000, 6000, 9000]);

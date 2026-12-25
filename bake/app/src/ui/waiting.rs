@@ -16,6 +16,7 @@ pub struct Asks {
     step: HashMap<String, usize>,
     forms: HashMap<String, Form>,
     replying: HashSet<String>,
+    pub(crate) kept: Vec<super::secret::Kept>,
 }
 
 impl Asks {

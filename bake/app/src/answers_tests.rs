@@ -1032,9 +1032,182 @@ fn whats_known_of_a_chat_goes_only_when_its_removed() {
     }
 }
 
+#[test]
+fn a_box_keeps_what_was_typed_after_it_was_sent_with_its_quote_and_view() {
+    if !isolated("answers::a_box_keeps_what_was_typed_after_it_was_sent_with_its_quote_and_view") {
+        return;
+    }
+    let pin = || feed::basis::ViewPin { session_id: "a".into(), name: "plan".into(), version: 1 };
+    let comment = crate::over::inbox::comment_key("ask-1");
+    for (reply, went) in [(Reply::Ok, true), (Reply::Lost, true), (Reply::Refused, false)] {
+        for (edited, own) in [(false, true), (true, true), (false, false), (true, false)] {
+            let dir = Dir::new("answers-boxes");
+            let (mut rt, server) = opened(&dir, &["a"], vec![listed("a", &["ask-1"])]);
+            *server.reply.lock().unwrap() = reply;
+            server.holds.store(true, Ordering::SeqCst);
+            let mine = |words: &str| Response::picks(Vec::new(), [("Which region?".to_string(), words.to_string())].into());
+            rt.update(|s, _| {
+                s.typed.insert("ask-1|0".into(), rune::TextEdit::new("the north"));
+                s.typed.insert(comment.clone(), rune::TextEdit::new("a separate thought"));
+                s.asks.quotes.insert("ask-1".into(), "a part".into());
+                s.asks.comment_views.insert("ask-1".into(), pin());
+                let d = decision(s, "a").unwrap();
+                if own { crate::answer_request(s, "a", "ask-1", mine("the north")) } else { crate::over::inbox::answer(s, &d, "ask-1", mine("the north")) }
+                if edited {
+                    s.typed.insert("ask-1|0".into(), rune::TextEdit::new("the south"));
+                }
+            });
+            server.holds.store(false, Ordering::SeqCst);
+            done(&mut rt);
+            let said = |key: &str| rt.state.typed.get(key).map(|t| t.text.clone());
+            let left = if edited { Some("the south".to_string()) } else { (!went).then(|| "the north".to_string()) };
+            assert_eq!(said("ask-1|0"), left, "own {own}, edited {edited}");
+            assert_eq!(said(&comment).as_deref(), Some("a separate thought"), "the comment wasn't sent");
+            assert!(rt.state.asks.quotes.contains_key("ask-1") && rt.state.asks.comment_views.contains_key("ask-1"));
+        }
+        // The comment itself, which takes its quote and view along.
+        let dir = Dir::new("answers-comment-box");
+        let (mut rt, server) = opened(&dir, &["a"], vec![listed("a", &["ask-1"])]);
+        *server.reply.lock().unwrap() = reply;
+        rt.update(|s, _| {
+            s.typed.insert(comment.clone(), rune::TextEdit::new("why this part?"));
+            s.asks.quotes.insert("ask-1".into(), "a part".into());
+            s.asks.comment_views.insert("ask-1".into(), pin());
+            crate::over::inbox::comment(s, "a", "ask-1");
+        });
+        done(&mut rt);
+        let s = &rt.state;
+        assert_eq!([s.typed.contains_key(&comment), s.asks.quotes.contains_key("ask-1"), s.asks.comment_views.contains_key("ask-1")], [!went; 3]);
+    }
+}
+
+#[test]
+fn words_outlast_their_questions_until_there_are_too_many_or_the_chat_is_removed() {
+    if !isolated("answers::words_outlast_their_questions_until_there_are_too_many_or_the_chat_is_removed") {
+        return;
+    }
+    let dir = Dir::new("answers-words-kept");
+    let (mut rt, _) = opened(&dir, &["a", "b"], vec![listed("a", &["ask-1"]), listed("b", &["ask-2"])]);
+    let later = Instant::now() + Duration::from_secs(20);
+    rt.update(|s, _| {
+        for id in ["ask-1", "ask-2"] {
+            s.typed.insert(format!("{id}|0"), rune::TextEdit::new(id));
+            s.asks.quotes.insert(id.into(), "a part".into());
+        }
+    });
+    rt.frame(DT);
+    for chat in ["a", "b"] {
+        send(&rt, Bg::Requests(chat.into(), Vec::new(), later));
+    }
+    rt.update(|s, _| crate::over::inbox::read_for_test(s, later, Vec::new()));
+    rt.frame(DT);
+    rt.state.clock += 100_000.0;
+    calm(&mut rt);
+    let has = |rt: &Runtime<App>, id: &str| (rt.state.typed.contains_key(&format!("{id}|0")), rt.state.asks.quotes.contains_key(id));
+    assert_eq!((has(&rt, "ask-1"), has(&rt, "ask-2")), ((true, true), (true, true)), "closed, and long ago");
+    send(&rt, Bg::Removed(vec![feed::watch::Removal { id: "b".into(), unlisted: false, rekeyed_to: None }]));
+    rt.frame(DT);
+    assert_eq!((has(&rt, "ask-1"), has(&rt, "ask-2")), ((true, true), (false, false)), "they go with a removed chat");
+    rt.update(|s, _| (0..199).for_each(|n| _ = s.typed.insert(format!("more-{n}|0"), rune::TextEdit::new("more"))));
+    rt.frame(DT);
+    assert_eq!(has(&rt, "ask-1"), (true, true), "two hundred are kept");
+    rt.update(|s, _| _ = s.typed.insert("last|0".into(), rune::TextEdit::new("more")));
+    rt.frame(DT);
+    assert_eq!((has(&rt, "ask-1"), rt.state.typed.len()), ((false, false), 200), "and the oldest goes first");
+}
+
+#[test]
+fn a_part_of_a_list_takes_nothing_away() {
+    if !isolated("answers::a_part_of_a_list_takes_nothing_away") {
+        return;
+    }
+    let dir = Dir::new("answers-part");
+    let (mut rt, server) = opened(&dir, &["a"], vec![listed("a", &["ask-1", "ask-2"])]);
+    let later = |secs| Instant::now() + Duration::from_secs(secs);
+    let offered = |rt: &Runtime<App>| {
+        let ids = |all: Vec<&feed::catalog::OpenRequest>| all.iter().map(|r| r.id.clone()).collect::<std::collections::BTreeSet<_>>();
+        (ids(answers::open_in(&rt.state, "a")), decision(&rt.state, "a").map(|d| ids(answers::open_of(&rt.state, &d))).unwrap_or_default())
+    };
+    let both: std::collections::BTreeSet<String> = ["ask-1".to_string(), "ask-2".to_string()].into();
+    send(&rt, Bg::RequestsInPart("a".into(), vec![serde_json::from_value(ask("ask-2")).unwrap()], later(2)));
+    rt.update(|s, _| crate::over::inbox::read_for_test(s, later(3), Vec::new()));
+    rt.frame(DT);
+    assert_eq!(offered(&rt), (both.clone(), both), "both cards keep both");
+    // The chat's own whole list closes it in both at once.
+    send(&rt, Bg::Requests("a".into(), vec![serde_json::from_value(ask("ask-2")).unwrap()], later(4)));
+    rt.frame(DT);
+    let one: std::collections::BTreeSet<String> = ["ask-2".to_string()].into();
+    assert_eq!(offered(&rt), (one.clone(), one));
+    assert_eq!(server.sent(), 0);
+}
+
+#[test]
+fn a_question_closed_while_its_commented_on_goes_from_its_chat() {
+    if !isolated("answers::a_question_closed_while_its_commented_on_goes_from_its_chat") {
+        return;
+    }
+    let dir = Dir::new("answers-comment-closed");
+    let (mut rt, server) = opened(&dir, &["a"], vec![listed("a", &["ask-1"])]);
+    server.holds.store(true, Ordering::SeqCst);
+    rt.update(|s, _| {
+        s.typed.insert(crate::over::inbox::comment_key("ask-1"), rune::TextEdit::new("Why?"));
+        crate::over::inbox::comment(s, "a", "ask-1");
+    });
+    send(&rt, Bg::Requests("a".into(), Vec::new(), Instant::now()));
+    rt.frame(DT);
+    assert!(answers::closed(&rt.state, "a", "ask-1") && answers::open_in(&rt.state, "a").is_empty());
+    server.holds.store(false, Ordering::SeqCst);
+}
+
+#[test]
+fn a_failure_with_no_question_is_told_of_too() {
+    if !isolated("answers::a_failure_with_no_question_is_told_of_too") {
+        return;
+    }
+    let parked = json!({"key": "parked:work-a", "kind": "parked", "group": "waiting", "sessionId": "a", "projectId": "p1", "workItem": "work-a", "workTitle": "Finish the report", "reason": "Waiting on you", "since": "2026-11-27T08:58:00Z", "requests": []});
+    let stopped = json!({"key": "stopped:a", "kind": "turn", "group": "stopped", "sessionId": "a", "projectId": "p1", "reason": "It stopped", "since": "2026-11-27T08:58:00Z", "requests": []});
+    let review = json!({"key": "review:p1:W1", "kind": "review", "group": "review", "sessionId": "a", "projectId": "p1", "ledgerKey": "p1", "workItem": "W1", "workTitle": "Finish the report", "reason": "Ready to check", "since": "2026-11-27T08:58:00Z", "submit": 1, "requests": []});
+    type Act = fn(&mut App, &feed::decisions::Decision);
+    let approve: Act = |s, d| crate::over::inbox::review(s, d, feed::review::Verdict::Approve, "");
+    let reply: Act = |s, d| {
+        s.ov.inbox.replies.insert(d.id(), rune::TextEdit::new("Carry on"));
+        crate::over::inbox::reply(s, d);
+    };
+    for (what, row, act) in [("parked", &parked, crate::over::inbox::not_now as Act), ("stopped", &stopped, crate::over::inbox::not_now), ("a reply", &parked, reply), ("a verdict", &review, approve)] {
+        for away in [true, false] {
+            let dir = Dir::new("answers-no-question");
+            let mut rt = runtime(app(vec![session("a", 0, json!({"capabilities": {"send": true}})), session("b", 1, json!({}))], &dir), (1440.0, 900.0));
+            let server = Server::new(vec![row.clone()]);
+            rt.update(|s, _| {
+                s.hosts.connected(server.client.clone());
+                crate::over::nav::go(s, Route::project_view("p1", agenthail_ui::nav::ProjectView::Decisions));
+            });
+            read_here(&mut rt);
+            calm(&mut rt);
+            *server.reply.lock().unwrap() = Reply::Refused;
+            server.holds.store(true, Ordering::SeqCst);
+            rt.update(|s, _| {
+                let d = decision(s, "a").unwrap();
+                act(s, &d);
+                if away {
+                    crate::over::nav::go(s, Route::apps());
+                }
+            });
+            server.holds.store(false, Ordering::SeqCst);
+            until(&mut rt, |s| s.ov.inbox.acting.is_empty() && s.ov.inbox.replying.is_empty() && s.ov.inbox.telling.is_empty());
+            calm(&mut rt);
+            let notice = rt.state.ov.notice.clone().unwrap_or_default();
+            assert!(!rt.state.ov.inbox.notes.is_empty(), "{what}: it failed");
+            assert_eq!(!notice.is_empty(), away, "{what}, away {away}: {notice:?}");
+        }
+    }
+}
+
 /// Reads, answers, comments, dismissals and what happens on the server, in random orders, checked against what's true there.
 /// A read says what was so when it began, and arrives whenever.
 mod orders {
+    use std::collections::HashMap;
+
     use super::*;
     use crate::over::inbox;
 
@@ -1070,12 +1243,15 @@ mod orders {
         at: u64,
         /// Each chat's, by its place and its id then.
         lists: Vec<(usize, String, Vec<String>)>,
+        parked: Vec<bool>,
     }
 
     #[derive(Default)]
     struct Question {
         id: String,
         chat: usize,
+        /// The app has offered it.
+        seen: bool,
         closed: Option<u64>,
         /// The server is passing an answer on, and leaves it out of what it lists.
         claimed: bool,
@@ -1095,6 +1271,8 @@ mod orders {
         Comment,
         Dismiss,
         DismissAll,
+        /// What a chat parked, which has no question.
+        Parked,
     }
 
     /// Something on its way to the server.
@@ -1106,8 +1284,9 @@ mod orders {
         to: String,
         questions: Vec<usize>,
         card: Option<feed::decisions::Decision>,
-        /// The box whose words went, and what they were.
-        words: Option<(String, String)>,
+        /// The boxes whose words went, and what they were, with a comment's quote and view.
+        words: Vec<(String, String)>,
+        about: (Option<String>, Option<feed::basis::ViewPin>),
     }
 
     struct World {
@@ -1120,8 +1299,12 @@ mod orders {
         going: Vec<Going>,
         /// Cards drawn at some time, which can still be pressed.
         cards: Vec<(usize, feed::decisions::Decision)>,
-        /// What's in each box, by its key.
+        /// What's in each box, by its key, and what each question's comment quotes and is pinned to.
         boxes: std::collections::BTreeMap<String, String>,
+        quotes: HashMap<String, String>,
+        views: HashMap<String, feed::basis::ViewPin>,
+        /// Whether each chat has something parked.
+        parked: Vec<bool>,
         /// For each chat, the newest whole read that arrived, and when the newest of its own of either kind began.
         whole: Vec<Option<Read>>,
         own: Vec<u64>,
@@ -1131,7 +1314,7 @@ mod orders {
 
     impl World {
         fn new() -> World {
-            let mut w = World { base: Instant::now(), now: 10, chats: vec!["a".into(), "b".into()], questions: Vec::new(), reads: Vec::new(), going: Vec::new(), cards: Vec::new(), boxes: Default::default(), whole: vec![None, None], own: vec![0, 0], typed: 0, log: Vec::new() };
+            let mut w = World { base: Instant::now(), now: 10, chats: vec!["a".into(), "b".into()], questions: Vec::new(), reads: Vec::new(), going: Vec::new(), cards: Vec::new(), boxes: Default::default(), quotes: HashMap::new(), views: HashMap::new(), parked: vec![true, true], whole: vec![None, None], own: vec![0, 0], typed: 0, log: Vec::new() };
             (0..4).for_each(|n| w.asks(n % 2));
             w
         }
@@ -1173,21 +1356,47 @@ mod orders {
         feed::catalog::RespondError { message: "no".into(), code: code.into(), maybe_delivered: lost, answered: true, reply: serde_json::Value::Null, status: 400 }
     }
 
+    /// Every other one is a decision, which is dismissed with a reason.
+    fn reasoned(id: &str) -> bool {
+        id[1..].parse::<u64>().unwrap() % 2 == 0
+    }
+
+    fn question(id: &str) -> serde_json::Value {
+        let mut q = ask(id);
+        if reasoned(id) {
+            q["kind"] = json!("ask");
+            q["ask"] = json!({"decision": {"ledgerKey": "project:p1", "questionId": id, "revision": 1, "current": true}});
+        }
+        q
+    }
+
     fn deliver(s: &mut App, w: &World, read: &Read) {
         let at = w.when(read.at);
         if read.kind == Kind::Decisions {
-            let rows = read.lists.iter().filter(|(.., ids)| !ids.is_empty());
-            let rows = rows.map(|(_, chat, ids)| serde_json::from_value(listed(chat, &ids.iter().map(String::as_str).collect::<Vec<_>>())).unwrap()).collect();
-            return inbox::read_for_test(s, at, rows);
+            let mut rows = Vec::new();
+            for (place, chat, ids) in &read.lists {
+                if !ids.is_empty() {
+                    let mut row = listed(chat, &[]);
+                    row["requests"] = ids.iter().map(|id| question(id)).collect();
+                    rows.push(row);
+                }
+                if read.parked[*place] {
+                    rows.push(json!({"key": format!("parked:{place}"), "kind": "parked", "group": "waiting", "sessionId": chat, "projectId": "p1", "workItem": format!("work-{place}"), "workTitle": "Finish the report", "reason": "Waiting on you", "since": "2026-11-27T08:58:00Z", "requests": []}));
+                }
+            }
+            return inbox::read_for_test(s, at, rows.into_iter().map(|row| serde_json::from_value(row).unwrap()).collect());
         }
         let (_, chat, ids) = &read.lists[0];
-        let requests = ids.iter().map(|id| serde_json::from_value(ask(id)).unwrap()).collect();
+        let requests = ids.iter().map(|id| serde_json::from_value(question(id)).unwrap()).collect();
         let _ = s.outbox.send(if read.kind == Kind::Whole { Bg::Requests(chat.clone(), requests, at) } else { Bg::RequestsInPart(chat.clone(), requests, at) });
     }
 
     /// Presses something on a card, if there's one to press.
     fn press(rt: &mut Runtime<App>, w: &mut World, dice: &mut Dice) {
-        let act = [Act::Own, Act::Answer, Act::Comment, Act::Dismiss, Act::DismissAll][dice.roll(5) as usize];
+        let act = [Act::Own, Act::Answer, Act::Comment, Act::Dismiss, Act::DismissAll, Act::Parked][dice.roll(6) as usize];
+        if act == Act::Parked {
+            return dismiss_parked(rt, w, dice);
+        }
         let (chat, card, request) = if act == Act::Own {
             let chat = dice.roll(2) as usize;
             let open: Vec<String> = answers::open_in(&rt.state, &w.chats[chat]).iter().map(|r| r.id.clone()).collect();
@@ -1200,19 +1409,18 @@ mod orders {
             (chat, Some(card), request)
         };
         let id = w.chats[chat].clone();
-        let words = match act {
-            Act::Comment => Some(inbox::comment_key(&request)),
-            Act::Own | Act::Answer => Some(format!("{request}|0")),
-            _ => None,
-        };
-        let words = words.and_then(|key| Some((key.clone(), w.boxes.get(&key)?.clone())));
+        // An answer has what's in its box, or only a choice.
+        let own_words = format!("{request}|0");
+        let said = w.boxes.get(&own_words).filter(|_| dice.roll(2) == 0).cloned();
+        let response = || said.clone().map_or_else(east, |words| Response::picks(Vec::new(), [("Which region?".to_string(), words)].into()));
         let before: Vec<String> = sending(&rt.state);
         rt.update(|s, _| match act {
-            Act::Own => crate::answer_request(s, &id, &request, east()),
-            Act::Answer => inbox::answer(s, card.as_ref().unwrap(), &request, east()),
+            Act::Own => crate::answer_request(s, &id, &request, response()),
+            Act::Answer => inbox::answer(s, card.as_ref().unwrap(), &request, response()),
             Act::Comment => inbox::comment(s, &card.as_ref().unwrap().session_id, &request),
             Act::Dismiss => inbox::dismiss_in_session(s, &card.as_ref().unwrap().session_id, Some(&request)),
             Act::DismissAll => inbox::not_now(s, card.as_ref().unwrap()),
+            Act::Parked => unreachable!(),
         });
         let started: Vec<usize> = sending(&rt.state).iter().filter(|key| !before.contains(key)).map(|key| w.of(key).unwrap()).collect();
         w.say(format!("{act:?} on {request} in {id}: sends {:?}", started.iter().map(|i| &w.questions[*i].id).collect::<Vec<_>>()));
@@ -1227,16 +1435,53 @@ mod orders {
             }
         }
         // What each comes to is made up here, for the decision it was sent for: the one listed now, or an old card's own.
-        let went = rt.state.ov.inbox.going.iter().find(|(_, keys)| keys.iter().any(|key| w.of(key) == Some(started[0]))).map(|(id, _)| id.clone());
+        let went = rt.state.ov.inbox.going.iter().find(|(_, a)| a.keys.iter().any(|key| w.of(key) == Some(started[0]))).map(|(id, _)| id.clone());
         let card = went.map(|went| {
             let all = rt.state.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).chain(&card);
             feed::decisions::Decision { session_id: id.clone(), ..all.into_iter().find(|d| d.id() == went).unwrap().clone() }
         });
-        w.going.push(Going { act, chat, to: id, questions: started, card, words });
+        let boxes: Vec<String> = match act {
+            Act::Own | Act::Answer => said.iter().map(|_| own_words.clone()).collect(),
+            Act::Comment => vec![inbox::comment_key(&request)],
+            _ => started.iter().map(|i| &w.questions[*i].id).filter(|id| reasoned(id)).map(|id| inbox::comment_key(id)).collect(),
+        };
+        let words = boxes.into_iter().map(|key| (key.clone(), w.boxes[&key].clone())).collect();
+        let about = if act == Act::Comment { (w.quotes.get(&request).cloned(), w.views.get(&request).cloned()) } else { (None, None) };
+        w.going.push(Going { act, chat, to: id, questions: started, card, words, about });
+    }
+
+    /// Dismisses what a chat parked, which either goes or fails at once here.
+    fn dismiss_parked(rt: &mut Runtime<App>, w: &mut World, dice: &mut Dice) {
+        let parked: Vec<feed::decisions::Decision> = rt.state.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.is_parked()).cloned().collect();
+        let Some(d) = dice.one(&parked) else { return };
+        rt.update(|s, _| inbox::not_now(s, &d));
+        if !rt.state.ov.inbox.acting.contains(&d.id()) {
+            return;
+        }
+        let place: usize = d.key.trim_start_matches("parked:").parse().unwrap();
+        let roll = dice.roll(3);
+        w.say(format!("{} is dismissed: {}", d.key, ["done", "unknown", "refused"][roll as usize]));
+        if roll == 0 {
+            w.parked[place] = false;
+        }
+        let e = refusal(if roll == 1 { "timeout" } else { "invalid_request" }, roll == 1);
+        rt.update(|s, _| inbox::parked_for_test(s, &d, if roll == 0 { Ok(()) } else { Err(e) }));
+        told(rt, usize::from(roll > 0), &d.key);
+    }
+
+    /// Lets what failed be told of, with no line on screen to say it: each once.
+    fn told(rt: &mut Runtime<App>, failures: usize, what: &str) {
+        poll(rt);
+        for _ in 0..3 {
+            rt.state.clock += 1.0;
+            poll(rt);
+        }
+        let notice = rt.state.ov.notice.take().unwrap_or_default();
+        assert_eq!(notice.lines().filter(|l| l.contains(": no") || l.contains("a new id now")).count(), failures, "{what}: {notice:?}");
     }
 
     fn sending(s: &App) -> Vec<String> {
-        s.answering.iter().chain(s.ov.inbox.going.values().flatten()).cloned().collect()
+        s.answering.iter().chain(s.ov.inbox.going.values()).flat_map(|a| a.keys.iter().cloned()).collect()
     }
 
     /// The server's word on something sent.
@@ -1284,6 +1529,8 @@ mod orders {
         w.say(format!("{:?} for {} comes back: done {done:?}, closed already {gone:?}, then {:?}", going.act, going.to, result.as_ref().map_err(|(e, id)| (&e.code, id))));
         let untried: Vec<usize> = going.questions[tried..].to_vec();
         let (taken, lost) = (result.is_ok(), result.as_ref().is_err_and(|(e, _)| e.maybe_delivered));
+        let failed = result.is_err() || retired && !gone.is_empty();
+        let ended = result.as_ref().err().map(|(_, id)| id.clone());
         let first = w.questions[going.questions[0]].id.clone();
         rt.update(|s, _| match going.act {
             Act::Own => _ = s.outbox.send(Bg::Answered(going.to.clone(), first, result.map_err(|(e, _)| e))),
@@ -1293,7 +1540,7 @@ mod orders {
                 inbox::acted_for_test(s, going.card.as_ref().unwrap(), outcome, (&done, &gone), result);
             }
         });
-        poll(rt);
+        told(rt, usize::from(failed), "what came back");
         for i in untried {
             let q = &w.questions[i];
             assert!(w.sendable(&rt.state, q) || w.known_closed(q) || q.sent.is_some(), "{} wasn't tried, and can't be answered", q.id);
@@ -1301,13 +1548,19 @@ mod orders {
         for q in w.questions.iter().filter(|q| going.act != Act::Comment && done.contains(&q.id)) {
             assert!(!w.sendable(&rt.state, q), "{} went through, and can be sent again", q.id);
         }
-        // Words go when they were taken, or may have been in an answer.
-        if let Some((key, words)) = going.words
-            && (taken || lost && going.act != Act::Comment)
-            && w.boxes.get(&key) == Some(&words)
-        {
-            w.boxes.remove(&key);
-            assert!(rt.state.typed.get(&key).is_none_or(|t| t.text != words), "{key} was sent, and its words are still there");
+        // Words go when they were taken, or may have been, and the box still has them.
+        for (key, words) in going.words {
+            let (request, _) = key.split_once('|').unwrap();
+            let went = taken && !(retired && !gone.is_empty()) || done.iter().any(|id| id == request) || !retired && gone.iter().any(|id| id == request) || lost && ended.as_deref() == Some(request);
+            if went && w.boxes.get(&key) == Some(&words) {
+                w.boxes.remove(&key);
+                if going.about.0.is_some() && w.quotes.get(request) == going.about.0.as_ref() {
+                    w.quotes.remove(request);
+                }
+                if going.about.1.is_some() && w.views.get(request) == going.about.1.as_ref() {
+                    w.views.remove(request);
+                }
+            }
         }
     }
 
@@ -1339,7 +1592,7 @@ mod orders {
                 if kind != Kind::Whole {
                     lists.iter_mut().for_each(|(.., ids)| ids.retain(|_| dice.roll(4) > 0));
                 }
-                let read = Read { kind, at: w.now, lists };
+                let read = Read { kind, at: w.now, lists, parked: w.parked.clone() };
                 w.say(format!("a read begins: {read:?}"));
                 w.reads.push(read);
             }
@@ -1356,20 +1609,32 @@ mod orders {
                 }
             }
             14 | 15 => {
-                // Not in an answer's own box while it's on its way, as that can't be typed in.
-                let shown = |q: &Question| {
-                    let listed = rt.state.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).flat_map(|d| answers::open_of(&rt.state, d)).any(|r| r.id == q.id);
-                    listed || answers::open_in(&rt.state, &w.chats[q.chat]).iter().any(|r| r.id == q.id)
-                };
-                let open: Vec<usize> = (0..w.questions.len()).filter(|i| w.questions[*i].closed.is_none() && shown(&w.questions[*i])).collect();
-                let Some(i) = dice.one(&open) else { return };
+                // Whatever is on its way, a person can go on typing.
+                let shown: Vec<usize> = (0..w.questions.len()).filter(|i| offered(&rt.state, w, &w.questions[*i])).collect();
+                let Some(i) = dice.one(&shown) else { return };
                 let id = w.questions[i].id.clone();
-                let key = if dice.roll(2) == 0 || w.questions[i].claimed { inbox::comment_key(&id) } else { format!("{id}|0") };
                 w.typed += 1;
-                let words = format!("words {}", w.typed);
-                w.say(format!("{key} says {words}"));
-                w.boxes.insert(key.clone(), words.clone());
-                rt.update(|s, _| _ = s.typed.insert(key, rune::TextEdit::new(&words)));
+                let n = w.typed;
+                match dice.roll(6) {
+                    0 => {
+                        w.say(format!("{id} quotes part {n}"));
+                        w.quotes.insert(id.clone(), format!("part {n}"));
+                        rt.update(|s, _| _ = s.asks.quotes.insert(id, format!("part {n}")));
+                    }
+                    1 => {
+                        let pin = feed::basis::ViewPin { session_id: "a".into(), name: "plan".into(), version: n };
+                        w.say(format!("{id} is pinned to version {n}"));
+                        w.views.insert(id.clone(), pin.clone());
+                        rt.update(|s, _| _ = s.asks.comment_views.insert(id, pin));
+                    }
+                    box_ => {
+                        let key = if box_ < 4 { inbox::comment_key(&id) } else { format!("{id}|0") };
+                        let words = format!("words {n}");
+                        w.say(format!("{key} says {words}"));
+                        w.boxes.insert(key.clone(), words.clone());
+                        rt.update(|s, _| _ = s.typed.insert(key, rune::TextEdit::new(&words)));
+                    }
+                }
             }
             16..=19 => press(rt, w, dice),
             20..=22 => comes_back(rt, w, dice),
@@ -1387,6 +1652,12 @@ mod orders {
         }
     }
 
+    /// Whether any card has it.
+    fn offered(s: &App, w: &World, q: &Question) -> bool {
+        let decided = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).flat_map(|d| answers::open_of(s, d)).any(|r| r.id == q.id);
+        decided || answers::open_in(s, &w.chats[q.chat]).iter().any(|r| r.id == q.id)
+    }
+
     fn check(s: &App, w: &mut World) {
         for q in &w.questions {
             let can = w.sendable(s, q);
@@ -1397,13 +1668,19 @@ mod orders {
             let waits = w.going.iter().any(|g| g.questions.iter().any(|i| w.questions[*i].id == q.id)) || q.stale || q.sent.is_some_and(|at| read.at < at + 7);
             assert!(waits || can && shown, "{} is listed by the newest read, and can't be answered", q.id);
         }
-        for (key, words) in &w.boxes {
-            let open = w.questions.iter().any(|q| key.split_once('|').is_some_and(|(id, _)| id == q.id) && q.closed.is_none());
-            let there = s.typed.get(key).map(|t| t.text.as_str());
-            assert!(!open || there == Some(words), "{key} said {words:?}, which wasn't taken, and it says {there:?}");
+        let boxes: std::collections::BTreeMap<String, String> = s.typed.iter().map(|(key, edit)| (key.clone(), edit.text.clone())).collect();
+        assert_eq!(boxes, w.boxes, "what's typed is the person's, whatever became of its question");
+        assert_eq!((&s.asks.quotes, &s.asks.comment_views), (&w.quotes, &w.views));
+        // What was offered and is still open stays somewhere, though lists leave it out.
+        for i in 0..w.questions.len() {
+            let there = offered(s, w, &w.questions[i]);
+            let q = &w.questions[i];
+            let busy = q.sent.is_some() || q.stale || w.going.iter().any(|g| g.questions.contains(&i));
+            assert!(!q.seen || q.closed.is_some() || busy || there, "{} is open, and it isn't offered any more", q.id);
+            w.questions[i].seen |= there;
         }
         for chat in 0..w.chats.len() {
-            if let Some(d) = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).find(|d| d.session_id == w.chats[chat])
+            if let Some(d) = s.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).find(|d| d.session_id == w.chats[chat] && !d.requests.is_empty())
                 && !w.cards.iter().any(|(_, card)| card == d)
             {
                 w.cards.push((chat, d.clone()));
