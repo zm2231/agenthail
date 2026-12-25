@@ -132,7 +132,7 @@ fn draw_as_a_plugin(rt: &mut Runtime<App>) {
         rt.frame(DT);
     }
     rt.frame(DT);
-    assert!(rt.presented("plugin-page").is_some(), "the plugin draws Home");
+    assert!(rt.presented("plugin-page-home").is_some(), "the plugin draws Home");
 }
 
 /// Set for these same tests to run with Home drawn by the plugin in `bake/plugins`.
@@ -221,7 +221,7 @@ fn your_move_shows_three_answerable_cards_and_the_rest_on_request() {
 }
 
 fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
-    let key = if key == "home-page" && std::env::var_os(AS_A_PLUGIN).is_some() { "plugin-page" } else { key };
+    let key = if key == "home-page" && std::env::var_os(AS_A_PLUGIN).is_some() { "plugin-page-home" } else { key };
     rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} is laid out")).rect
 }
 
@@ -476,7 +476,7 @@ fn a_plugin_draws_home_as_the_app_does_and_its_cards_are_answered_the_same() {
                 });
                 rt.frame(DT);
             }
-            assert!(texts(rt).iter().any(|t| t == "Neither"), "as a plugin: {} what's typed goes on where it was: {:?}", rt.presented("plugin-page").is_some(), texts(rt));
+            assert!(texts(rt).iter().any(|t| t == "Neither"), "as a plugin: {} what's typed goes on where it was: {:?}", rt.presented("plugin-page-home").is_some(), texts(rt));
         });
         same(&mut both, "typing in a card as another comes and goes");
         both.iter_mut().for_each(|rt| rt.update(|s, _| s.ov.needs = was.clone()));

@@ -856,8 +856,9 @@ impl Plugin {
             }
         }
         room.cards.take();
-        // One name however it was drawn, so a press or a cursor on it is still on it after.
-        let made = made.map(|page| page.map(|page| page.key("plugin-root")));
+        // One name however it was drawn, so a press or a cursor on it is still on it after, and the plugin's own, so neither
+        // carries over to another's page.
+        let made = made.map(|page| page.map(|page| page.key(format!("plugin-root-{}", self.name))));
         *self.broke.borrow_mut() = made.as_ref().err().map(|why| {
             eprintln!("agenthail: plugin {}: {}", self.name, why.message);
             Broke { why: why.clone(), version: self.script.version() }
@@ -1095,7 +1096,7 @@ pub fn poll(s: &mut App, at: f64, tx: &mut Tx) -> bool {
         plugin.shared.rooms.borrow().values().for_each(|room| room.drawn.set(0));
         // Weighed first, so nothing it left for later runs.
         changed |= plugin.weigh() || plugin.script.poll(at, tx);
-        asked.append(&mut plugin.shared.asked.borrow_mut());
+        asked.extend(plugin.shared.asked.take().into_iter().map(|go| (plugin.name, go)));
     }
     let open: Vec<Id> = crate::ui::window::main_panes(s).iter().map(|p| p.id).collect();
     s.plugins.typed.retain(|(_, pane), _| open.contains(pane));
@@ -1105,18 +1106,18 @@ pub fn poll(s: &mut App, at: f64, tx: &mut Tx) -> bool {
             plugin.shared.room.take();
         }
     }
-    for go in asked {
+    for (by, go) in asked {
         changed = true;
         crate::ui::window::within(s, crate::ui::window::MAIN, |s| {
             if let Some(rest) = send_all(s, go, tx) {
-                rest.asked.into_iter().for_each(|what| answer(s, rest.from, what, tx));
+                rest.asked.into_iter().for_each(|what| answer(s, by, rest.from, what, tx));
             }
         });
     }
     changed
 }
 
-fn answer(s: &mut App, from: Id, what: What, tx: &mut Tx) {
+fn answer(s: &mut App, by: &str, from: Id, what: What, tx: &mut Tx) {
     let in_use = s.chats.active() == from;
     match what {
         What::Open { at, tab } => {
@@ -1140,7 +1141,8 @@ fn answer(s: &mut App, from: Id, what: What, tx: &mut Tx) {
             crate::ui::window::asked(s, |s| crate::commands::run(s, &command, tx));
         }
         What::Show(key) => {
-            if let Some(page) = s.chats.get(from).map(|pane| pane.key("plugin-page")) {
+            // Nothing if another plugin's page is there now.
+            if let Some(page) = s.chats.get(from).map(|pane| pane.key(&page_key(by))) {
                 tx.scroll_into_view_in(page, key);
             }
         }
@@ -1247,6 +1249,11 @@ pub fn draw(s: &App, cx: &mut Cx<App>, plugin: &Plugin, chrome: &rune_kit::KitTh
     framed(s, cx, plugin, page, chrome, None)
 }
 
+/// What a plugin's page scrolls under.
+pub fn page_key(plugin: &str) -> String {
+    format!("plugin-page-{plugin}")
+}
+
 fn broken(plugin: &Plugin, why: &ScriptError, k: &rune_kit::Kit) -> El {
     let why: String = why.message.chars().take(LONGEST_LINE).collect();
     rune::col()
@@ -1265,7 +1272,7 @@ fn framed(s: &App, cx: &mut Cx<App>, plugin: &Plugin, page: El, chrome: &rune_ki
         let k = cx.kit();
         let title = crate::over::nav::title(s, &k, crate::over::ui::crumb(&[(&plugin.manifest.title, true)], &k));
         let page = rune::col()
-            .key(s.chat().key("plugin-page"))
+            .key(s.chat().key(&page_key(plugin.name)))
             .w_full()
             .h_full()
             // As a web page does. What the plugin made is left as it is: its size and any scrolling are its own.
