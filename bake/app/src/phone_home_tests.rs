@@ -581,6 +581,38 @@ fn slide(rt: &mut Runtime<App>, end: rune::TouchPhase, mut during: impl FnMut(&R
 }
 
 #[test]
+fn a_swipe_lands_by_itself_whether_or_not_the_page_is_still_moving() {
+    if !isolated("home::phone::a_swipe_lands_by_itself_whether_or_not_the_page_is_still_moving") {
+        return;
+    }
+    on_a_phone();
+    let dir = Dir::new("phone-home-lands");
+    let (home, project) = (agenthail_ui::nav::Route::home(), agenthail_ui::nav::Route::project("p1"));
+    let wide = Screen::Phone.size().0;
+    // Held where it ends, the page has no way left to go, and nothing moves once the finger lifts.
+    for (path, still, at) in [(vec![4.0, 244.0], false, &home), (vec![0.0, wide, wide, wide], true, &home), (vec![4.0, 124.0, 4.0, 4.0, 4.0], true, &project)] {
+        // With nobody working there's no dot blinking, whose frames would do as well.
+        let mut rt = placed(opened(&dir, Screen::Phone.size(), false, Scene { sessions: Vec::new(), decisions: Some(Vec::new()), ..day() }), Screen::Phone);
+        go(&mut rt, project.clone());
+        let mut clock = 10.0;
+        rt.touch(5, rune::TouchPhase::Started, path[0], 400.0, clock);
+        for to in path.windows(2) {
+            for i in 1..=20 {
+                clock += 0.02;
+                rt.touch(5, rune::TouchPhase::Moved, to[0] + (to[1] - to[0]) * i as f32 / 20.0, 400.0, clock);
+                rt.frame(DT);
+            }
+        }
+        assert!(crate::shell::swipe::sliding(&rt.state), "{path:?}");
+        rt.touch(5, rune::TouchPhase::Ended, path[path.len() - 1], 400.0, clock + 0.02);
+        rt.frame(DT);
+        assert_eq!(rt.animating(), !still, "{path:?}");
+        left_alone(&mut rt, &agenthail_ui::wake::MAIN, &format!("{path:?}"), |rt| !crate::shell::swipe::sliding(&rt.state));
+        assert_eq!(rt.state.route(), Some(at), "{path:?}");
+    }
+}
+
+#[test]
 fn an_open_question_is_still_open_after_the_back_button_or_a_swipe_back() {
     if !isolated("home::phone::an_open_question_is_still_open_after_the_back_button_or_a_swipe_back") {
         return;

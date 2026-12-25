@@ -250,7 +250,8 @@ fn dragged(s: &mut App, d: &mut Drag, by: f32, speed: f32, still: bool, tx: &mut
             let at = Instant::now() + LANDS_IN;
             sl.lands = Some((at, commit));
             sl.release(commit, speed);
-            wake::by(at);
+            // Asked for here, as `live_only` keeps the app from being polled, and the page may have no way left to move.
+            s.wake.until(tx, at);
             tx.live_only();
         }
     }

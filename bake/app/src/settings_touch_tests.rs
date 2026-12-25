@@ -301,6 +301,26 @@ fn a_swipe_back_from_a_settings_page_follows_the_finger() {
     assert!(shown(&rt, "settings-front"));
 }
 
+#[test]
+fn a_swipe_back_held_where_it_ends_lands_by_itself() {
+    if !isolated("settings_touch::a_swipe_back_held_where_it_ends_lands_by_itself") {
+        return;
+    }
+    let mut rt = phone(PHONE);
+    show(&mut rt, 1);
+    let mut at = 1.0;
+    rt.touch(7, rune::TouchPhase::Started, 0.0, 400.0, at);
+    for i in 1..=40 {
+        at += 0.02;
+        rt.touch(7, rune::TouchPhase::Moved, PHONE.0 * (i as f32 / 20.0).min(1.0), 400.0, at);
+        rt.frame(DT);
+    }
+    rt.touch(7, rune::TouchPhase::Ended, PHONE.0, 400.0, at + 0.02);
+    rt.frame(DT);
+    assert!(!rt.animating() && shown(&rt, "settings-front"));
+    super::phone::left_alone(&mut rt, &agenthail_ui::wake::SETTINGS, "Settings", |rt| !shown(rt, "settings-front"));
+}
+
 fn faults(rt: &mut Runtime<Prefs>, page: &str, size: (f32, f32)) -> std::collections::BTreeSet<String> {
     let mut found = std::collections::BTreeSet::new();
     let small = |e: &rune::ElementInfo| ["button", "link", "combobox", "menuitem", "tab", "switch", "radio", "checkbox"].contains(&&*e.role) && e.rect[3] > 0.0 && e.rect[3] < form::TARGET - 0.5;

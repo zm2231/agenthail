@@ -139,6 +139,23 @@ pub(super) fn landed(rt: &mut Runtime<App>) {
     frames(rt);
 }
 
+/// Runs a window in real time as a phone does, with a frame only when something moves, its bell rings or a wake is due,
+/// until `done`.
+pub(super) fn left_alone<S: 'static>(rt: &mut Runtime<S>, bell: &feed::wake::Bell, what: &str, done: impl Fn(&Runtime<S>) -> bool) {
+    let started = std::time::Instant::now();
+    let mut last = started;
+    while !done(rt) {
+        // Sooner than anything else would wake it.
+        assert!(started.elapsed() < WAIT / 2, "{what}: nothing wakes the app");
+        std::thread::sleep(std::time::Duration::from_millis(4));
+        let since = last.elapsed().as_secs_f64();
+        if rt.animating() || rt.wake_deadline().is_some_and(|due| due <= rt.clock() + since) || bell.rung() {
+            rt.frame(since);
+            last = std::time::Instant::now();
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Arrives {
     Together,
