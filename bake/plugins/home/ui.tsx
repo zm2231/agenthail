@@ -81,7 +81,7 @@ function CardToCome() {
 function Problem() {
     return (
         <row w="full" maxW={760} gap={12} align="center">
-            <text type="body" color="fail" grow={1} minW={0}>{app.needs.problem ?? ""}</text>
+            <text type="body" color="fail" grow={1} minW={0} wrap>{app.needs.problem ?? ""}</text>
             <button label="Retry" onPress={() => run("refresh")} />
         </row>
     );
@@ -89,7 +89,7 @@ function Problem() {
 
 function YourMove() {
     const { state, list, nothing, notes } = app.needs;
-    const said = notes.map((note) => <text type="meta" color="ink2" w="full">{note}</text>);
+    const said = notes.map((note) => <text type="meta" color="ink2" w="full" wrap>{note}</text>);
     if (list.length === 0) {
         const heading = <text type="title" color="ink">Your move</text>;
         if (state === "looking") return <col w="full" gap={12}>{heading}<CardToCome /><CardToCome /></col>;
@@ -103,12 +103,14 @@ function YourMove() {
     return (
         <col key="home-your-move" w="full" gap={12}>
             <measured name="needs-head">
-                <row w="full" gap={8} align="center">
-                    <text type="title" color="ink">Your move</text>
-                    {state === "known" ? <text type="meta" color="you">{`${list.length}`}</text> : null}
-                </row>
-                {state === "failed" ? <Problem /> : null}
-                {said}
+                <col w="full" gap={12}>
+                    <row w="full" gap={8} align="center">
+                        <text type="title" color="ink">Your move</text>
+                        {state === "known" ? <text type="meta" color="you">{`${list.length}`}</text> : null}
+                    </row>
+                    {state === "failed" ? <Problem /> : null}
+                    {said}
+                </col>
             </measured>
             {shown.map((need) => <measured name={`card-${need.id}`}><need id={need.id} /></measured>)}
             {list.length > fit ? (
@@ -164,7 +166,7 @@ function Projects({ active, quiet }: { active: Project[]; quiet: Project[] }) {
                 {heading}
                 <col w="full" gap={12} align="start">
                     <text type="body" color="ink2">Add a project to start</text>
-                    <row key="home-add-project"><button label="Add project" icon="plus" onPress={() => run("addProject")} /></row>
+                    <row key="home-add-project"><button label="Add project" icon="plus" small quiet onPress={() => run("addProject")} /></row>
                 </col>
             </col>
         );

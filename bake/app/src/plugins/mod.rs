@@ -620,12 +620,18 @@ fn icon_named(name: &str) -> Result<&'static rune::Icon, String> {
 /// `<button label="Add project" icon="plus" onPress={…} />`: the app's own.
 fn button(shared: &Weak<Shared>, args: &mut NodeArgs) -> Result<El, String> {
     let label = args.string("label").or(args.content()).ok_or("a button needs a label")?.to_string();
-    let mut button = rune_kit::Button::new(label).control_size(rune_kit::ControlSize::Small);
+    let mut button = rune_kit::Button::new(label).variant(rune_kit::ButtonVariant::Neutral);
     if let Some(name) = args.string("icon") {
         button = button.icon(icon_named(name)?);
     }
     let k = kit(shared)?;
-    let made = crate::ui::quiet_button(button, &k).control_size(rune_kit::ControlSize::Small).build(&k);
+    if args.flag("quiet") {
+        button = crate::ui::quiet_button(button, &k);
+    }
+    if args.flag("small") {
+        button = button.control_size(rune_kit::ControlSize::Small);
+    }
+    let made = button.build(&k);
     Ok(args.on_press(made, "onPress"))
 }
 
@@ -771,7 +777,7 @@ fn load(name: &str, built: Built, now: Rc<Data>) -> Plugin {
         .time_limit(GO)
         .memory_limit(MEMORY)
         .node(HostNode::new("needCard", move |args| need(&needs_in, args)).props(|name| name == "id"))
-        .node(HostNode::new("appButton", move |args| button(&buttons_in, args)).props(|name| ["label", "icon", "onPress"].contains(&name)))
+        .node(HostNode::new("appButton", move |args| button(&buttons_in, args)).props(|name| ["label", "icon", "small", "quiet", "onPress"].contains(&name)))
         .node(HostNode::new("nameAvatar", move |args| avatar(&avatars_in, args)).props(|name| name == "name"))
         .node(HostNode::new("appIcon", move |args| app_icon(&icons_in, args)).props(|name| ["name", "size", "color"].contains(&name)))
         .node(HostNode::new("measuredBox", move |args| measured(&measures_in, args)).props(|name| name == "name"))

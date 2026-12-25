@@ -36,7 +36,7 @@ These look and work as they do everywhere else in the app:
 | | |
 |---|---|
 | `<text type="page\|title\|strong\|body\|meta">` | A text style of the app's. Any `size` follows the text size a person chose; `scaled(n)` does the same for heights. |
-| `<button label icon onPress />` | |
+| `<button label icon small quiet onPress />` | |
 | `<icon name size color />`, `<avatar name />` | An unknown icon name says which there are. |
 | `<need id />` | The card for one of `app.needs.list`, with its answers. The plugin says where it goes; it can't read what's picked or answer. Once a page, and not in a `virtualList`'s row. |
 | `<measured name>…</measured>` | `height(name)` is how tall it was, for a page that shows only what fits. |

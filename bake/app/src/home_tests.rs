@@ -431,6 +431,20 @@ fn a_plugin_draws_home_as_the_app_does_and_its_cards_are_answered_the_same() {
             assert_eq!(app, plugin, "{step} at {size:?}, text {scale}");
         };
         same(&mut both, "as it opens");
+        let notes = |both: &mut [Runtime<App>; 2], notes: &[&str]| {
+            for rt in both.iter_mut() {
+                let notes = notes.iter().map(|n| n.to_string()).collect();
+                rt.update(move |s, _| s.ov.inbox.inbox.as_mut().unwrap().notes = notes);
+            }
+        };
+        notes(&mut both, &["The laptop didn't answer.", "And the studio said a good deal more than fits on a line of this page, as computers sometimes do when they have been asked and could not find their decisions."]);
+        same(&mut both, "with what other computers said");
+        notes(&mut both, &[]);
+        same(&mut both, "and without again");
+        both.iter_mut().for_each(|rt| rt.update(|s, _| s.ov.inbox.unreached = true));
+        same(&mut both, "when this computer's couldn't be read");
+        both.iter_mut().for_each(|rt| rt.update(|s, _| s.ov.inbox.unreached = false));
+        same(&mut both, "and once it was");
         if size.1 < 2000.0 {
             continue;
         }
