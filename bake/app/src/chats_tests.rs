@@ -255,6 +255,12 @@ impl Both {
             f(rt);
             rest(rt);
         });
+        // What the open chat hears from elsewhere comes to each in its own time.
+        let start = std::time::Instant::now();
+        while laid(&self.rts[0], self.size.1) != laid(&self.rts[1], self.size.1) && start.elapsed().as_millis() < 1500 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            self.rts.iter_mut().for_each(frames);
+        }
         self.same(step);
     }
 
@@ -893,6 +899,21 @@ fn one_press_narrows_and_opens_up_the_list_it_asks_for_and_a_page_that_breaks_ha
         assert_eq!((says(&rt, "open p4"), listing::state(&rt.state).expanded.len()), (news, usize::from(news)), "news {news}");
     }
 
+    // Two lists asked for in one press: the first's is over all the same.
+    set(&mut rt, 1);
+    server.down.store(true, Ordering::SeqCst);
+    tap(&mut rt, "both");
+    rest(&mut rt);
+    server.down.store(false, Ordering::SeqCst);
+    rt.update(|s, _| {
+        for scope in [3, all] {
+            listing::state_mut(s).scope = scope;
+            listing::retry(s);
+        }
+    });
+    rest(&mut rt);
+    assert!(!says(&rt, "open p4") && listing::current(&rt.state));
+
     run(&mut rt, "plugin.mine.fail");
     assert!(says(&rt, "All statuses"), "the app's own page is back");
     rt.state.ov.notice = None;
@@ -900,4 +921,51 @@ fn one_press_narrows_and_opens_up_the_list_it_asks_for_and_a_page_that_breaks_ha
     run(&mut rt, "plugin.mine.archived");
     assert_eq!((asked(&server), listing::request(&rt.state).scope.as_str()), (was, "all"), "it has no say over the app's page");
     assert!(rt.state.ov.notice.is_some());
+}
+
+#[test]
+fn a_list_that_fails_to_change_takes_in_nothing_of_the_one_asked_for() {
+    if !isolated("chats::a_list_that_fails_to_change_takes_in_nothing_of_the_one_asked_for") {
+        return;
+    }
+    let dir = Dir::new("chats-failed");
+    let (mut rt, server) = opened(&dir, (1440.0, 900.0), false);
+    // More of the project than was read is asked for just as another list is.
+    let all = feed::listing::SCOPES.iter().position(|(_, scope)| *scope == "all").unwrap();
+    let recent = listing::state(&rt.state).scope;
+    let had: Vec<String> = { let mut ids: Vec<_> = listing::state(&rt.state).listing.as_ref().unwrap().rows.keys().cloned().collect(); ids.sort(); ids };
+    server.down.store(true, Ordering::SeqCst);
+    let was = server.asked.lock().unwrap().len();
+    rt.update(|s, _| {
+        listing::unfold(s, "p2".into(), true);
+        listing::unfold(s, "p4".into(), true);
+        listing::state_mut(s).scope = all;
+    });
+    rest(&mut rt);
+    server.down.store(false, Ordering::SeqCst);
+    frames(&mut rt);
+    std::thread::sleep(std::time::Duration::from_millis(100));
+    frames(&mut rt);
+    let tried = server.asked.lock().unwrap()[was..].to_vec();
+    assert!(tried.len() == 1 && !tried[0].contains("projectId=p"), "{tried:?}");
+    let now: Vec<String> = { let mut ids: Vec<_> = listing::state(&rt.state).listing.as_ref().unwrap().rows.keys().cloned().collect(); ids.sort(); ids };
+    assert_eq!(now, had);
+    // News reads it after all, and it starts folded, as a list just turned to does.
+    rt.update(|s, _| listing::news(s));
+    let start = std::time::Instant::now();
+    while !listing::current(&rt.state) {
+        assert!(start.elapsed() < WAIT, "it's read");
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        rt.frame(DT);
+    }
+    assert!(listing::state(&rt.state).expanded.is_empty());
+    // The same list read again keeps what's open.
+    rt.update(|s, _| listing::unfold(s, "p4".into(), true));
+    rest(&mut rt);
+    rt.update(|s, _| listing::retry(s));
+    rest(&mut rt);
+    assert_eq!(listing::state(&rt.state).expanded.len(), 1);
+    rt.update(|s, _| listing::state_mut(s).scope = recent);
+    rest(&mut rt);
+    assert!(!listing::state(&rt.state).listing.as_ref().unwrap().rows.contains_key("old"), "no archived chat among the recent");
 }

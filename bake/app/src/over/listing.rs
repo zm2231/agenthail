@@ -179,6 +179,7 @@ pub fn unfold(s: &mut App, project: String, all: bool) {
 fn ask(s: &mut App, read: Read, request: Request) {
     let Some(client) = s.hosts.client().cloned() else { return };
     let st = state_mut(s);
+    st.opened.take_if(|(of, _)| *of != request);
     st.seq += 1;
     if matches!(read, Read::First | Read::Again) {
         st.due = None;
@@ -312,7 +313,7 @@ fn take(s: &mut App, read: Read, request: Request, got: Result<Got, String>) {
             }
             // Whichever read brings a list, what was opened up in it before it was here is.
             let opened = st.opened.take().filter(|(of, _)| *of == request).map(|(_, projects)| projects);
-            if read == Read::First || opened.is_some() {
+            if read == Read::First || opened.is_some() || st.shown.as_ref() != Some(&request) {
                 st.expanded = opened.unwrap_or_default();
             }
             if read != Read::More {
@@ -393,6 +394,10 @@ pub fn poll(s: &mut App) -> bool {
         return true;
     }
     let st = state(s);
+    // One that failed to change stays as it was read: what's asked for now isn't more of it.
+    if st.shown.as_ref() != Some(&want) {
+        return changed;
+    }
     let short = st.listing.as_ref().map(Listing::short).unwrap_or_default();
     let paged = st.listing.as_ref().is_some_and(|l| l.next.is_some());
     if let Some(project) = short.into_iter().find(|p| st.expanded.contains(p) && !st.filled.contains(p) && (!p.is_empty() || paged)) {
