@@ -365,11 +365,6 @@ pub fn pump(s: &mut App) -> bool {
             Page::new()
         });
         page.wanted = page.wanted.max(*version);
-        // A newer one is worth another go. The same one waits to be asked for.
-        if page.wanted > page.tried && page.fetching.is_none() && matches!(page.state, State::Failed(_)) {
-            page.state = State::Loading;
-            changed = true;
-        }
     }
     // One whose tab was closed stops with it, whatever it was doing.
     let over: Vec<Key> = s.views.pages.keys().filter(|k| !k.place.stands(s)).cloned().collect();
@@ -397,6 +392,11 @@ pub fn pump(s: &mut App) -> bool {
         } else if let Some((key, id, result)) = s.views.settle(done) {
             reply(s, &key, id, &result);
         }
+    }
+    // A newer one is worth another go, before anyone sees the old one's error. The same one waits to be asked for.
+    for page in s.views.pages.values_mut().filter(|p| p.wanted > p.tried && p.fetching.is_none() && matches!(p.state, State::Failed(_))) {
+        page.state = State::Loading;
+        changed = true;
     }
     let fetch: Vec<Key> = s
         .views

@@ -1559,6 +1559,8 @@ fn a_view_that_failed_is_tried_again_when_a_newer_one_comes_and_words_cost_it_no
     let client = feed::catalog::Client::new(&format!("http://{}", listener.local_addr().unwrap()), "t");
     let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let count = asked.clone();
+    let held = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hold = held.clone();
     std::thread::spawn(move || {
         for mut stream in listener.incoming().flatten() {
             let mut line = String::new();
@@ -1568,6 +1570,9 @@ fn a_view_that_failed_is_tried_again_when_a_newer_one_comes_and_words_cost_it_no
                 count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             }
             while reader.read_line(&mut line).unwrap_or(0) > 2 {}
+            while hold.load(std::sync::atomic::Ordering::SeqCst) {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
             let _ = write!(stream, "HTTP/1.1 404 Not Found\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
         }
     });
@@ -1594,6 +1599,23 @@ fn a_view_that_failed_is_tried_again_when_a_newer_one_comes_and_words_cost_it_no
     failed(&mut rt, 2);
     shows_a_view(&mut rt, "a", 2);
     failed(&mut rt, 3);
+    // One that fails after a newer has come isn't told of: the newer is asked for in the same go.
+    let hold = |on| held.store(on, std::sync::atomic::Ordering::SeqCst);
+    hold(true);
+    shows_a_view(&mut rt, "a", 3);
+    while asked() < 4 {
+        rt.frame(DT);
+    }
+    shows_a_view(&mut rt, "a", 4);
+    hold(false);
+    let start = std::time::Instant::now();
+    while asked() < 5 {
+        assert!(start.elapsed() < WAIT);
+        assert!(!matches!(rt.state.views.state(&key), State::Failed(_)) || asked() >= 5, "the old one's error shows");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+        rt.frame(DT);
+    }
+    failed(&mut rt, 5);
 
     let seen = |rt: &Runtime<App>| rt.state.panes["a"].views.get().cloned();
     let (was, had) = (seen(&rt), rt.state.panes["a"].blocks.len());
