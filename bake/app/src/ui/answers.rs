@@ -19,6 +19,8 @@ pub struct Attempt {
     /// The questions, by `key`.
     pub keys: Vec<String>,
     pub since: Option<Instant>,
+    /// The key a comment went with.
+    pub key: String,
     /// A comment, which leaves its question as it is. The daemon can leave the others' out of its lists while it passes them on.
     pub comment: bool,
     /// What was in the boxes it was sent from.
@@ -123,11 +125,11 @@ pub fn key_for(s: &mut App, mut said: Said, chat: &str, client: &feed::catalog::
     key
 }
 
-/// What came of sending this.
-pub fn came_of(s: &mut App, said: &Said, error: Option<&RespondError>) {
+/// What came of sending this with `key`. It says nothing of the same words sent with another, even where their work is shared.
+pub fn came_of(s: &mut App, key: &str, said: &Said, error: Option<&RespondError>) {
     let rekeyed = &s.rekeyed;
     s.asks.unsettled.retain_mut(|u| {
-        if !u.said.same(said) {
+        if u.key != key {
             return true;
         }
         // What's said to an id the chat no longer has says nothing of the first one.

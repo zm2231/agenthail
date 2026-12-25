@@ -262,7 +262,9 @@ impl Both {
         });
         // What the open chat hears from elsewhere comes to each in its own time.
         let start = std::time::Instant::now();
-        while laid(&self.rts[0], self.size.1) != laid(&self.rts[1], self.size.1) && start.elapsed().as_millis() < 1500 {
+        let asked = || self.servers.each_ref().map(|server| server.asked.lock().unwrap().clone());
+        let unlike = |rts: &[Runtime<App>; 2]| laid(&rts[0], self.size.1) != laid(&rts[1], self.size.1) || { let [app, plugin] = asked(); app != plugin };
+        while unlike(&self.rts) && start.elapsed().as_millis() < 1500 {
             std::thread::sleep(std::time::Duration::from_millis(10));
             self.rts.iter_mut().for_each(frames);
         }

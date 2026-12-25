@@ -59,6 +59,7 @@ struct Replied {
     id: String,
     who: String,
     said: answers::Said,
+    key: String,
     host: String,
 }
 
@@ -360,8 +361,8 @@ pub fn acted_for_test(s: &mut crate::App, d: &Decision, outcome: &str, (done, go
 }
 
 #[cfg(test)]
-pub fn replied_for_test(s: &mut crate::App, d: &Decision, words: &str, result: Result<(), RespondError>) {
-    let sent = Replied { id: d.id(), who: "the chat".into(), said: reply_said(d, words), host: d.host.clone() };
+pub fn replied_for_test(s: &mut crate::App, d: &Decision, words: &str, key: &str, result: Result<(), RespondError>) {
+    let sent = Replied { id: d.id(), who: "the chat".into(), said: reply_said(d, words), key: key.into(), host: d.host.clone() };
     let _ = s.ov.inbox.tx.send(Done::Replied(sent, result.map(|()| "Sent".into())));
 }
 
@@ -522,7 +523,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 let unsure = result.as_ref().is_err_and(|(e, _)| e.maybe_delivered);
                 let mut decided: Vec<crate::over::Target> = Vec::new();
                 st.acting.remove(&id);
-                let answers::Attempt { keys: going, since, words, answers: answered, covers: covered, .. } = st.going.remove(&id).unwrap_or_default();
+                let answers::Attempt { keys: going, since, key: sent_with, words, answers: answered, covers: covered, .. } = st.going.remove(&id).unwrap_or_default();
                 let mut failed = None;
                 let refusal = result.as_ref().err().filter(|_| !unsure).map(|(e, _)| e.clone());
                 // The one it ended on. Those after it weren't tried.
@@ -612,7 +613,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                     settle_part(s, &acted_id, &over, &done);
                 }
                 if outcome == COMMENTED {
-                    words.iter().for_each(|w| answers::came_of(s, &answers::Said::comment(w.clone()), error.as_ref()));
+                    words.iter().for_each(|w| answers::came_of(s, &sent_with, &answers::Said::comment(w.clone()), error.as_ref()));
                 }
                 // Words go with what was taken, or may have been. A comment that may have been stays in its box, to ask about.
                 let went = |w: &&answers::Words| {
@@ -680,7 +681,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                     }
                 }
             }
-            Done::Replied(Replied { mut id, who, said, host }, result) => {
+            Done::Replied(Replied { mut id, who, said, key, host }, result) => {
                 changed = true;
                 // Its card can go by another id by now.
                 if !st.replying.contains(&id)
@@ -690,7 +691,7 @@ fn drain_done(s: &mut crate::App) -> bool {
                 }
                 let replied_id = id.clone();
                 st.replying.remove(&id);
-                answers::came_of(s, &said, result.as_ref().err());
+                answers::came_of(s, &key, &said, result.as_ref().err());
                 let st = &mut s.ov.inbox;
                 match result {
                     Ok(outcome) => {
@@ -1062,7 +1063,16 @@ fn follow_cards(st: &mut State) {
     let used = |st: &State, id: &str| st.replies.contains_key(id) || st.replying.contains(id);
     for old in st.covers.keys().filter(|id| !now.contains_key(*id) && used(st, id)).cloned().collect::<Vec<_>>() {
         let Some((new, (_, hold))) = now.iter().find(|(_, (all, _))| all.iter().any(|work| st.covers[&old].contains(work))) else { continue };
-        crate::move_key(&mut st.replies, &old, new);
+        // Another reply can be written there already. Both stay.
+        let there = st.replies.get(new).map(|t| t.text.trim().to_string()).unwrap_or_default();
+        if let Some(moved) = st.replies.remove(&old) {
+            let words = moved.text.trim().to_string();
+            match (there.is_empty(), words.is_empty() || words == there) {
+                (true, _) => _ = st.replies.insert(new.clone(), moved),
+                (false, true) => {}
+                (false, false) => _ = st.replies.insert(new.clone(), TextEdit::new(format!("{there}\n{words}"))),
+            }
+        }
         crate::move_member(&mut st.replying, &old, new);
         if let Some((_, note)) = st.notes.remove(&old) {
             st.notes.entry(new.clone()).or_insert((hold.clone(), note));
@@ -1109,7 +1119,7 @@ fn send_reply(s: &mut crate::App, d: &Decision) {
             Delivered::QueuedUntilAnswer(_) => Ok(format!("Queued for {who} until it answers")),
             Delivered::Sent | Delivered::Steered | Delivered::NotSteered => Ok(format!("Sent to {who}")),
         });
-        let _ = tx.send(Done::Replied(Replied { id, who, said, host }, result));
+        let _ = tx.send(Done::Replied(Replied { id, who, said, key, host }, result));
     });
 }
 
@@ -1161,7 +1171,7 @@ pub fn comment_again(s: &mut crate::App, session: &str, request: &str) {
     let (asked, request) = (request, request.to_string());
     let free = !s.ov.inbox.acting.contains(&d.id()) && !answers::busy(s, &d.session_id, asked);
     let key = s.hosts.client().cloned().filter(|_| free).map(|client| answers::key_for(s, answers::Said::comment(words.clone()), &d.session_id, &client)).unwrap_or_default();
-    let sent = answers::Attempt { comment: true, words: vec![words], ..Default::default() };
+    let sent = answers::Attempt { comment: true, key: key.clone(), words: vec![words], ..Default::default() };
     act(s, &d, COMMENTED, &[asked], Vec::new(), sent, move |client, d| {
         client.comment_decision(&d.session_id, &request, &text, &quote, view.as_ref(), &key).map_err(|e| (e, request_hold(&d.session_id, &request)))?;
         Ok(None)

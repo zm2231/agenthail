@@ -2548,13 +2548,14 @@ mod orders {
     fn reply_comes_back(rt: &mut Runtime<App>, w: &mut World, dice: &mut Dice, going: Going) {
         let (card, (id, (words, ..))) = (going.card.unwrap(), going.words.into_iter().next().unwrap());
         let words = words.unwrap();
+        let sent_with = going.key.as_ref().unwrap().1.clone();
         let result = w.takes(going.key.unwrap(), &what(&(Some(words.clone()), None, None)), &going.asked, dice);
         w.say(format!("{words} for {} comes back: {:?}", going.to, result.as_ref().map_err(|e| &e.code)));
         let failed = result.is_err();
         if !failed && w.boxes.get(&id) == Some(&words) {
             w.boxes.remove(&id);
         }
-        rt.update(|s, _| inbox::replied_for_test(s, &card, &words, result));
+        rt.update(|s, _| inbox::replied_for_test(s, &card, &words, &sent_with, result));
         told(rt, usize::from(failed), "a reply");
     }
 
@@ -2904,4 +2905,73 @@ mod orders {
     /// Later ones that found something.
     const FOUND: [u64; 7] = [120, 403, 528, 1361, 9722, 107, 6579];
     const STEPS: usize = 120;
+}
+
+#[test]
+fn two_parked_cards_that_become_one_keep_both_replies_and_each_send_its_own_mark() {
+    if !isolated("answers::two_parked_cards_that_become_one_keep_both_replies_and_each_send_its_own_mark") {
+        return;
+    }
+    use crate::over::inbox;
+    let row = |work: &str, why: &str| -> serde_json::Value {
+        let mut row = row_of("parked");
+        (row["key"], row["workItem"], row["since"]) = (json!(format!("parked:{work}")), json!(work), json!(format!("2026-11-27T08:5{}:00Z", work.as_bytes()[5] - b'a')));
+        for field in ["reason", "question", "why", "need"] {
+            if row.get(field).is_some() {
+                row[field] = json!(why);
+            }
+        }
+        row
+    };
+    let read = |rt: &mut Runtime<App>, rows: Vec<serde_json::Value>| {
+        let rows = rows.into_iter().map(|row| serde_json::from_value(row).unwrap()).collect();
+        rt.update(|s, _| inbox::read_for_test(s, answers::now(), rows));
+        rt.frame(DT);
+        rt.state.ov.inbox.inbox.iter().flat_map(|i| &i.decisions).filter(|d| d.is_parked()).cloned().collect::<Vec<_>>()
+    };
+    let dir = Dir::new("answers-reply-merge");
+    let mut rt = runtime(app(vec![session("a", 0, json!({"capabilities": {"send": true}}))], &dir), (1440.0, 900.0));
+    let server = Server::new(Vec::new());
+    server.unread.store(true, Ordering::SeqCst);
+    rt.update(|s, _| s.hosts.connected(server.client.clone()));
+    let apart = || vec![row("work-a", "Which index?"), row("work-b", "Whose name?")];
+    let cards = read(&mut rt, apart());
+    assert_eq!(cards.len(), 2, "they wait for different things");
+    let type_in = |rt: &mut Runtime<App>, card: &feed::decisions::Decision, words: &str| {
+        let (id, words) = (card.id(), rune::TextEdit::new(words));
+        rt.update(move |s, _| _ = s.ov.inbox.replies.insert(id, words));
+    };
+    type_in(&mut rt, &cards[0], "Use the existing index");
+    type_in(&mut rt, &cards[1], "Use the author's full name");
+    let one = read(&mut rt, vec![row("work-a", "Which index?"), row("work-b", "Which index?")]);
+    assert_eq!(one.len(), 1);
+    let said = |rt: &Runtime<App>, card: &feed::decisions::Decision| rt.state.ov.inbox.replies.get(&card.id()).map(|t| t.text.clone()).unwrap_or_default();
+    for words in ["Use the existing index", "Use the author's full name"] {
+        assert!(said(&rt, &one[0]).contains(words), "{:?}", said(&rt, &one[0]));
+    }
+    let cards = read(&mut rt, apart());
+    assert!(cards.iter().map(|card| said(&rt, card)).collect::<String>().contains("Use the author's full name"), "nor when they part again");
+
+    // One reply for both is on its way as they part, and the second card's is sent as new. What comes of the first says
+    // nothing of that one.
+    rt.update(|s, _| s.ov.inbox.replies.clear());
+    let both = read(&mut rt, vec![row("work-a", "Which index?"), row("work-b", "Which index?")]).remove(0);
+    type_in(&mut rt, &both, "Keep it");
+    let lost = || feed::catalog::RespondError { message: "no answer came".into(), code: "timeout".into(), maybe_delivered: true, answered: false, reply: serde_json::Value::Null, status: 0 };
+    server.holds.store(true, Ordering::SeqCst);
+    rt.update(|s, _| inbox::reply(s, &both));
+    let first = answers::key_of(&rt.state, &inbox::reply_said(&both, "Keep it")).unwrap();
+    let b = read(&mut rt, apart()).into_iter().find(|d| d.work_item == "work-b").unwrap();
+    type_in(&mut rt, &b, "Keep it");
+    assert_eq!(inbox::reply_may_be_there(&rt.state, &b), Some(false));
+    rt.update(|s, _| inbox::reply_as_new(s, &b));
+    let second = answers::key_of(&rt.state, &inbox::reply_said(&b, "Keep it")).unwrap();
+    assert_ne!(first, second);
+    rt.update(|s, _| inbox::replied_for_test(s, &both, "Keep it", &first, Ok(())));
+    rt.frame(DT);
+    rt.update(|s, _| inbox::replied_for_test(s, &b, "Keep it", &second, Err(lost())));
+    rt.frame(DT);
+    type_in(&mut rt, &b, "Keep it");
+    assert_eq!(inbox::reply_may_be_there(&rt.state, &b), Some(false), "the second may be there, whatever came of the first");
+    server.holds.store(false, Ordering::SeqCst);
 }
