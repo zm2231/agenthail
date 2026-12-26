@@ -6,9 +6,10 @@ import { nullable, oneOf, type Static } from "@earendil-works/pi-schema";
 
 export { arr, bool, defineDocument, defineRegistry, int, local, method, obj, sleep, str } from "@earendil-works/chord";
 export { type Ctx, defineFacet } from "@earendil-works/chord";
-export { nullable, oneOf } from "@earendil-works/pi-schema";
+export { compile, nullable, oneOf } from "@earendil-works/pi-schema";
 export { plugin } from "./plugin.ts";
 export * from "./requests.ts";
+export * from "./routes.ts";
 
 /** A conversation with an agent, wherever the agent runs. `request` says what it needs from a person. */
 export const Session = obj({

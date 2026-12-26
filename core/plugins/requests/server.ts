@@ -1,18 +1,22 @@
 // Every agent's requests in one stored book, and the one way to answer them.
 import {
-	type Answer, answerProblem, arr, Card, type Ctx, defineFacet, int, obj, type Outcome, plugin, type Report, RequestHandlers, Requests, type Source, sleep,
+	Answer, answerProblem, arr, Card, compile, type Ctx, defineFacet, int, obj, type Outcome, plugin, type Report, RequestHandlers, Requests, type Source, Routes, sleep, str,
 } from "@agenthail/api";
 import { type Book, changes, prune, report, touch } from "./model.ts";
 
 const Stored = plugin("agenthail.requests").document("book", {
 	version: 1,
-	schema: obj({ seq: int(), floor: int(), cards: arr(Card) }),
-	initial: () => ({ seq: 0, floor: 0, cards: [] }),
+	schema: obj({ id: str(), seq: int(), floor: int(), cards: arr(Card) }),
+	initial: () => ({ id: "", seq: 0, floor: 0, cards: [] }),
 	persist: true,
 	checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 50,
 });
 
 const LIMIT_MS = 90_000;
+/** Shorter than any proxy's or phone's patience. */
+const WAIT_MS = 25_000;
+const validAnswer = compile(obj({ key: str(), answer: Answer }));
+const parseAnswer = (value: unknown) => (validAnswer.check(value) ? value : null);
 const UNSURE = "This may have arrived. Check the chat before answering again.";
 
 export default defineFacet((host) => {
@@ -38,6 +42,7 @@ export default defineFacet((host) => {
 			// An answer on its way when the core stopped: nobody heard what became of it.
 			await self.tx(async (tx) => {
 				const draft: Book = await tx.draft(book);
+				if (draft.id === "") draft.id = crypto.randomUUID();
 				for (const card of draft.cards) if (card.state === "sending") touch(draft, card, { state: "unsure", problem: UNSURE });
 			}, ctx);
 			started(ctx);
@@ -92,11 +97,45 @@ export default defineFacet((host) => {
 			return outcome;
 		}
 
+		const read = (name: string, after: number) => ({
+			book: book.value.id,
+			...changes(book.value, name === book.value.id ? after : 0),
+			sources: [...sources.value],
+		});
+		/** Waits for something newer than what the caller has, so it hears at once without asking over and over. */
+		async function wait(name: string, after: number, heard: string, signal: AbortSignal) {
+			const until = Date.now() + WAIT_MS;
+			for (;;) {
+				const news = read(name, after);
+				const from = JSON.stringify(news.sources);
+				if (news.whole || news.seq > after || from !== heard || signal.aborted || Date.now() > until) return news;
+				await Bun.sleep(50);
+			}
+		}
+		self.contribute(Routes, [
+			{
+				at: "GET /requests",
+				handle: async (request, signal) => {
+					const query = new URL(request.url).searchParams;
+					await live;
+					return Response.json(await wait(query.get("book") ?? "", Number(query.get("after") ?? 0) || 0, query.get("sources") ?? "", signal));
+				},
+			},
+			{
+				at: "POST /requests/answer",
+				handle: async (request) => {
+					const said = parseAnswer(await request.json().catch(() => null));
+					if (!said) return Response.json({ kind: "refused", words: "That isn't an answer." }, { status: 400 });
+					return Response.json(await send(said.key, said.answer, await live));
+				},
+			},
+		]);
+
 		return {
 			seq: self.derive([book], ([value]) => value.seq),
 			open: self.derive([book], ([value]) => value.cards.filter(({ state }) => state !== "closed").sort((a, b) => a.request.since.localeCompare(b.request.since))),
 			sources: self.derive([sources], ([value]) => [...value]),
-			changes: async (after: number) => ({ ...changes(book.value, after), sources: [...sources.value] }),
+			changes: async ({ book: name, after }: { book: string; after: number }) => read(name, after),
 			answer: async ({ key, answer }: { key: string; answer: Answer }) => send(key, answer, await live),
 			report: async (news: Report, ctx: Ctx) => {
 				await self.tx(async (tx) => report(await tx.draft(book), news, () => crypto.randomUUID()), ctx);

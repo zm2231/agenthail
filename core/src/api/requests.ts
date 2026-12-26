@@ -105,6 +105,8 @@ export const Source = obj({ agent: str(), place: str(), name: str(), problem: nu
 export type Source = Static<typeof Source>;
 
 export const Changes = obj({
+	/** Which book `seq` counts in; a new one starts over. */
+	book: str(),
 	seq: int(),
 	/** The cards are all there are; drop any not listed. Otherwise they are only what changed. */
 	whole: bool(),
@@ -136,8 +138,8 @@ export const Requests = requests.local("all", {
 		open: arr(Card),
 		/** Everywhere read so far; one with a problem may be asking something not shown. */
 		sources: arr(Source),
-		/** What changed after `seq`. */
-		changes: method(int(), Changes),
+		/** What changed after `after` in `book`; everything when that book is another one. */
+		changes: method(obj({ book: str(), after: int() }), Changes),
 		answer: method(obj({ key: str(), answer: Answer }), Outcome),
 		report: method(Report),
 		/** Everywhere an agent's chats are, replacing what it said before. */

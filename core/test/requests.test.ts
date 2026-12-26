@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +34,7 @@ async function start(answer: (request: Request, answer: Answer, attempt: string)
 export default defineFacet((_host, self) => self.contribute(RequestHandlers, { agent: "test", answer: (...all) => globalThis.testAnswer(...all) }));`,
 	);
 	(globalThis as { testAnswer?: unknown }).testAnswer = answer;
+	process.env.AGENTHAIL_CORE_HOME = dir;
 	const problems: string[] = [];
 	const kernel = await startKernel({
 		roots: [fileURLToPath(new URL("../plugins", import.meta.url)), join(dir, "plugins")],
@@ -118,12 +119,12 @@ test("a restart keeps the cards, marks the one being sent, and stores no answer"
 test("a reader that was away gets what it missed, or everything", async () => {
 	const { kernel, requests, tell, say } = await start(async () => taken);
 	await tell("a", ["1", "2"]);
-	const seen = await requests.changes(0, kernel.context);
+	const seen = await requests.changes({ book: "", after: 0 }, kernel.context);
 	expect([seen.whole, seen.cards.length]).toEqual([true, 2]);
 	await say(seen.cards[0]!.key);
-	const next = await requests.changes(seen.seq, kernel.context);
+	const next = await requests.changes({ book: seen.book, after: seen.seq }, kernel.context);
 	expect([next.whole, next.cards.map(({ state }) => state)]).toEqual([false, ["closed"]]);
-	expect((await requests.changes(next.seq + 50, kernel.context)).whole).toBe(true);
+	expect((await requests.changes({ book: "another", after: next.seq }, kernel.context)).whole).toBe(true);
 });
 
 // Reads that start and land in any order, against what the agents really hold.
@@ -131,7 +132,7 @@ test("in any order, nothing is lost, revived or shown twice, and readers agree",
 	for (let seed = 1; seed <= 300; seed++) {
 		let state = seed;
 		const roll = (n: number) => (state = (state * 48271) % 2147483647) % n;
-		const book: Book = { seq: 0, floor: 0, cards: [] };
+		const book: Book = { id: "b", seq: 0, floor: 0, cards: [] };
 		const real = new Map([["a", new Set<string>()], ["b", new Set<string>()]]);
 		const reads: Parameters<typeof report>[1][] = [];
 		const ended = new Set<string>();
@@ -213,4 +214,30 @@ test("a reply is only a refusal when nothing can have arrived", () => {
 	expect([toOutcome(200, {}).kind, toOutcome(200, { status: "submitted" }).kind]).toEqual(["taken", "unsure"]);
 	expect([kind(409, "stale"), kind(409, "action_outcome_unknown"), kind(504), kind(400), kind(502, "bad_gateway", "offline"), kind(502, "bad_gateway", "the answer may have reached the session")]).toEqual(
 		["gone", "unsure", "unsure", "refused", "refused", "unsure"]);
+});
+
+test("the app hears of a change at once, answers over the same door, and nobody else gets in", async () => {
+	const { requests, tell, dir, close } = await start(async () => taken);
+	const file = join(dir, "door.json");
+	while (!(await Bun.file(file).exists())) await Bun.sleep(2);
+	const { url, token } = await Bun.file(file).json();
+	expect((await stat(file)).mode & 0o777).toBe(0o600);
+	const headers = { authorization: `Bearer ${token}` };
+	expect((await fetch(`${url}/requests`)).status).toBe(401);
+	expect((await fetch(`${url}/nothing`, { headers })).status).toBe(404);
+	const first = await (await fetch(`${url}/requests`, { headers })).json();
+	const next = (from: { book: string; seq: number; sources: unknown }) =>
+		fetch(`${url}/requests?${new URLSearchParams({ book: from.book, after: String(from.seq), sources: JSON.stringify(from.sources) })}`, { headers }).then((reply) => reply.json());
+	await tell("a", ["1"]);
+	const one = await next(first);
+	const waiting = next(one);
+	await tell("a", ["1", "2"]);
+	const two = await waiting;
+	expect([one.cards.length, two.whole, two.cards.map((card: Card) => card.request.id)]).toEqual([1, false, ["2"]]);
+	const post = (body: unknown) => fetch(`${url}/requests/answer`, { method: "POST", headers, body: JSON.stringify(body) });
+	expect((await post({ key: one.cards[0].key, answer: { offer: "allow" } })).status).toBe(400);
+	expect(await (await post({ key: one.cards[0].key, answer: ALLOW })).json()).toEqual(taken);
+	expect(requests.open.value.map(({ request }) => request.id)).toEqual(["2"]);
+	await close();
+	expect(await Bun.file(file).exists()).toBe(false);
 });

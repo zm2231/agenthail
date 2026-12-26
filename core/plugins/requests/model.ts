@@ -1,7 +1,7 @@
 // The rules, apart from anything that runs them. Every change takes the next `seq`; nothing older undoes it.
 import type { Card, Report, Request } from "@agenthail/api";
 
-export type Book = { seq: number; floor: number; cards: Card[] };
+export type Book = { id: string; seq: number; floor: number; cards: Card[] };
 
 /** Closed cards kept so a reader that was away learns they closed; further back it gets everything afresh. */
 const KEPT = 200;

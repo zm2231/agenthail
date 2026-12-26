@@ -50,7 +50,7 @@ async function start() {
 	const dir = await realpath(await mkdtemp(join(tmpdir(), "agenthail-core-")));
 	await writeFile(join(dir, "token"), "test");
 	await writeFile(join(dir, "agenthail"), '#!/bin/sh\necho \'{"sessions":[]}\'\n', { mode: 0o755 });
-	const env = { AGENTHAIL_URL: server.url.origin, AGENTHAIL_TOKEN_FILE: join(dir, "token"), AGENTHAIL_BIN: join(dir, "agenthail"), AGENTHAIL_READ_EVERY_MS: "20" };
+	const env = { AGENTHAIL_CORE_HOME: dir, AGENTHAIL_URL: server.url.origin, AGENTHAIL_TOKEN_FILE: join(dir, "token"), AGENTHAIL_BIN: join(dir, "agenthail"), AGENTHAIL_READ_EVERY_MS: "20" };
 	Object.assign(process.env, env);
 	const kernel = await startKernel({
 		roots: [fileURLToPath(new URL("../plugins", import.meta.url))],

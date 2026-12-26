@@ -8,6 +8,7 @@ import { startKernel } from "./kernel.ts";
 
 const home = process.env.AGENTHAIL_CORE_HOME ?? join(homedir(), ".agenthail", "core");
 await mkdir(home, { recursive: true, mode: 0o700 });
+process.env.AGENTHAIL_CORE_HOME = home;
 const kernel = await startKernel({
 	roots: [fileURLToPath(new URL("../plugins", import.meta.url))],
 	data: join(home, "core.sqlite"),

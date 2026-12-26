@@ -26,3 +26,11 @@ reporting what its agent asks; each `Request` lists what it can be answered with
 - Each paired computer is read at its own pace, and one that can't be read says so. A chat that moves keeps its cards.
 
 Not there yet: work waiting for review, and permission modes.
+
+## The door
+
+`plugins/door` is one HTTP server, on this computer only, for the routes plugins contribute (`Routes`). While it runs,
+`~/.agenthail/core/door.json` holds its address and token, readable by you alone.
+
+- `GET /requests?book=&after=&sources=` answers as soon as there is something newer than the caller has, or after 25 s.
+- `POST /requests/answer` takes `{ key, answer }` and says what became of it: `taken`, `refused`, `gone` or `unsure`.
