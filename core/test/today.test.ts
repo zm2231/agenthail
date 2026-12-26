@@ -41,7 +41,7 @@ async function start() {
 			}
 			if (url.pathname === "/api/v1/requests") {
 				const own = service.own[url.searchParams.get("sessionId")!];
-				if (own === 400) return Response.json({ error: { code: "invalid_request" } }, { status: 400 });
+				if (own === 400) return Response.json({ error: { code: "invalid_request", message: "this session's requests are not answered through Agenthail" } }, { status: 400 });
 				return own ? Response.json(own) : Response.json({ error: { code: "not_found", message: "session not found" } }, { status: 404 });
 			}
 			service.acts.push({ ...((await request.json()) as Row), key: request.headers.get("idempotency-key") });
@@ -160,6 +160,8 @@ test("a prompt only its terminal can answer is shown, and says so", async () => 
 	await sessions([{ ...row, id: "b", waitingOn: { kind: "approval", id: "w2", since: "" } }]);
 	service.own.b = 400;
 	await settle(["a question", "b approval"]);
+	await sessions([row]);
+	await settle(["a question"]);
 });
 
 test("a slow computer holds up no other", async () => {

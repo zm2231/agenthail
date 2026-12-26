@@ -142,6 +142,8 @@ export function toOutcome(status: number, body: Reply): Told {
 	return { kind: status === 504 ? "unsure" : "refused", words };
 }
 
+/** What the service says of a chat it can answer nothing for, whether or not that chat is asking. */
+const NOT_HERE = "this session's requests are not answered through Agenthail";
 const NOT_SENT = new Set(["ConnectionRefused", "ECONNREFUSED", "ENOTFOUND", "FailedToOpenSocket"]);
 
 export function service() {
@@ -251,8 +253,8 @@ export async function readPlace(place: string, known: readonly Request[], waits:
 			await tell({ place, covers: body.providerError ? "nothing" : "chat", chat, requests: [...(body.requests ?? []).map((one) => toRequest(chat, one)), ...only] });
 		} else if (own?.status === 404 && body.error?.code === "not_found") {
 			await tell({ place, covers: "chat", chat, requests: [] });
-		} else if (own?.status === 400 && only.length > 0) {
-			// The service answers nothing for this chat, which its card says already.
+		} else if (own?.status === 400 && body.error?.message === NOT_HERE) {
+			// The service holds nothing for such a chat, so what its terminal waits on is all there is.
 			await tell({ place, covers: "chat", chat, requests: only });
 		} else {
 			problems.push(body.error?.message ?? "A chat's own questions couldn't be read.");
