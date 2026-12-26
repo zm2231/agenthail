@@ -2989,6 +2989,20 @@ fn two_parked_cards_that_become_one_keep_both_replies_and_each_send_its_own_mark
     rt.update(|s, _| inbox::replied_for_test(s, &cards[0], "Use the existing one", &key, Ok(())));
     rt.frame(DT);
     assert_eq!(said(&rt, &one), "Use the existing one");
+    // Sent once they're one, it's for both, and nothing is left to send again.
+    rt.update(|s, _| {
+        s.ov.inbox.replies.clear();
+        s.ov.inbox.replying.clear();
+        s.asks.unsettled.clear();
+    });
+    let cards = read(&mut rt, apart());
+    cards.iter().for_each(|card| type_in(&mut rt, card, "The same for both"));
+    let one = read(&mut rt, vec![row("work-a", "Which index?"), row("work-b", "Which index?")]).remove(0);
+    rt.update(|s, _| inbox::reply(s, &one));
+    let key = answers::key_of(&rt.state, &inbox::reply_said(&one, "The same for both")).unwrap();
+    rt.update(|s, _| inbox::replied_for_test(s, &one, "The same for both", &key, Ok(())));
+    rt.frame(DT);
+    assert_eq!(said(&rt, &one), "");
 
     // A reply for both goes on with the second as the first leaves, and the first comes back with a question of its own.
     // What comes of each ends its own.

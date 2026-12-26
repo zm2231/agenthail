@@ -701,8 +701,9 @@ fn drain_done(s: &mut crate::App) -> bool {
                 match result {
                     Ok(outcome) => {
                         st.notes.remove(&id);
-                        // Another card's words can have been the same when the two became one. Those weren't sent.
-                        if !st.twice.remove(&id) && st.replies.get(&id).is_some_and(|t| t.text.trim() == said.words.text) {
+                        // Another card's words can have been the same when the two became one after this was sent. Those weren't.
+                        let more = st.covers.get(&id).is_some_and(|works| works.iter().any(|work| !said.covers.contains(work)));
+                        if !(st.twice.remove(&id) && more) && st.replies.get(&id).is_some_and(|t| t.text.trim() == said.words.text) {
                             st.replies.remove(&id);
                         }
                         st.replied.insert(id, outcome);
