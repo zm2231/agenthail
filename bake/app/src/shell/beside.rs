@@ -365,7 +365,7 @@ pub fn panel(s: &App) -> Option<Under> {
         id if id.starts_with(panel::EXTENSION) => Some(Under::Web(Web::Panel)),
         id => {
             let name = id.strip_prefix(panel_views::VIEW)?;
-            Some(Under::Web(Web::View(crate::views::Key::new(&x.id, name, crate::views::Place::Tab))))
+            Some(Under::Web(Web::View(crate::views::Key::new(&x.id, name, crate::views::Place::Tab).in_window(s.windows.current()))))
         }
     }
 }

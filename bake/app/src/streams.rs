@@ -18,7 +18,7 @@ pub struct Polled {
 
 pub fn poll(s: &mut App, t: f64) -> Polled {
     let mut shown: HashSet<String> = crate::ui::window::shown(s).into_iter().map(|(_, id)| id).collect();
-    shown.extend(crate::ui::window::panels(s).into_iter().map(|(id, _)| id));
+    shown.extend(crate::ui::window::panels(s).into_iter().map(|(_, id, _)| id));
     shown.extend(crate::ui::window::read_sessions(s, true));
     let ids: Vec<String> = s.panes.keys().cloned().collect();
     let mut out = Polled::default();

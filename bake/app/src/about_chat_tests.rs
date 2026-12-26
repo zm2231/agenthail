@@ -741,6 +741,117 @@ fn with_views(views: usize) -> serde_json::Value {
 }
 
 #[test]
+fn each_card_with_the_same_view_has_a_page_of_its_own_and_one_read_does_for_all() {
+    if !isolated("about_chat::each_card_with_the_same_view_has_a_page_of_its_own_and_one_read_does_for_all") {
+        return;
+    }
+    let slots = |rt: &Runtime<App>| rt.native_views().iter().map(|d| d.view_id).collect::<Vec<_>>();
+    let dir = Dir::new("about-view-twice");
+    let (mut rt, asked, page) = asking(&dir, with_views(1));
+    beside(&mut rt, Route::decisions("b"));
+    let two = slots(&rt);
+    assert!(two.len() == 2 && two[0] != two[1], "{two:?}");
+    assert_eq!(asked.0.lock().unwrap().iter().filter(|p| p.contains("session-view?")).count(), 1, "the version is read once");
+    // They're the same ones as long as they're there.
+    calm(&mut rt);
+    assert_eq!(slots(&rt), two);
+    // Enlarged, that card gives its own to the dialog, and the other keeps its.
+    let enlarge = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some("Enlarge")).unwrap().rect;
+    press_at(&mut rt, enlarge);
+    assert!(rt.state.asks.enlarged.is_some());
+    assert_eq!(rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Shown enlarged")).count(), 1);
+    rt.update(|s, _| s.asks.enlarged = None);
+    calm(&mut rt);
+    // Closing one page leaves the other's.
+    let before = rt.state.views.pages();
+    rt.update(|s, _| chat_pane::remove(s, page));
+    calm(&mut rt);
+    assert_eq!(slots(&rt).len(), 1);
+    assert_eq!(rt.state.views.pages(), before - 1, "and lets go of its own");
+
+    // The same chat's panel in a window of its own, which has a first pane too.
+    let mut window = 0;
+        rt.update(|s, _| {
+        window = crate::ui::window::open(s, "b");
+        crate::ui::window::within(s, window, crate::over::nav::show_decisions);
+    });
+    rt.update(|s, _| {
+        crate::over::nav::go(s, Route::session("b"));
+        crate::over::nav::show_decisions(s);
+    });
+    calm(&mut rt);
+    let main = slots(&rt);
+    assert!(!main.is_empty());
+    in_window(&mut rt, window, |win| {
+        // The main window sees to the views of all.
+        for _ in 0..3 {
+            crate::ui::window::enter(&mut win.state, crate::ui::window::MAIN);
+            crate::views::pump(&mut win.state);
+            crate::ui::window::enter(&mut win.state, window);
+            win.update(|_, _| ());
+            calm(win);
+        }
+        let here = slots(win);
+        assert!(here.len() == 1 && !main.contains(&here[0]), "{here:?} and {main:?}");
+    });
+}
+
+#[test]
+fn a_view_that_fails_or_is_tried_again_does_so_in_all_its_places() {
+    if !isolated("about_chat::a_view_that_fails_or_is_tried_again_does_so_in_all_its_places") {
+        return;
+    }
+    let dir = Dir::new("about-view-fails");
+    let (mut rt, asked) = opened(&dir);
+    asked.fail(Some("session-view?"));
+    asked.2.lock().unwrap().push(with_views(1));
+    beside(&mut rt, Route::decisions("b"));
+    beside(&mut rt, Route::decisions("b"));
+    let reads = || asked.0.lock().unwrap().iter().filter(|p| p.contains("session-view?")).count();
+    let again = |rt: &Runtime<App>| rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("view-failed") && e.text.as_deref() == Some("Try again")).map(|e| e.rect).collect::<Vec<_>>();
+    assert_eq!(again(&rt).len(), 2);
+    let before = reads();
+    asked.fail(None);
+    let press = again(&rt)[0];
+    press_at(&mut rt, press);
+    assert_eq!((again(&rt).len(), rt.native_views().len(), reads()), (0, 2, before + 1), "one press, and one read, does for both");
+}
+
+#[test]
+fn a_view_drawn_twice_doesnt_take_the_room_of_one_thats_drawn_once() {
+    if !isolated("about_chat::a_view_drawn_twice_doesnt_take_the_room_of_one_thats_drawn_once") {
+        return;
+    }
+    // Ten views in two panes are more than are kept.
+    let dir = Dir::new("about-views-many");
+    let (mut rt, _, page) = asking(&dir, with_views(10));
+    let other = beside(&mut rt, Route::decisions("b"));
+    let live = |rt: &Runtime<App>, pane| (0..10).filter(|n| crate::views::wanted(&rt.state).iter().any(|(k, _)| k.name == format!("plan-{n}") && k.is_in(pane))).count();
+    for (used, not) in [(page, other), (other, page)] {
+        rt.update(|s, _| chat_pane::activate(s, used));
+        calm(&mut rt);
+        assert_eq!((live(&rt, used), live(&rt, not)), (10, 6), "all in the pane in use, and as many of the other as fit");
+        assert!(rt.state.views.pages() <= 16);
+    }
+    assert_eq!(rt.elements().iter().filter(|e| !e.exiting && e.text.as_deref() == Some("Show the view")).count(), 4, "the rest are there to ask for");
+
+    // Nor of those in the conversation beside them.
+    let dir = Dir::new("about-views-beside");
+    let (mut rt, _, _) = asking(&dir, with_views(8));
+    beside(&mut rt, Route::decisions("b"));
+    rt.update(|s, _| {
+        let items: Vec<feed::Item> = (0..6).map(|i| serde_json::from_value(json!({"id": format!("r{i}"), "kind": "toolResult", "callId": format!("k{i}"), "text": "{}", "view": {"name": format!("v{i}"), "title": format!("View {i}"), "version": 1}})).unwrap()).collect();
+        let pane = s.panes.get_mut("a").unwrap();
+        pane.transcript.prepend(items);
+        pane.rebuild(&mut 0);
+    });
+    calm(&mut rt);
+    let wanted = crate::views::wanted(&rt.state);
+    let (inline, on_cards): (Vec<_>, Vec<_>) = wanted.iter().partition(|(k, _)| k.place == crate::views::Place::Inline);
+    assert_eq!((inline.len(), on_cards.len()), (6, 10), "each once first, then the conversation's, then the second ones");
+}
+
+#[test]
 fn a_page_is_where_it_was_left_when_its_tab_is_turned_to_again() {
     if !isolated("about_chat::a_page_is_where_it_was_left_when_its_tab_is_turned_to_again") {
         return;

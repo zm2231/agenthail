@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Receiver;
 
@@ -22,6 +23,24 @@ pub enum Place {
     Page(crate::ui::chat_pane::Id, agenthail_ui::nav::TabId),
 }
 
+/// Which drawing of a view it is, as it can be in several places at once and each needs a page of its own.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Default)]
+pub struct At {
+    window: crate::ui::window::Id,
+    /// The pane and tab it's in, unless it's in the window's panel.
+    page: Option<(crate::ui::chat_pane::Id, agenthail_ui::nav::TabId)>,
+    /// The question whose card it's on.
+    card: String,
+    /// How many of the same are drawn before it.
+    nth: usize,
+}
+
+impl At {
+    pub fn nth(&self) -> usize {
+        self.nth
+    }
+}
+
 impl Place {
     /// The page on show in this pane.
     pub fn here(s: &App) -> Place {
@@ -29,11 +48,6 @@ impl Place {
         Place::Page(s.chat().id, nav.ids()[nav.active()])
     }
 
-    /// Whether what it's in is still there.
-    fn stands(&self, s: &App) -> bool {
-        let Place::Page(pane, tab) = self else { return true };
-        crate::ui::window::main_panes(s).get(*pane).is_some_and(|pane| pane.nav.ids().contains(tab))
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -41,11 +55,56 @@ pub struct Key {
     pub session: String,
     pub name: String,
     pub place: Place,
+    pub at: At,
 }
 
 impl Key {
     pub fn new(session: &str, name: &str, place: Place) -> Key {
-        Key { session: session.to_string(), name: name.to_string(), place }
+        Key { session: session.to_string(), name: name.to_string(), place, at: At::default() }
+    }
+
+    #[cfg(test)]
+    pub fn is_in(&self, pane: crate::ui::chat_pane::Id) -> bool {
+        self.at.page.is_some_and(|(at, _)| at == pane)
+    }
+
+    /// The same in this window. Each window's panel has its own.
+    pub fn in_window(mut self, window: crate::ui::window::Id) -> Key {
+        self.at.window = window;
+        self
+    }
+
+    /// The version a question rests on, as its card is being drawn here.
+    pub fn on_card(s: &App, session: &str, name: &str, version: u64, card: &str) -> Key {
+        let in_panel = s.route().is_some_and(|at| at.session_id().is_some());
+        let nav = &s.chat().nav;
+        let page = (!in_panel).then(|| (s.chat().id, nav.ids()[nav.active()]));
+        let window = s.windows.current();
+        let mut key = Key { at: At { window, page, card: card.to_string(), nth: 0 }, ..Key::new(session, name, Place::Pinned(version)) };
+        let mut drawn = s.views.drawn.borrow_mut();
+        let here = drawn.entry(window).or_default();
+        while here.contains(&key) {
+            key.at.nth += 1;
+        }
+        here.push(key.clone());
+        if !s.views.is_live(&key) && !s.views.parked.contains(&key) {
+            agenthail_ui::wake::poke();
+        }
+        key
+    }
+
+    /// Whether both are drawings of one version, which never changes.
+    fn same_pinned(&self, other: &Key) -> bool {
+        matches!(self.place, Place::Pinned(_)) && self.place == other.place && self.session == other.session && self.name == other.name
+    }
+
+    /// Whether what it's in is still there.
+    fn stands(&self, s: &App) -> bool {
+        let within = |window, pane, tab| crate::ui::window::panes_of(s, window).and_then(|panes| panes.get(pane)).is_some_and(|pane| pane.nav.ids().contains(&tab));
+        if let Place::Page(pane, tab) = self.place {
+            return within(crate::ui::window::MAIN, pane, tab);
+        }
+        crate::ui::window::alive(s, self.at.window) && self.at.page.is_none_or(|(pane, tab)| within(self.at.window, pane, tab))
     }
 }
 
@@ -124,6 +183,10 @@ pub struct Views {
     pages: HashMap<Key, Page>,
     recent: Vec<Key>,
     live: HashSet<Key>,
+    /// What the cards each window drew last show.
+    drawn: RefCell<HashMap<crate::ui::window::Id, Vec<Key>>>,
+    /// Those there was no room for.
+    parked: HashSet<Key>,
     done: (Sender<Done>, Receiver<Done>),
     saves: HashMap<(String, String), Saves>,
     issued: u64,
@@ -133,7 +196,7 @@ pub struct Views {
 
 impl Default for Views {
     fn default() -> Views {
-        Views { pages: HashMap::new(), recent: Vec::new(), live: HashSet::new(), done: agenthail_ui::wake::channel(), saves: HashMap::new(), issued: 0, asked: Vec::new(), rev: 0 }
+        Views { pages: HashMap::new(), recent: Vec::new(), live: HashSet::new(), drawn: RefCell::default(), parked: HashSet::new(), done: agenthail_ui::wake::channel(), saves: HashMap::new(), issued: 0, asked: Vec::new(), rev: 0 }
     }
 }
 
@@ -163,13 +226,28 @@ impl Views {
                         page.state = State::Ready;
                         page.loaded = Some(loaded);
                     }
-                    Err(error) => page.state = State::Failed(error),
+                    Err(error) => {
+                        page.state = State::Failed(error.clone());
+                        for (_, page) in self.pages.iter_mut().filter(|(k, p)| k.same_pinned(&key) && p.loaded.is_none()) {
+                            (page.state, page.tried) = (State::Failed(error.clone()), page.wanted);
+                        }
+                    }
                 }
                 None
             }
             Done::Reply(key, generation, id, result) => self.pages.get(&key).is_some_and(|p| p.generation == generation).then_some((key, id, result)),
             Done::Saved(..) => None,
         }
+    }
+
+    /// A window is being drawn again, and its cards say anew what they show.
+    pub fn drawing(&self, window: crate::ui::window::Id) {
+        self.drawn.borrow_mut().remove(&window);
+    }
+
+    /// Whether there was no room for it, so it has to be asked for.
+    pub fn is_parked(&self, key: &Key) -> bool {
+        self.parked.contains(key)
     }
 
     pub fn is_live(&self, key: &Key) -> bool {
@@ -221,7 +299,7 @@ impl Views {
     }
 
     pub fn retry(&mut self, key: &Key) {
-        if let Some(page) = self.pages.get_mut(key) {
+        for (_, page) in self.pages.iter_mut().filter(|(k, p)| *k == key || k.same_pinned(key) && matches!(p.state, State::Failed(_))) {
             page.loaded = None;
             page.state = State::Loading;
             page.fetching = None;
@@ -238,13 +316,18 @@ pub fn wanted(s: &App) -> Vec<(Key, u64)> {
             out.push((Key::new(chat, name, Place::Page(pane.id, pane.nav.ids()[pane.nav.active()])), latest_version(s, chat, name).unwrap_or(0)));
         }
     }
-    for (session, tab) in crate::ui::window::panels(s) {
+    for (window, session, tab) in crate::ui::window::panels(s) {
         if let Some(name) = crate::ui::panel::view_name(&tab) {
             let version = latest_version(s, &session, name).unwrap_or(0);
-            out.push((Key::new(&session, name, Place::Tab), version));
+            out.push((Key::new(&session, name, Place::Tab).in_window(window), version));
         }
     }
+    // Where it's in several places, the one in use comes first and the others when there's room for them.
+    let (first, more) = on_cards(s);
+    let elsewhere = |all: Lists| -> Lists { all.into_iter().map(|views| views.into_iter().filter(|(k, _)| !first.iter().any(|(f, _)| f.same_pinned(k))).collect()).collect() };
     let (shown, rest) = decision_views(s);
+    let (shown, rest) = (elsewhere(shown), elsewhere(rest));
+    out.extend(first);
     out.extend(shown.into_iter().flatten());
     for (_, session) in crate::ui::window::shown(s) {
         let Some(pane) = s.panes.get(&session).filter(|_| crate::session(s, &session).is_some_and(|x| !x.archived)) else { continue };
@@ -254,11 +337,26 @@ pub fn wanted(s: &App) -> Vec<(Key, u64)> {
         });
         out.extend(newest.take(INLINE));
     }
+    out.extend(more);
     let room = KEPT.saturating_sub(unique(&out).len()).min(KEPT / 2);
     out.extend(in_turns(rest, room));
     let mut out = unique(&out);
     out.truncate(KEPT);
     out
+}
+
+/// What the cards on screen show: each version once, where it's most in use, and then its other places.
+fn on_cards(s: &App) -> (Vec<(Key, u64)>, Vec<(Key, u64)>) {
+    let drawn = s.views.drawn.borrow();
+    let mut all: Vec<&Key> = drawn.values().flatten().filter(|k| k.stands(s)).collect();
+    let in_use = |k: &Key| k.at.window == s.windows.focused() && k.at.page.is_none_or(|(pane, _)| crate::ui::window::panes_of(s, k.at.window).is_some_and(|panes| panes.active() == pane));
+    all.sort_by_key(|k| (!in_use(k), k.at.window));
+    let (mut first, mut more): (Vec<(Key, u64)>, Vec<(Key, u64)>) = Default::default();
+    for key in all {
+        let to = if first.iter().any(|(k, _)| k.same_pinned(key)) { &mut more } else { &mut first };
+        to.push((key.clone(), pinned_version(key)));
+    }
+    (first, more)
 }
 
 fn pinned_version(key: &Key) -> u64 {
@@ -351,9 +449,9 @@ fn known<'a>(s: &'a App, session: &str) -> &'a [feed::item::ViewRef] {
 
 pub fn pump(s: &mut App) -> bool {
     let mut changed = false;
-    if s.views.asked.iter().any(|k| !k.place.stands(s)) {
+    if s.views.asked.iter().any(|k| !k.stands(s)) {
         let asked = std::mem::take(&mut s.views.asked);
-        s.views.asked = asked.into_iter().filter(|k| k.place.stands(s)).collect();
+        s.views.asked = asked.into_iter().filter(|k| k.stands(s)).collect();
     }
     let wanted = wanted(s);
     for (key, version) in &wanted {
@@ -367,7 +465,7 @@ pub fn pump(s: &mut App) -> bool {
         page.wanted = page.wanted.max(*version);
     }
     // One whose tab was closed stops with it, whatever it was doing.
-    let over: Vec<Key> = s.views.pages.keys().filter(|k| !k.place.stands(s)).cloned().collect();
+    let over: Vec<Key> = s.views.pages.keys().filter(|k| !k.stands(s)).cloned().collect();
     for key in over {
         s.views.pages.remove(&key);
         s.views.recent.retain(|k| *k != key);
@@ -376,6 +474,11 @@ pub fn pump(s: &mut App) -> bool {
     let live: HashSet<Key> = wanted.iter().map(|(k, _)| k.clone()).collect();
     if live != s.views.live {
         s.views.live = live;
+        changed = true;
+    }
+    let parked: HashSet<Key> = s.views.drawn.borrow().values().flatten().filter(|k| !s.views.live.contains(*k)).cloned().collect();
+    if parked != s.views.parked {
+        s.views.parked = parked;
         changed = true;
     }
     let mut spare: Vec<Key> = s.views.recent.iter().filter(|k| !s.views.live.contains(*k)).cloned().collect();
@@ -398,13 +501,22 @@ pub fn pump(s: &mut App) -> bool {
         page.state = State::Loading;
         changed = true;
     }
-    let fetch: Vec<Key> = s
+    changed |= share(&mut s.views);
+    let mut fetch: Vec<Key> = s
         .views
         .pages
         .iter()
-        .filter(|(_, p)| p.fetching.is_none() && !matches!(p.state, State::Failed(_)) && p.loaded.as_ref().is_none_or(|l| l.version < p.wanted))
+        .filter(|(k, p)| p.fetching.is_none() && !matches!(p.state, State::Failed(_)) && p.loaded.as_ref().is_none_or(|l| !matches!(k.place, Place::Pinned(_)) && l.version < p.wanted))
         .map(|(k, _)| k.clone())
         .collect();
+    // One read of a version does for all the places it's in.
+    let under_way: Vec<Key> = s.views.pages.iter().filter(|(_, p)| p.fetching.is_some()).map(|(k, _)| k.clone()).collect();
+    let mut asked: Vec<Key> = Vec::new();
+    fetch.retain(|key| {
+        let once = !under_way.iter().chain(&asked).any(|k| k.same_pinned(key));
+        asked.extend(once.then(|| key.clone()));
+        once
+    });
     for key in fetch {
         let Some(client) = s.hosts.client().cloned() else { continue };
         let fetch = s.views.issue();
@@ -437,6 +549,20 @@ pub fn pump(s: &mut App) -> bool {
     }
     if changed {
         s.views.rev += 1;
+    }
+    changed
+}
+
+/// Gives a version that was read to the other places it's in.
+fn share(views: &mut Views) -> bool {
+    let lacks: Vec<Key> = views.pages.iter().filter(|(k, p)| matches!(k.place, Place::Pinned(_)) && p.loaded.is_none() && p.state == State::Loading).map(|(k, _)| k.clone()).collect();
+    let mut changed = false;
+    for key in lacks {
+        let Some(loaded) = views.pages.iter().find(|(k, p)| k.same_pinned(&key) && p.loaded.is_some()).and_then(|(_, p)| p.loaded.clone()) else { continue };
+        if let Some(page) = views.pages.get_mut(&key) {
+            (page.loaded, page.state, page.fetching) = (Some(loaded), State::Ready, None);
+            changed = true;
+        }
     }
     changed
 }

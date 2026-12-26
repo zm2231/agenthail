@@ -3,7 +3,7 @@ use feed::basis::{Basis, BasisView};
 use feed::catalog::OpenRequest;
 
 use super::*;
-use crate::views::{Key, Place};
+use crate::views::Key;
 
 fn heading(label: &str, k: &Kit) -> El {
     text(label.to_string()).font(k.text(CAPTION)).color(ink2())
@@ -46,7 +46,7 @@ fn bullets(items: &[String], k: &Kit) -> El {
 }
 
 fn view_el(s: &App, request: &str, view: &BasisView, k: &Kit) -> El {
-    let key = Key::new(&view.session_id, &view.name, Place::Pinned(view.version));
+    let key = Key::on_card(s, &view.session_id, &view.name, view.version, request);
     let height = s.views.height(&key, 360);
     let live = if view.live { " · live" } else { "" };
     let title = view.shown_title().to_string();
@@ -66,8 +66,8 @@ fn view_el(s: &App, request: &str, view: &BasisView, k: &Kit) -> El {
                 s.asks.comment_views.insert(request_id.clone(), pin.clone());
             }
         });
-    let big = view.clone();
-    let enlarged = s.asks.enlarged.as_ref() == Some(view);
+    let big = (view.clone(), key.clone());
+    let enlarged = s.asks.enlarged.as_ref().is_some_and(|(_, shown)| *shown == key);
     let enlarge = row()
         .key(format!("basis-view-enlarge-{}-{}", view.name, view.version))
         .px(6.0)
@@ -80,6 +80,8 @@ fn view_el(s: &App, request: &str, view: &BasisView, k: &Kit) -> El {
         placeholder(&key, "Shown enlarged", k)
     } else if s.views.is_live(&key) {
         crate::ui::panel::frame(s, &key, Some(height), k)
+    } else if !s.views.is_parked(&key) {
+        placeholder(&key, "Loading the view…", k)
     } else {
         let ask = key.clone();
         placeholder(&key, "Show the view", k).hover(hover()).on_press(move |s: &mut App| s.views.ask(&ask))
@@ -105,9 +107,8 @@ fn placeholder(key: &Key, label: &str, k: &Kit) -> El {
 }
 
 pub(crate) fn enlarged_dialog(s: &App, layer: &mut Vec<El>, k: &Kit) {
-    let Some(view) = &s.asks.enlarged else { return };
-    let key = Key::new(&view.session_id, &view.name, Place::Pinned(view.version));
-    let body = if s.views.is_live(&key) { crate::ui::panel::frame_on_top(s, &key, Some(640.0), k) } else { placeholder(&key, "This decision is no longer open", k) };
+    let Some((view, key)) = &s.asks.enlarged else { return };
+    let body = if s.views.is_live(key) { crate::ui::panel::frame_on_top(s, key, Some(640.0), k) } else { placeholder(key, "This decision is no longer open", k) };
     Dialog::new("basis-view-enlarged", format!("{} · version {}", view.shown_title(), view.version))
         .description("The version this decision rests on.")
         .open(true)

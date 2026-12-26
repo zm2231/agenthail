@@ -245,10 +245,11 @@ pub fn enter(s: &mut App, w: Id) {
 
 /// The main window's panes, whichever window is current.
 pub fn main_panes(s: &App) -> &super::chat_pane::Chats {
-    match s.windows.stash.get(&MAIN).filter(|_| s.windows.current != MAIN) {
-        Some(l) => &l.chats,
-        None => &s.chats,
-    }
+    panes_of(s, MAIN).unwrap_or(&s.chats)
+}
+
+pub fn panes_of(s: &App, w: Id) -> Option<&super::chat_pane::Chats> {
+    if w == s.windows.current { Some(&s.chats) } else { s.windows.stash.get(&w).map(|l| &l.chats) }
 }
 
 pub fn ids(s: &App) -> Vec<Id> {
@@ -739,11 +740,12 @@ pub fn extension_panels(s: &App) -> Vec<Id> {
     out
 }
 
-pub fn panels(s: &App) -> Vec<(String, String)> {
-    let open = |session: Option<&str>, tab: &Tab, inspector: &rune_kit::shell::PaneState| session.filter(|_| inspector.is_open()).map(|id| (id.to_string(), tab.clone()));
-    let mut out: Vec<(String, String)> = open(s.selected(), &s.tab, &s.ov.inspector).into_iter().collect();
-    for (_, l) in s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current) {
-        out.extend(open(session_of(&l.chats.current().nav), &l.tab, &l.inspector));
+/// The chat and tab each window's open panel is on.
+pub fn panels(s: &App) -> Vec<(Id, String, String)> {
+    let open = |w, session: Option<&str>, tab: &Tab, inspector: &rune_kit::shell::PaneState| session.filter(|_| inspector.is_open()).map(|id| (w, id.to_string(), tab.clone()));
+    let mut out: Vec<(Id, String, String)> = open(s.windows.current, s.selected(), &s.tab, &s.ov.inspector).into_iter().collect();
+    for (id, l) in s.windows.stash.iter().filter(|(id, _)| **id != s.windows.current) {
+        out.extend(open(*id, session_of(&l.chats.current().nav), &l.tab, &l.inspector));
     }
     out
 }

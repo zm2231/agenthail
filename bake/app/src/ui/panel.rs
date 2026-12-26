@@ -263,7 +263,7 @@ pub fn open_beside(s: &mut App, tx: &mut rune::Tx) {
 
 fn view_body(s: &App, x: &Session, id: &str, k: &Kit) -> El {
     let name = id.trim_start_matches(super::panel_views::VIEW);
-    let key = Key::new(&x.id, name, Place::Tab);
+    let key = Key::new(&x.id, name, Place::Tab).in_window(s.windows.current());
     col().w_full().h_full().px(INSET).pb(INSET).child(frame(s, &key, None, k).grow(1.0))
 }
 
@@ -280,18 +280,19 @@ pub fn frame_on_top(s: &App, key: &Key, height: Option<f32>, k: &Kit) -> El {
 }
 
 fn placed(s: &App, key: &Key, height: Option<f32>, covered: bool, k: &Kit) -> El {
-    // Each page has its own, as it may stand beside another with the same view.
+    // Each place has its own, as it may stand beside another with the same view.
+    let nth = if key.at.nth() > 0 { format!("-{}", key.at.nth()) } else { String::new() };
     let named = |what: &str| match &key.place {
         Place::Page(pane, tab) => format!("view-{what}-{}-page-{pane}-{tab}", key.name),
-        _ => format!("view-{what}-{}", key.name),
+        _ => format!("view-{what}-{}{nth}", key.name),
     };
     let sized = |e: El| match height {
         Some(h) => e.w_full().h(h),
         None => e.w_full().h_full(),
     };
     match (s.views.state(key), s.views.slot(key)) {
-        (State::Ready | State::Loading, Some(_)) if covered => sized(el().key(format!("view-frame-{}-{:?}", key.name, key.place)).radius(radius::CARD).fill(agenthail_ui::theme::raised())),
-        (State::Ready | State::Loading, Some(slot)) => sized(el().key(format!("view-frame-{}-{:?}", key.name, key.place)).radius(radius::CARD).fill(agenthail_ui::theme::raised()).native_view(slot)),
+        (State::Ready | State::Loading, Some(_)) if covered => sized(el().key(format!("view-frame-{}-{:?}{nth}", key.name, key.place)).radius(radius::CARD).fill(agenthail_ui::theme::raised())),
+        (State::Ready | State::Loading, Some(slot)) => sized(el().key(format!("view-frame-{}-{:?}{nth}", key.name, key.place)).radius(radius::CARD).fill(agenthail_ui::theme::raised()).native_view(slot)),
         (State::Failed(why), _) => {
             let retry = key.clone();
             sized(

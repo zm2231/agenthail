@@ -90,6 +90,7 @@ fn notice_here(s: &App, main: bool) -> Option<&str> {
 
 fn window(s: &App, cx: &mut Cx<App>, chrome: &KitTheme, in_session: bool, main: bool) -> El {
     use self::window::Kind;
+    s.views.drawing(s.windows.current());
     let k = cx.kit();
     let c = cx.with_kit(chrome, |cx| cx.kit());
     let mut top = Vec::new();
