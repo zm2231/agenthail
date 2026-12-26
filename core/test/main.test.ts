@@ -19,8 +19,11 @@ test("the core reaches this computer past a proxy, runs once per home, and goes 
 		AGENTHAIL_TOKEN_FILE: join(home, "token"), AGENTHAIL_BIN: join(home, "agenthail"),
 	};
 	const run = () => Bun.spawn([process.execPath, join(import.meta.dir, "../src/main.ts")], { env, stdin: "pipe", stdout: "ignore", stderr: "ignore" });
-	const core = run();
+	const both = [run(), run()];
+	const second = await Promise.race(both.map((one) => one.exited.then(() => one)));
+	const core = both.find((one) => one !== second)!;
 	try {
+		expect(second.exitCode).toBe(3);
 		while (!service.includes("/api/v1/decisions")) await Bun.sleep(10);
 		expect(proxy).toEqual([]);
 		expect(await run().exited).toBe(3);

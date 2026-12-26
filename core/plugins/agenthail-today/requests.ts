@@ -125,10 +125,10 @@ type Reply = {
 };
 
 /**
- * How a failed answer reads when it may have got there: the service says so itself, or an agent never confirmed it (Codex,
- * the Claude and ACP hosts), or the wait was cut short. Every other failure comes before anything is sent.
+ * How a failed answer reads when it may have got there: the service says so, or Codex never confirmed what it was sent. The
+ * same agents failing to say what they ask, before anything is sent, reads otherwise.
  */
-const MAYBE = /^the answer may have reached|no confirmation from|did not (answer:|confirm)|still working on|^answer Codex|delivered if|deadline exceeded|context canceled/i;
+const MAYBE = /^(the answer may have reached|delivery outcome is unknown|no confirmation from Codex|answer Codex:|context (deadline exceeded|canceled)$)/;
 
 /** What a reply says about whether the answer arrived. */
 export function toOutcome(status: number, body: Reply): Told {

@@ -1,4 +1,5 @@
 // Starts the kernel on the built-in plugins and prints the sessions as they change; Ctrl-C stops it.
+import { Database } from "bun:sqlite";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
@@ -13,9 +14,13 @@ for (const name of ["NO_PROXY", "no_proxy"]) process.env[name] = [process.env[na
 const home = process.env.AGENTHAIL_CORE_HOME ?? join(homedir(), ".agenthail", "core");
 await mkdir(home, { recursive: true, mode: 0o700 });
 process.env.AGENTHAIL_CORE_HOME = home;
-// Two would share one book and one door.
-const door = await Bun.file(join(home, "door.json")).json().catch(() => null);
-if (door && (await fetch(door.url, { signal: AbortSignal.timeout(2_000) }).then(() => true, () => false))) {
+// Two would share one book and one door. The system lets go of the lock however this ends.
+const lock = new Database(join(home, "lock.sqlite"));
+try {
+	// Two starting at once can each stand in the other's way, so wait a moment for one to win.
+	lock.exec("PRAGMA busy_timeout = 1000");
+	lock.exec("BEGIN EXCLUSIVE");
+} catch {
 	console.error("The core is already running.");
 	process.exit(3);
 }
@@ -40,6 +45,8 @@ const stop = async () => {
 	// Whatever is still open, it doesn't outlive the app for long.
 	setTimeout(() => process.exit(1), 5_000);
 	await kernel.close();
+	// Held to the end by being used here: a database nothing uses any more is closed, and its lock with it.
+	lock.close();
 	process.exit(0);
 };
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, stop);
