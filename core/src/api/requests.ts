@@ -56,6 +56,10 @@ export const Request = obj({
 	offers: arr(Offer),
 	/** Whether "deny" may carry a reason. */
 	reason: bool(),
+	/** Whether an answer may carry a note beside it. */
+	note: bool(),
+	/** Why it can't be answered from here, or "". */
+	blocked: str(),
 	/** Whether a question takes typed words, or only its options. */
 	typed: bool(),
 	/** Whether some questions may be left out. */
@@ -93,10 +97,17 @@ export type Card = Static<typeof Card>;
 export const Outcome = obj({ kind: oneOf(["taken", "refused", "gone", "unsure"]), words: str() });
 export type Outcome = Static<typeof Outcome>;
 
-/** One agent's side. `attempt` is the same for a repeat of the same answer, so a repeat cannot count twice. */
+/**
+ * One agent's side. `attempt` is the same for a repeat of the same answer. Whatever the attempt, the agent's side must
+ * take one answer per request: a second is `gone`.
+ */
+export type Told = Outcome & {
+	/** This attempt has had its last word: repeating it would only hear the same, so the next try is a new attempt. */
+	readonly spent?: boolean;
+};
 export type RequestHandler = {
 	readonly agent: string;
-	answer(request: Request, answer: Answer, attempt: string, signal: AbortSignal): Promise<Outcome>;
+	answer(request: Request, answer: Answer, attempt: string, signal: AbortSignal): Promise<Told>;
 };
 export const RequestHandlers = requests.registry<RequestHandler, ReadonlyMap<string, RequestHandler>>("handlers", { version: 1 });
 
@@ -150,9 +161,19 @@ export const Requests = requests.local("all", {
 /** An answer with nothing in it, to fill in. */
 export const answerWith = (part: Partial<Answer>): Answer => ({ offer: null, answers: [], values: [], note: "", ...part });
 
+function fits({ type, many, options }: Request["fields"][number], value: Answer["values"][number]["value"]): boolean {
+	const offered = (one: unknown) => typeof one === "string" && (options.length === 0 || options.some(({ id }) => id === one));
+	if (many) return Array.isArray(value) && value.every(offered);
+	if (type === "boolean") return typeof value === "boolean";
+	if (type === "number") return typeof value === "number" && Number.isFinite(value);
+	if (type === "integer") return Number.isInteger(value);
+	return offered(value);
+}
+
 /** Why `answer` cannot answer `request`, or null. The same for every agent. */
 export function answerProblem(request: Request, answer: Answer): string | null {
 	const { offer, answers, values, note } = answer;
+	if (request.blocked !== "") return request.blocked;
 	if (offer !== null && !request.offers.includes(offer)) return `This can't be answered with "${offer}".`;
 	const answering = answers.some(({ picks, words }) => picks.length > 0 || words.trim() !== "");
 	if (offer !== null && offer !== "allow" && (answering || values.length > 0)) return "Answer it or turn it down, not both.";
@@ -163,7 +184,7 @@ export function answerProblem(request: Request, answer: Answer): string | null {
 		if (note !== "" && !(offer === "deny" && request.reason)) return "A reason can't be sent with this.";
 		return null;
 	}
-	if (note !== "" && !request.reason) return "A note can't be sent with this.";
+	if (note.trim() !== "" && !(offer === "deny" ? request.reason : request.note)) return "A note can't be sent with this.";
 	if (request.kind === "form") {
 		if (offer === null) return "Accept or decline.";
 		if (offer !== "allow") return null;
@@ -171,7 +192,9 @@ export function answerProblem(request: Request, answer: Answer): string | null {
 		const given = new Map(values.map(({ field, value }) => [field, value]));
 		if (given.size !== values.length || values.some(({ field }) => !request.fields.some(({ name }) => name === field))) return "This form has changed.";
 		const missing = request.fields.find(({ name, required }) => required && (given.get(name) ?? "") === "");
-		return missing ? `"${missing.title || missing.name}" is needed.` : null;
+		if (missing) return `"${missing.title || missing.name}" is needed.`;
+		const wrong = request.fields.find((field) => given.has(field.name) && !fits(field, given.get(field.name)!));
+		return wrong ? `"${wrong.title || wrong.name}" doesn't take that.` : null;
 	}
 	if (offer !== null) return null;
 	const given = new Set<string>();

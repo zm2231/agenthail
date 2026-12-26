@@ -49,7 +49,9 @@ async function start() {
 	});
 	const dir = await realpath(await mkdtemp(join(tmpdir(), "agenthail-core-")));
 	await writeFile(join(dir, "token"), "test");
-	await writeFile(join(dir, "agenthail"), '#!/bin/sh\necho \'{"sessions":[]}\'\n', { mode: 0o755 });
+	await writeFile(join(dir, "agenthail"), '#!/bin/sh\ncat "$(dirname "$0")/sessions.json"\n', { mode: 0o755 });
+	const sessions = (rows: Row[]) => writeFile(join(dir, "sessions.json"), JSON.stringify({ sessions: rows }));
+	await sessions([]);
 	const env = { AGENTHAIL_CORE_HOME: dir, AGENTHAIL_URL: server.url.origin, AGENTHAIL_TOKEN_FILE: join(dir, "token"), AGENTHAIL_BIN: join(dir, "agenthail"), AGENTHAIL_READ_EVERY_MS: "20" };
 	Object.assign(process.env, env);
 	const kernel = await startKernel({
@@ -69,7 +71,7 @@ async function start() {
 		for (let i = 0; i < 400 && JSON.stringify(shown()) !== JSON.stringify(want); i++) await Bun.sleep(5);
 		expect(shown()).toEqual(want);
 	};
-	return { service, kernel, requests, settle };
+	return { service, kernel, requests, settle, sessions };
 }
 
 test("shows what every paired computer asks, and says which can't be reached", async () => {
@@ -134,4 +136,13 @@ test("a slow computer holds up no other", async () => {
 	await Bun.sleep(50);
 	service.lists[""] = [ask("a", "1")];
 	await settle(["a question"]);
+});
+
+test("a chat that is asking something nobody can read is said to be", async () => {
+	const { service, requests, settle, sessions } = await start();
+	service.own["forge::a"] = { requests: [], providerError: "Codex didn't say what it asks" };
+	await sessions([{ id: "forge::a", surface: "codex", status: "busy", lastActive: "", attention: { kind: "request", reason: "Answer in Agenthail" } }]);
+	while (!requests.sources.value.some(({ name, problem }) => name === "forge" && problem?.includes("Codex"))) await Bun.sleep(5);
+	service.own["forge::a"] = { requests: [{ id: "9", kind: "approval", tool: "Bash", createdAt: "" }] };
+	await settle(["forge::a approval"]);
 });

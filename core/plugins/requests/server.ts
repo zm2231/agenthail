@@ -1,6 +1,6 @@
 // Every agent's requests in one stored book, and the one way to answer them.
 import {
-	Answer, answerProblem, arr, Card, compile, type Ctx, defineFacet, int, obj, type Outcome, plugin, type Report, RequestHandlers, Requests, type Source, Routes, sleep, str,
+	Answer, answerProblem, arr, Card, compile, type Ctx, defineFacet, int, obj, type Outcome, plugin, type Told, type Report, RequestHandlers, Requests, type Source, Routes, sleep, str,
 } from "@agenthail/api";
 import { type Book, changes, prune, report, touch } from "./model.ts";
 
@@ -17,6 +17,8 @@ const LIMIT_MS = 90_000;
 const WAIT_MS = 25_000;
 const validAnswer = compile(obj({ key: str(), answer: Answer }));
 const parseAnswer = (value: unknown) => (validAnswer.check(value) ? value : null);
+// A card is stored, and an agent's own words may repeat what was typed: only whoever answered hears those.
+const NOT_SENT = "The last answer wasn't sent.";
 const UNSURE = "This may have arrived. Check the chat before answering again.";
 
 export default defineFacet((host) => {
@@ -75,26 +77,26 @@ export default defineFacet((host) => {
 			// Stopping doesn't wait for a reply; the next start marks the card unsure.
 			const limit = AbortSignal.any([AbortSignal.timeout(LIMIT_MS), ...(ctx.abortSignal ? [ctx.abortSignal] : [])]);
 			const doubted = card.state === "unsure";
-			const late = new Promise<Outcome>((resolve) => limit.addEventListener("abort", () => resolve({ kind: "unsure", words: UNSURE })));
+			const late = new Promise<Told>((resolve) => limit.addEventListener("abort", () => resolve({ kind: "unsure", words: UNSURE })));
 			const outcome = await Promise.race([
 				late,
 				// A handler that breaks may have sent it first.
 				Promise.resolve()
 					.then(() => handler.answer(card.request, answer, attempt.id, limit))
-					.catch((): Outcome => ({ kind: "unsure", words: UNSURE })),
+					.catch((): Told => ({ kind: "unsure", words: UNSURE })),
 			]);
-			if (ctx.abortSignal?.aborted) return outcome;
-			if (outcome.kind !== "unsure") attempts.delete(key);
+			if (ctx.abortSignal?.aborted) return { kind: "unsure", words: UNSURE };
+			if (outcome.kind !== "unsure" || outcome.spent) attempts.delete(key);
 			await self.tx(async (tx) => {
 				const draft: Book = await tx.draft(book);
 				const mine = draft.cards.find((one) => one.key === key);
 				if (mine?.state !== "sending") return;
 				if (outcome.kind === "taken" || outcome.kind === "gone") touch(draft, mine, { state: "closed" });
 				// Refusing this one says nothing about an earlier one that may have arrived.
-				else touch(draft, mine, { state: outcome.kind === "unsure" || doubted ? "unsure" : "open", problem: outcome.words });
+				else touch(draft, mine, { state: outcome.kind === "unsure" || doubted ? "unsure" : "open", problem: outcome.kind === "unsure" || doubted ? UNSURE : NOT_SENT });
 				prune(draft);
 			}, ctx);
-			return outcome;
+			return { kind: outcome.kind, words: outcome.words };
 		}
 
 		const read = (name: string, after: number) => ({
@@ -139,6 +141,8 @@ export default defineFacet((host) => {
 			answer: async ({ key, answer }: { key: string; answer: Answer }) => send(key, answer, await live),
 			report: async (news: Report, ctx: Ctx) => {
 				await self.tx(async (tx) => report(await tx.draft(book), news, () => crypto.randomUUID()), ctx);
+				const held = new Set(book.value.cards.filter(({ state }) => state !== "closed").map(({ key }) => key));
+				for (const key of attempts.keys()) if (!held.has(key)) attempts.delete(key);
 				return null;
 			},
 			setSources: async ({ agent, sources: now }: { agent: string; sources: Source[] }) => {

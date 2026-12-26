@@ -9,7 +9,7 @@ type Row = {
 	readonly status: string;
 	readonly lastActive: string;
 	readonly project?: { readonly displayName: string };
-	readonly attention?: { readonly reason: string };
+	readonly attention?: { readonly kind?: string; readonly reason: string };
 	readonly ask?: { readonly title: string };
 };
 
@@ -28,7 +28,7 @@ export function toSession(row: Row): Session {
 }
 
 /** Reads the running Agenthail. It only lists: nothing here can change a session. */
-export async function readToday(signal: AbortSignal | undefined): Promise<Session[]> {
+export async function readToday(signal: AbortSignal | undefined): Promise<{ sessions: Session[]; asking: string[] }> {
 	const command = process.env.AGENTHAIL_BIN ?? "agenthail";
 	const child = Bun.spawn([command, "list", "--json"], { stdout: "pipe", stderr: "pipe", ...(signal && { signal }) });
 	const [text, problem, code] = await Promise.all([
@@ -37,5 +37,7 @@ export async function readToday(signal: AbortSignal | undefined): Promise<Sessio
 		child.exited,
 	]);
 	if (code !== 0) throw new Error(`agenthail list exited ${code}: ${problem.trim()}`);
-	return (JSON.parse(text) as { sessions: Row[] }).sessions.map(toSession);
+	const rows = (JSON.parse(text) as { sessions: Row[] }).sessions;
+	const asking = rows.filter(({ attention }) => attention?.kind === "ask" || attention?.kind === "request").map(({ id }) => id);
+	return { sessions: rows.map(toSession), asking };
 }

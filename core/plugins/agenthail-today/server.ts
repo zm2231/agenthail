@@ -9,6 +9,9 @@ const Bridge = local("agenthail.today", { version: 1, params: {}, members: { pro
 
 const Questions = local("agenthail.today.questions", { version: 1, params: {}, members: {} });
 
+/** The chats today's list says are asking something. */
+let asking: readonly string[] = [];
+
 export default defineFacet((host) => {
 	host.serve(Bridge, (_params, self) => {
 		const sessions = self.writable<readonly Session[]>([]);
@@ -17,7 +20,9 @@ export default defineFacet((host) => {
 		self.onLive(async (ctx) => {
 			for (;;) {
 				try {
-					sessions.set(await readToday(ctx.abortSignal));
+					const now = await readToday(ctx.abortSignal);
+					sessions.set(now.sessions);
+					asking = now.asking;
 					problem.set("");
 				} catch (error) {
 					// The last list stays: a daemon restarting is no reason to lose it.
@@ -47,7 +52,7 @@ export default defineFacet((host) => {
 				reading.add(place);
 				try {
 					const from = requests.seq.value;
-					const problem = await readPlace(place, mine(place), signal(), (news) => requests.report({ agent: AGENT, from, ...news }, ctx));
+					const problem = await readPlace(place, mine(place), asking, signal(), (news) => requests.report({ agent: AGENT, from, ...news }, ctx));
 					problem ? problems.set(place, problem) : problems.delete(place);
 				} catch (error) {
 					problems.set(place, words(error));

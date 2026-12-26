@@ -84,7 +84,7 @@ test("one that may have arrived keeps its mark, and the same answer again is the
 	await tell("a", ["1"]);
 	const key = requests.open.value[0]!.key;
 	await say(key);
-	expect(requests.open.value[0]).toMatchObject({ state: "unsure", problem: "dropped" });
+	expect(requests.open.value[0]).toMatchObject({ state: "unsure" });
 	await say(key);
 	expect(requests.open.value[0]?.state).toBe("unsure");
 	await say(key);
@@ -182,6 +182,20 @@ test("in any order, nothing is lost, revived or shown twice, and readers agree",
 	}
 });
 
+test("an attempt the service has settled isn't repeated, and its words aren't stored", async () => {
+	const attempts: string[] = [];
+	const { requests, tell, say } = await start(async (_request, _answer, attempt) => {
+		attempts.push(attempt);
+		return { kind: "unsure", words: "not a value: hunter2", spent: true };
+	});
+	await tell("a", ["1"]);
+	const { key } = requests.open.value[0]!;
+	expect((await say(key)).words).toContain("hunter2");
+	await say(key);
+	expect(attempts[0]).not.toBe(attempts[1]!);
+	expect(JSON.stringify(requests.open.value)).not.toContain("hunter2");
+});
+
 const go = (part: Partial<GoRequest>): GoRequest => ({ id: "1", kind: "approval", createdAt: "", ...part });
 
 test("each request offers what its agent takes", () => {
@@ -212,8 +226,8 @@ test("typed words are never dropped without saying so", () => {
 test("a reply is only a refusal when nothing can have arrived", () => {
 	const kind = (status: number, code = "", message = "") => toOutcome(status, { error: { code, message } }).kind;
 	expect([toOutcome(200, {}).kind, toOutcome(200, { status: "submitted" }).kind]).toEqual(["taken", "unsure"]);
-	expect([kind(409, "stale"), kind(409, "action_outcome_unknown"), kind(504), kind(400), kind(502, "bad_gateway", "offline"), kind(502, "bad_gateway", "the answer may have reached the session")]).toEqual(
-		["gone", "unsure", "unsure", "refused", "refused", "unsure"]);
+	expect([kind(409, "stale"), kind(409, "action_outcome_unknown"), kind(504), kind(400), kind(502, "bad_gateway", "no confirmation from Codex")]).toEqual(
+		["gone", "unsure", "unsure", "refused", "unsure"]);
 });
 
 test("the app hears of a change at once, answers over the same door, and nobody else gets in", async () => {
@@ -240,4 +254,27 @@ test("the app hears of a change at once, answers over the same door, and nobody 
 	expect(requests.open.value.map(({ request }) => request.id)).toEqual(["2"]);
 	await close();
 	expect(await Bun.file(file).exists()).toBe(false);
+});
+
+test("a form takes only what its fields take, and can be left blank", () => {
+	const form = toRequest("a", go({ kind: "input", elicitation: { mode: "form", message: "Setup", fields: [{ name: "port", type: "integer" }, { name: "env", type: "string", options: [{ value: "dev", label: "Dev" }] }] } }));
+	const fill = (field: string, value: string | number) => answerProblem(form, answerWith({ offer: "allow", values: [{ field, value }] }));
+	expect([fill("port", 80), fill("env", "dev")]).toEqual([null, null]);
+	expect([fill("port", "80"), fill("env", "prod"), fill("other", "x")].every((problem) => problem !== null)).toBe(true);
+	expect(toDecision(form, ALLOW)).toEqual({ choices: ["allow"], content: {} });
+	const link = toRequest("a", go({ kind: "input", elicitation: { mode: "url", url: "https://x.test" } }));
+	expect(toDecision(link, ALLOW)).toEqual({ choices: ["allow"] });
+});
+
+test("a note goes only where the agent will see it", () => {
+	const questions = [{ question: "Where?", options: [{ id: "o0", label: "Dev" }] }];
+	const noted = answerWith({ answers: [{ question: "Where?", picks: ["o0"], words: "" }], note: "staging only" });
+	expect(answerProblem(toRequest("a", go({ kind: "question", questions })), noted)).toContain("note");
+	expect(answerProblem(toRequest("a", go({ kind: "ask", questions })), noted)).toBeNull();
+	const no = answerWith({ offer: "deny", note: "not now" });
+	expect(answerProblem(toRequest("a", go({ kind: "question", questions })), no)).toBeNull();
+	expect(answerProblem(toRequest("a", go({ kind: "question", noReason: true, questions })), no)).not.toBeNull();
+	const codex = (secret: boolean) => toRequest("a", go({ kind: "ask", questions: [{ ...questions[0]!, secret }, { question: "Why?", secret: false }] }));
+	expect(answerProblem(codex(false), noted)).toContain("Why?");
+	expect(answerProblem(codex(true), noted)).toContain("Codex");
 });

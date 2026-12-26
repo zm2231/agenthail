@@ -2,7 +2,7 @@
 // one form there, so this is one handler for all three until each is a plugin of its own.
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Answer, Offer, Outcome, Question, Report, Request, RequestHandler } from "@agenthail/api";
+import type { Answer, Offer, Question, Report, Request, RequestHandler, Told } from "@agenthail/api";
 
 export const AGENT = "agenthail";
 
@@ -43,6 +43,8 @@ const address = (chat: string) => {
 
 export function toRequest(chat: string, from: GoRequest): Request {
 	const form = from.elicitation;
+	// Codex marks every question secret or not, and no other ask does: this is one it asked without stopping.
+	const later = from.kind === "ask" && from.questions?.some(({ secret }) => typeof secret === "boolean") ? from.questions : null;
 	const kind = from.kind === "input" ? "form" : from.kind === "question" || from.kind === "ask" ? "question" : "approval";
 	return {
 		...address(chat),
@@ -68,9 +70,12 @@ export function toRequest(chat: string, from: GoRequest): Request {
 		})),
 		link: form?.url || null,
 		offers: offers(from),
-		reason: kind === "approval" ? !from.noReason : kind === "question" && !from.optionsOnly,
+		reason: kind !== "form" && from.kind !== "ask" && !from.noReason,
+		// Only an ask of Agenthail's own reaches the agent as a message; a provider's question takes its answers alone.
+		note: from.kind === "ask" && !from.optionsOnly,
+		blocked: later && later.some(({ secret }) => secret) ? "Codex would show this secret in the chat. Answer it in Codex." : "",
 		typed: !from.optionsOnly,
-		partial: from.kind === "ask",
+		partial: from.kind === "ask" && !later,
 		since: from.createdAt,
 	};
 }
@@ -86,28 +91,38 @@ export function toStop(place: string, item: Decision): Request {
 		detail: item.reason,
 		tool: null, input: null, questions: [], fields: [], link: null,
 		offers: ["dismiss"],
-		reason: false, typed: false, partial: false,
+		reason: false, note: false, blocked: "", typed: false, partial: false,
 		since: item.since ?? "",
 	};
 }
 
 export function toDecision(request: Request, { offer, answers, values, note }: Answer): object {
 	if (request.kind === "approval" && offer === "deny" && note !== "") return { choices: ["reply"], message: note };
-	if (offer !== null) return { choices: [offer], ...(note && { message: note }), ...(values.length > 0 && { content: Object.fromEntries(values.map(({ field, value }) => [field, value])) }) };
+	if (offer !== null) return { choices: [offer], ...(note && { message: note }), ...(offer === "allow" && request.fields.length > 0 && { content: Object.fromEntries(values.map(({ field, value }) => [field, value])) }) };
 	const typed = answers.filter(({ words }) => words.trim() !== "").map(({ question, words }) => [question, words]);
 	return { choices: answers.flatMap(({ picks }) => picks), answers: Object.fromEntries(typed), ...(note && { message: note }) };
 }
 
+type Reply = {
+	readonly status?: string;
+	readonly result?: { readonly receipt?: { readonly status?: string } };
+	readonly error?: { readonly code?: string; readonly message?: string };
+};
+
 /** What a reply says about whether the answer arrived. */
-export function toOutcome(status: number, body: { readonly status?: string; readonly error?: { readonly code?: string; readonly message?: string } }): Outcome {
+export function toOutcome(status: number, body: Reply): Told {
 	const code = body.error?.code ?? "";
 	const words = body.error?.message ?? `The service replied ${status}.`;
-	if (status >= 200 && status < 300)
-		return body.status === "submitted" ? { kind: "unsure", words: "The service took it but hasn't confirmed it." } : { kind: "taken", words: "" };
+	if (status >= 200 && status < 300) {
+		if (body.status === "submitted") return { kind: "unsure", words: "The service took it but hasn't confirmed it." };
+		// Its own message by now, which it follows up itself.
+		return { kind: "taken", words: body.result?.receipt?.status === "submitted" ? "It was sent, but the agent hasn't confirmed it yet." : "" };
+	}
 	if (status === 409 && code === "stale") return { kind: "gone", words };
-	const released = code === "bad_gateway" && !words.startsWith("the answer may have reached");
-	const unsure = status === 504 || (status === 502 && !released) || (status === 409 && code === "action_outcome_unknown");
-	return { kind: unsure ? "unsure" : "refused", words };
+	// The agent may have had it before this went wrong. The service keeps this reply for the attempt, and a question it
+	// or the agent already took is `stale` to the next one.
+	if (status === 502) return { kind: "unsure", words, spent: true };
+	return { kind: status === 504 || (status === 409 && code === "action_outcome_unknown") ? "unsure" : "refused", words };
 }
 
 const NOT_SENT = new Set(["ConnectionRefused", "ECONNREFUSED", "ENOTFOUND", "FailedToOpenSocket"]);
@@ -121,7 +136,7 @@ export function service() {
 			const reply = await fetch(base + path, { headers: { authorization: await authorization() }, signal });
 			return { status: reply.status, body: await reply.json() };
 		},
-		async act(body: object, key: string, signal: AbortSignal): Promise<Outcome> {
+		async act(body: object, key: string, signal: AbortSignal): Promise<Told> {
 			let headers: Record<string, string>;
 			try {
 				headers = { authorization: await authorization(), "content-type": "application/json", "idempotency-key": key };
@@ -158,7 +173,7 @@ async function listDecisions(place: string, signal: AbortSignal): Promise<readon
 	return decisions;
 }
 
-async function dismiss({ chat, place, id }: Request, attempt: string, signal: AbortSignal): Promise<Outcome> {
+async function dismiss({ chat, place, id }: Request, attempt: string, signal: AbortSignal): Promise<Told> {
 	// Setting a chat aside names the chat, not what it stopped on, so make sure it is still this.
 	const now = await listDecisions(place, signal).catch(() => null);
 	if (now === null) return { kind: "refused", words: "The chat couldn't be checked, so nothing was changed." };
@@ -194,9 +209,10 @@ type Reading = Pick<Report, "place" | "covers" | "chat" | "requests">;
 
 /**
  * Reads what one computer's chats ask, telling `tell` as it goes. The list across chats leaves questions out without
- * saying so, so it never closes one: a chat whose question it no longer lists is read by itself.
+ * saying so, so it never closes one: a chat whose question it no longer lists is read by itself, and so is one
+ * `asking` something it doesn't show, which also hears why.
  */
-export async function readPlace(place: string, known: readonly Request[], signal: AbortSignal, tell: (reading: Reading) => Promise<unknown>): Promise<string | null> {
+export async function readPlace(place: string, known: readonly Request[], asking: readonly string[], signal: AbortSignal, tell: (reading: Reading) => Promise<unknown>): Promise<string | null> {
 	const listed = await listDecisions(place, signal);
 	const problems = listed.flatMap(({ requestError }) => requestError || []);
 	const asked = listed.flatMap(({ sessionId, requests }) => (sessionId ? (requests ?? []).map((one) => toRequest(sessionId, one)) : []));
@@ -204,7 +220,11 @@ export async function readPlace(place: string, known: readonly Request[], signal
 	await tell({ place, covers: "stops", chat: "", requests: [...asked, ...stops.map((one) => toStop(place, one))] });
 
 	const found = new Set(asked.map(({ chat, id }) => `${chat} ${id}`));
-	const missing = new Set(known.filter(({ kind, chat, id }) => kind !== "stop" && !found.has(`${chat} ${id}`)).map(({ chat }) => chat));
+	const shown = new Set(asked.map(({ chat }) => chat));
+	const missing = new Set([
+		...known.filter(({ kind, chat, id }) => kind !== "stop" && !found.has(`${chat} ${id}`)).map(({ chat }) => chat),
+		...asking.filter((chat) => address(chat).place === place && !shown.has(chat)),
+	]);
 	for (const chat of missing) {
 		const own = await service().get(`/api/v1/requests?sessionId=${encodeURIComponent(chat)}`, signal).catch(() => null);
 		const body = (own?.body ?? {}) as { requests?: GoRequest[] | null; providerError?: string; error?: { code?: string; message?: string } };
