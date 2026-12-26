@@ -80,6 +80,7 @@ test("shows what every paired computer asks, and says which can't be reached", a
 	service.lists[""] = [ask("a", "1")];
 	service.lists.forge = [ask("forge::b", "2"), stop("forge::c", "t1")];
 	await settle(["a question", "forge::b question", "forge::c stop"]);
+	while (requests.sources.value[0]?.problem !== null) await Bun.sleep(5);
 	expect(requests.sources.value.map(({ name, problem }) => [name, problem])).toEqual([["mini", null], ["forge", null]]);
 	service.hosts[0]!.state = "unreachable";
 	while (requests.sources.value[1]?.problem === null) await Bun.sleep(5);
