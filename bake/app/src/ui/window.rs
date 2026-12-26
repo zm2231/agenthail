@@ -281,6 +281,13 @@ pub fn shown(s: &App) -> Vec<(Id, String)> {
     out
 }
 
+/// The other windows a chat in `shown` is open in too.
+pub fn shown_again(s: &App) -> Vec<(Id, String)> {
+    let first = shown(s);
+    let all = on_screen(s).flat_map(|(w, panes)| chats_in(panes).map(move |id| (w, id.to_string())));
+    all.filter(|at| !first.contains(at)).collect()
+}
+
 pub fn diff_due(s: &App, w: Id, changed: bool) -> bool {
     let due = |tab: &Tab, shown: &crate::ui::session::Shown, selected: Option<&str>| crate::ui::panel::changes_shown(tab) && (changed || shown.chat != selected.unwrap_or_default());
     if w == s.windows.current { due(&s.tab, &s.diff_shown, s.selected()) } else { s.windows.stash.get(&w).is_some_and(|l| due(&l.tab, &l.diff_shown, session_of(&l.chats.current().nav))) }

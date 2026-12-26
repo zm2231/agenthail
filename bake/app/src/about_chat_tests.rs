@@ -797,6 +797,36 @@ fn each_card_with_the_same_view_has_a_page_of_its_own_and_one_read_does_for_all(
 }
 
 #[test]
+fn a_view_in_a_conversation_has_a_page_of_its_own_in_each_window() {
+    if !isolated("about_chat::a_view_in_a_conversation_has_a_page_of_its_own_in_each_window") {
+        return;
+    }
+    let slots = |rt: &Runtime<App>| rt.native_views().iter().map(|d| d.view_id).collect::<Vec<_>>();
+    let dir = Dir::new("about-view-windows");
+    let (mut rt, _) = opened(&dir);
+    let mut window = 0;
+    rt.update(|s, _| {
+        window = crate::ui::window::open(s, "a");
+        let item = json!({"id": "r1", "kind": "toolResult", "callId": "k1", "text": "{}", "view": {"name": "sales", "title": "Sales", "version": 1}});
+        let pane = s.panes.get_mut("a").unwrap();
+        pane.transcript.prepend(vec![serde_json::from_value(item).unwrap()]);
+        pane.rebuild(&mut 0);
+    });
+    calm(&mut rt);
+    let main = slots(&rt);
+    assert_eq!(main.len(), 1);
+    in_window(&mut rt, window, |win| {
+        let here = slots(win);
+        assert!(here.len() == 1 && here != main, "{here:?} and {main:?}");
+    });
+    // Closed, it lets go of its own, and the main window's stays.
+    let before = rt.state.views.pages();
+    rt.update(|s, _| crate::ui::window::close(s, window));
+    calm(&mut rt);
+    assert_eq!((slots(&rt), rt.state.views.pages()), (main, before - 1));
+}
+
+#[test]
 fn a_view_that_fails_or_is_tried_again_does_so_in_all_its_places() {
     if !isolated("about_chat::a_view_that_fails_or_is_tried_again_does_so_in_all_its_places") {
         return;

@@ -329,20 +329,24 @@ pub fn wanted(s: &App) -> Vec<(Key, u64)> {
     let (shown, rest) = (elsewhere(shown), elsewhere(rest));
     out.extend(first);
     out.extend(shown.into_iter().flatten());
-    for (_, session) in crate::ui::window::shown(s) {
-        let Some(pane) = s.panes.get(&session).filter(|_| crate::session(s, &session).is_some_and(|x| !x.archived)) else { continue };
-        let newest = pane.blocks.iter().rev().filter_map(|b| match &b.kind {
-            Kind::View { view, latest: true } => Some((Key::new(&session, &view.name, Place::Inline), view.version)),
-            _ => None,
-        });
-        out.extend(newest.take(INLINE));
-    }
+    out.extend(crate::ui::window::shown(s).into_iter().flat_map(|(w, chat)| in_conversation(s, w, &chat)));
+    out.extend(crate::ui::window::shown_again(s).into_iter().flat_map(|(w, chat)| in_conversation(s, w, &chat)));
     out.extend(more);
     let room = KEPT.saturating_sub(unique(&out).len()).min(KEPT / 2);
     out.extend(in_turns(rest, room));
     let mut out = unique(&out);
     out.truncate(KEPT);
     out
+}
+
+/// The newest views of a chat's conversation, as this window has them.
+fn in_conversation(s: &App, window: crate::ui::window::Id, chat: &str) -> Vec<(Key, u64)> {
+    let Some(pane) = s.panes.get(chat).filter(|_| crate::session(s, chat).is_some_and(|x| !x.archived)) else { return Vec::new() };
+    let newest = pane.blocks.iter().rev().filter_map(|b| match &b.kind {
+        Kind::View { view, latest: true } => Some((Key::new(chat, &view.name, Place::Inline).in_window(window), view.version)),
+        _ => None,
+    });
+    newest.take(INLINE).collect()
 }
 
 /// What the cards on screen show: each version once, where it's most in use, and then its other places.

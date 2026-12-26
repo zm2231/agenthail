@@ -574,7 +574,7 @@ fn view_el(cx: &Cx, view: &feed::item::ViewRef, latest: bool, k: &Kit) -> El {
             .child(icon(&agenthail_ui::icons::VIEW, k.text_size(14.0)).color(agenthail_ui::theme::ink3()))
             .child(text(format!("{title} · shown again below")).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).truncate());
     }
-    let key = crate::views::Key::new(cx.session, &view.name, crate::views::Place::Inline);
+    let key = crate::views::Key::new(cx.session, &view.name, crate::views::Place::Inline).in_window(cx.app.windows.current());
     let height = cx.app.views.height(&key, view.height);
     let open = view.name.clone();
     if !cx.app.views.is_live(&key) {
