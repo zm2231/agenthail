@@ -21,6 +21,7 @@ pub enum Asked {
     Answer { session: String, ask: String },
     ShowSurface(String),
     ShowChat(String),
+    AddComputer,
 }
 
 thread_local! {
@@ -57,8 +58,8 @@ impl Default for Delivery {
 
 fn shown(s: &App) -> Vec<Session> {
     let mut out: Vec<Session> = Vec::new();
-    for (_, id) in super::window::shown(s) {
-        if super::window::showing(s, &id).is_some()
+    for id in super::follow::ids(s, super::follow::FACTS) {
+        if super::follow::has(s, &id, super::follow::FACTS)
             && !out.iter().any(|x| x.id == id)
             && let Some(x) = super::gone::shown(s, &id)
         {
@@ -114,10 +115,10 @@ fn read(s: &mut App, x: &Session) {
 }
 
 pub fn answer(s: &mut App, session: &str, ask: &str) {
-    let decision = s.ov.inbox.inbox.as_ref().and_then(|i| i.decisions.iter().find(|d| d.requests.iter().any(|r| r.id == ask))).map(|d| d.id());
+    let decision = s.ov.inbox.inbox.as_ref().and_then(|i| i.decisions.iter().find(|d| super::answers::open_of(s, d).iter().any(|r| r.id == ask))).map(|d| d.id());
     match decision {
         Some(id) => {
-            crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+            crate::over::nav::go(s, agenthail_ui::nav::Route::home());
             s.ov.inbox.open = Some(id);
         }
         None => crate::over::nav::go(s, agenthail_ui::nav::Route::session(session)),
@@ -125,7 +126,7 @@ pub fn answer(s: &mut App, session: &str, ask: &str) {
 }
 
 fn waits_on_decision(s: &App, ask: &str) -> bool {
-    !ask.is_empty() && s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.iter().any(|d| d.requests.iter().any(|r| r.id == ask)))
+    !ask.is_empty() && s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.iter().any(|d| super::answers::open_of(s, d).iter().any(|r| r.id == ask)))
 }
 
 #[cfg(test)]
@@ -152,6 +153,10 @@ fn take_asked(s: &mut App) -> bool {
                 answer(s, &id, ask);
             }
             Asked::ShowSurface(surface) => crate::over::sessions::show_surface(s, surface),
+            Asked::AddComputer => {
+                crate::pairing::add_from_settings(s);
+                continue;
+            }
             Asked::ShowChat(id) => {
                 let id = feed::composer::current(&s.rekeyed, id).to_string();
                 crate::over::nav::go(s, agenthail_ui::nav::Route::session(&id));
@@ -163,7 +168,7 @@ fn take_asked(s: &mut App) -> bool {
 }
 
 pub fn poll(s: &mut App) -> bool {
-    let mut changed = take_asked(s);
+    let mut changed = super::window::asked(s, take_asked);
     while let Ok((id, seq, history)) = s.delivery.rx.try_recv() {
         if let Some(panel) = s.delivery.panels.get_mut(&id)
             && panel.asked == Some(seq)

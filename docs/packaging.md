@@ -15,7 +15,7 @@ The Claude and Notion adapters require Chrome-compatible TLS behavior from `curl
 - hash-locked Python wheels from `packaging/runtime-requirements.txt`
 - npm dependencies locked by `sidecar/package-lock.json`
 - the Claude session host and its dependencies, locked by `claude-host/package-lock.json` (see [the Claude host notes](maintainers/claude-host.md))
-- the browser host and `playwright-core`, locked by `browser-host/package-lock.json`; Chromium itself is not shipped and is downloaded on first use (see [the browser host notes](maintainers/browser-host.md))
+- the browser host, `@zmerchant/browser-tabs` and `playwright-core`, locked by `browser-host/package-lock.json`; Chromium itself is not shipped and is downloaded on first use (see [the browser host notes](maintainers/browser-host.md))
 - the extension host, which has no dependencies (see [the extension notes](maintainers/extensions.md))
 
 The build verifies the runtime archive hashes before extraction. `THIRD_PARTY_NOTICES.md` records sources and licenses, and the licenses shipped by each dependency remain in the installed payload.

@@ -5,20 +5,8 @@ use crate::App;
 use crate::over;
 use crate::over::nav;
 
-pub fn home(s: &mut App, _: &mut Tx) {
-    nav::go(s, Route::Home);
-}
-
 pub fn jump(s: &mut App, tx: &mut Tx) {
     over::open_jump(s, tx);
-}
-
-pub fn chats(s: &mut App, _: &mut Tx) {
-    nav::go(s, over::sessions::route());
-}
-
-pub fn apps(s: &mut App, _: &mut Tx) {
-    nav::go(s, Route::Apps);
 }
 
 pub fn project(s: &mut App, key: &str) {
@@ -52,6 +40,5 @@ pub fn chat_menu(s: &mut App, id: &str, at: PointerPress) {
 }
 
 pub fn more_chats(s: &mut App, key: Option<&str>) {
-    s.ov.sessions_project = key.map(str::to_string);
-    nav::go(s, over::sessions::route());
+    over::sessions::open(s, |list| list.project = key.map(str::to_string));
 }

@@ -68,7 +68,7 @@ fn leaving_a_project_that_was_just_archived_keeps_the_note_that_says_so() {
     });
     rt.frame(DT);
     rt.settle_all();
-    assert!(matches!(rt.state.nav.state(), agenthail_ui::nav::State::Gone { route: agenthail_ui::nav::Route::Project { key, .. }, .. } if key == "p1"), "the tab shows the project is gone once it isn't listed: {:?}", rt.state.nav.state());
+    assert!(matches!(rt.state.chat().nav.state(), agenthail_ui::nav::State::Gone { route, .. } if route.project_key() == Some("p1")), "the tab shows the project is gone once it isn't listed: {:?}", rt.state.chat().nav.state());
     assert_eq!(rt.state.ov.notice.as_deref(), Some(said.as_str()), "and still says it was archived");
 }
 
@@ -103,10 +103,7 @@ fn right_click(rt: &mut Runtime<App>, key: &str) {
 
 fn sidebar_projects(rt: &Runtime<App>) -> Vec<String> {
     let s = &rt.state;
-    let current = match s.route() {
-        Some(agenthail_ui::nav::Route::Project { key, .. }) => Some(key.as_str()),
-        _ => None,
-    };
+    let current = s.route().and_then(|at| at.project_key());
     let shelf = crate::over::projects::shelf(s, current, |_| false);
     shelf.pinned.into_iter().chain(shelf.recent).collect()
 }
@@ -121,7 +118,7 @@ fn more_projects_filters_as_you_type() {
     }
     let dir = Dir::new("project-more-filter");
     let mut rt = many_projects(&dir);
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Apps));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::apps()));
     rt.settle_all();
     rt.frame(DT);
     let rest = more(&rt);
@@ -148,23 +145,23 @@ fn a_shortcut_is_set_from_the_project_menu_and_control_digit_opens_it() {
     let shown = sidebar_projects(&rt);
     let (a, b) = (shown[0].clone(), shown[1].clone());
     key(&mut rt, rune::Key::Command('3'), CTRL);
-    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Home)), "no project has a shortcut until one is set");
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::home())), "no project has a shortcut until one is set");
     right_click(&mut rt, &format!("p-{a}"));
     press(&mut rt, "project-set-shortcut");
     press(&mut rt, "project-shortcut-3");
     assert_eq!(rt.state.ov.projects.keys.of(&a), Some(3));
     key(&mut rt, rune::Key::Command('3'), CMD);
-    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Home)), "⌘3 stays Hands-on, which has no third session here");
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::home())), "⌘3 stays Hands-on, which has no third session here");
     key(&mut rt, rune::Key::Command('3'), CTRL);
     assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::project(a.clone()))), "⌃3 opens the project");
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::home()));
     rt.frame(DT);
     rt.settle_all();
     right_click(&mut rt, &format!("p-{b}"));
     press(&mut rt, "project-set-shortcut");
     assert!(rt.find("project-shortcut-3").is_none() && rt.find("project-shortcut-4").is_some(), "a taken key isn't offered");
     key(&mut rt, rune::Key::Escape, rune::Mods::default());
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::home()));
     rt.frame(DT);
     rt.settle_all();
     right_click(&mut rt, &format!("p-{a}"));
@@ -184,7 +181,7 @@ fn shift_command_p_pins_the_current_project_ahead_of_the_rest() {
     rt.frame(DT);
     key(&mut rt, rune::Key::Command('p'), rune::Mods { shift: true, ..CMD });
     assert!(rt.state.ov.projects.tiles.arrangement.pinned.contains(&p));
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::home()));
     rt.frame(DT);
     rt.settle_all();
     assert_eq!(sidebar_projects(&rt).first(), Some(&p), "pinned comes first");

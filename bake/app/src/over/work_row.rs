@@ -42,17 +42,19 @@ pub fn work_row(s: &App, w: &Work, meter: bool, k: &Kit) -> El {
         Some(p) if !meter && whose == p.lead_name => crate::over::overview::lead_name(s, p),
         _ => whose,
     };
+    let shipped = !meter && w.state == "done";
+    let whose = if shipped { s.ov.d.worker(w) } else { whose };
     let taken = meter || w.assignee.as_deref().is_some_and(|a| !a.trim().is_empty());
     let who = if yours { "Your move".to_string() } else if whose == "Anyone" || whose == "You" || !taken { String::new() } else { ui::short_title(&whose, 22) };
     let (phase, label) = ui::mini_shown(w);
-    let label = if !meter && matches!(w.state.as_str(), "open" | "ready") { String::new() } else { label };
+    let label = if !meter && matches!(w.state.as_str(), "open" | "ready" | "done") { String::new() } else { label };
     let fit = format!("work-row-{}-{}", w.ledger_key(), w.id);
     let width = ui::fit_width(s, &fit);
     let title = plain(&w.text);
     let age = s.ov.d.ago(w.last_at());
-    let lines = if meter && agenthail_ui::form::short() { 1 } else if meter { 2 } else { crate::over::overview::parts::title_lines(k) };
+    let lines = if meter { 2 } else { crate::over::overview::parts::title_lines(k) };
     let shows = (&key, phase, &label, yours, now, &who, &title, &age, width.map(f32::to_bits), k.text_size(1.0).to_bits(), lines, meter);
-    agenthail_ui::rows::memo(fit.clone(), shows, || {
+    agenthail_ui::rows::memo(s.chat().key(&fit), shows, || {
         let open = key.clone();
         let named = [title.as_str(), label.as_str(), who.as_str(), age.as_str()].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ");
         let second = meter || ![&label, &who, &age].iter().all(|t| t.is_empty());
@@ -68,8 +70,8 @@ pub fn work_row(s: &App, w: &Work, meter: bool, k: &Kit) -> El {
             .radius(if meter { radius::CONTROL } else { radius::CARD })
             .fill(theme::raised())
             .hover(theme::hover())
-            .on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: open.clone() }))
-            .child(ui::fitted(&fit, &title, width, BODY, theme::ink(), lines, k).a11y_hidden())
+            .on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::work(open.clone())))
+            .child(ui::fitted(s, &fit, &title, width, BODY, theme::ink(), lines, k).a11y_hidden())
             .children(second.then(|| {
                 row()
                     .w_full()

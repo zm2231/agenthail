@@ -221,7 +221,7 @@ fn a_need_arriving_above_the_focused_one_keeps_the_focus_on_it() {
     let three = || vec![asking("a", 20), asking("b", 30), asking("c", 40)];
     let mut rt = runtime(app(three(), &dir), SIZE);
     rt.update(|s, _| {
-        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::home());
         s.ov.need_ix = 1;
     });
     settle(&mut rt);

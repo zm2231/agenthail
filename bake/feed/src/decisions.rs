@@ -400,10 +400,6 @@ impl Decision {
             || std::iter::once(self).chain(&self.covers).any(|c| !c.work_item.is_empty() && parked_hold(&c.host, &c.work_item) == key)
     }
 
-    pub fn asks_secret(&self, key: &str) -> bool {
-        self.requests.iter().any(|r| r.asks_secret() && request_hold(&self.session_id, &r.id) == key)
-    }
-
     pub fn named(&self) -> Option<String> {
         let alias = crate::search::one_line(&self.session_alias);
         if !alias.is_empty() {
@@ -521,6 +517,8 @@ fn older(status: u16, code: &str) -> bool {
     status == 404 && matches!(code, "unknown_route" | "")
 }
 
+const OWN_NAME: &str = "This computer";
+
 fn unread(name: &str, error: Unread) -> String {
     match error {
         Unread::Older => format!("{name} runs an older Agenthail without the Inbox."),
@@ -535,6 +533,10 @@ pub fn parked_hold(host: &str, work_item: &str) -> String {
 
 pub fn request_hold(session: &str, request: &str) -> String {
     format!("{session}|{request}")
+}
+
+pub fn is_request_hold(hold: &str) -> bool {
+    hold.split('|').count() == 2
 }
 
 pub fn hold_host(hold: &str) -> &str {
@@ -594,9 +596,13 @@ impl Inbox {
         !self.decided.iter().any(|h| h == host) && (host.is_empty() || own(Some(self)) != Own::Heard || self.older(host))
     }
 
-    pub fn notes_beside(&self, own_said: bool) -> Vec<String> {
-        let own = self.parts.iter().filter(|p| own_said && p.host.is_empty()).flat_map(|p| &p.notes).collect::<Vec<_>>();
-        self.notes.iter().filter(|n| !own.contains(n)).cloned().collect()
+    pub fn notes_beside(&self, own_said: bool, here: Option<&str>) -> Vec<String> {
+        let own = self.parts.iter().filter(|p| p.host.is_empty()).flat_map(|p| &p.notes).collect::<Vec<_>>();
+        let named = |n: &String| match here.filter(|_| own.contains(&n)) {
+            Some(here) => n.replacen(OWN_NAME, here, 1),
+            None => n.clone(),
+        };
+        self.notes.iter().filter(|n| !(own_said && own.contains(n))).map(named).collect()
     }
 
     pub fn guesses_reviews(&self) -> bool {
@@ -695,7 +701,7 @@ impl Inbox {
                     part.lead_handling = old.lead_handling.clone();
                     part.decided = true;
                     if !(part.decisions.is_empty() && part.lead_handling.is_empty()) {
-                        let name = if part.host.is_empty() { "This computer" } else { part.name.as_str() };
+                        let name = if part.host.is_empty() { OWN_NAME } else { part.name.as_str() };
                         part.notes = vec![match why {
                             Unread::Older => format!("{name} runs an older Agenthail without the Inbox, so what it last sent is shown."),
                             Unread::Failed | Unread::Away => format!("{name} didn't answer this time, so what it last sent is shown."),
@@ -894,7 +900,7 @@ impl Part {
             Err(e) => {
                 part.failed = e == Unread::Failed;
                 part.unread = Some(e);
-                part.notes.push(unread(if host.is_empty() { "This computer" } else { name }, e));
+                part.notes.push(unread(if host.is_empty() { OWN_NAME } else { name }, e));
             }
         }
         part

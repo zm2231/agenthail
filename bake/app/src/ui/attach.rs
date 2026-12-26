@@ -83,8 +83,6 @@ pub struct Attach {
     import_chips: HashMap<u64, PathBuf>,
     pub unsaved: Option<String>,
     next_job: u64,
-    pub menu: Option<Open>,
-    pub dropping: bool,
     pub rev: u64,
     wanted: VecDeque<(String, Attachment)>,
     fetching: usize,
@@ -306,16 +304,23 @@ fn notice_saving(s: &mut App) -> bool {
 }
 
 pub fn dropped(s: &mut App, paths: &[PathBuf]) {
-    s.attach.dropping = false;
+    s.chat_mut().dropping = false;
     if let Some(id) = target(s) {
         add_paths(s, &id, paths.to_vec());
     }
 }
 
-pub fn drop_target(view: El) -> El {
-    view.on_drop_files(|s: &mut App, paths, _: &mut Tx| dropped(s, paths))
-        .accepts_drag(|s: &App, _| target(s).is_some())
-        .on_drop_hover(|s: &mut App, over, _: &mut Tx| s.attach.dropping = over)
+pub fn drop_target(s: &App, view: El) -> El {
+    use super::chat_pane::{activate, draw, within};
+    let pane = s.chat().id;
+    view.on_drop_files(move |s: &mut App, paths, _: &mut Tx| {
+        activate(s, pane);
+        within(s, pane, |s| dropped(s, paths));
+    })
+        .accepts_drag(move |s: &App, _| draw(s, pane, || target(s).is_some()))
+        .on_drop_hover(move |s: &mut App, over, _: &mut Tx| {
+            within(s, pane, |s| s.chat_mut().dropping = over);
+        })
 }
 
 pub fn paste(s: &mut App, content: &ClipboardContent) -> bool {
@@ -489,7 +494,7 @@ pub fn pump(s: &mut App) -> bool {
         let mut seen = HashSet::new();
         for (id, pane) in &s.panes {
             for block in pane.blocks.iter().rev() {
-                if let Kind::Image(a) = &block.kind
+                if let Kind::Image { attachment: a, .. } = &block.kind
                     && seen.insert(a.id.clone())
                     && !s.attach.pictures.contains_key(&a.id)
                 {
@@ -609,7 +614,7 @@ pub fn button(s: &App, id: &str, k: &Kit) -> Option<El> {
             .hover(agenthail_ui::theme::tone(0.08))
             .label("Attach files or images")
             .help("Attach files or images")
-            .on_press(add::pressed)
+            .on_press(super::chat_pane::act(s.chat().id, add::pressed))
             .child(icon(&icons::PAPERCLIP, k.text_size(15.0)).color(ink2()))
     })
 }
@@ -681,7 +686,7 @@ pub fn chips(s: &App, id: &str, k: &Kit) -> Option<El> {
     Some(col().key("attachment-tray").w_full().max_h(CHIP_ROWS_SHOWN * 24.0 + (CHIP_ROWS_SHOWN - 1.0) * 6.0).scroll(rune::ScrollSpec { stick_bottom: false }).child(r))
 }
 
-pub fn image_el(s: &App, session: &str, a: &Attachment, k: &Kit) -> El {
+pub fn image_el(s: &App, session: &str, a: &Attachment, yours: bool, k: &Kit) -> El {
     let picture = s.attach.pictures.get(&a.id);
     let decoded = match picture {
         Some(Picture::Ready(image)) => image.size().filter(|[w, h]| *w > 0 && *h > 0).map(|[w, h]| w as f32 / h as f32),
@@ -698,7 +703,7 @@ pub fn image_el(s: &App, session: &str, a: &Attachment, k: &Kit) -> El {
                 .label("Image")
                 .help("Double-click to open")
                 .on_double_press(move |s: &mut App, tx: &mut Tx| open_picture(s, &from, &open, Then::Open, tx))
-                .on_secondary_press(menu_at(target))
+                .on_secondary_press(menu_at(s.chat().id, target))
         }
         Some(Picture::Failed(_)) => {
             let id = a.id.clone();
@@ -712,7 +717,7 @@ pub fn image_el(s: &App, session: &str, a: &Attachment, k: &Kit) -> El {
         }
         _ => frame.child(rune_kit::Loader::new().size(k.text_size(14.0)).color(ink3()).build(k)),
     };
-    row().w_full().child(body)
+    row().w_full().children(yours.then(agenthail_ui::parts::spacer)).child(body)
 }
 
 pub fn file_el(s: &App, session: &str, item: &Item, k: &Kit) -> El {
@@ -744,7 +749,7 @@ pub fn file_el(s: &App, session: &str, item: &Item, k: &Kit) -> El {
         card = card.child(rune_kit::Loader::new().size(k.text_size(12.0)).color(ink3()).build(k));
     }
     let target = Target::File { session: session.to_string(), item: Box::new(item.clone()) };
-    card = card.on_secondary_press(menu_at(target));
+    card = card.on_secondary_press(menu_at(s.chat().id, target));
     if reason.is_none() {
         let (session, item) = (session.to_string(), item.clone());
         card = card.hover(agenthail_ui::theme::tone(0.08)).help(format!("Preview {name}")).on_press(move |s: &mut App, tx: &mut Tx| fetch_sent(s, &session, &item, Then::Look, tx));
@@ -752,7 +757,7 @@ pub fn file_el(s: &App, session: &str, item: &Item, k: &Kit) -> El {
         let (key, path) = (item.id.clone(), item.files[0].path.clone());
         card = card.help(reason.unwrap_or_default()).child(row().key(format!("copy-path-{}", item.id)).px(6.0).py(2.0).radius(5.0).hover(agenthail_ui::theme::tone(0.08)).on_press(move |s: &mut App, tx: &mut Tx| copy_path(s, &key, &path, tx)).child(text("Copy Path").font(k.text(META)).color(theme::ink())));
     }
-    row().w_full().child(card)
+    row().w_full().children(item.role_is("user").then(agenthail_ui::parts::spacer)).child(card)
 }
 
 pub fn files_el(s: &App, block: &str, files: &[AttachedFile], k: &Kit) -> El {
@@ -780,10 +785,11 @@ pub fn files_el(s: &App, block: &str, files: &[AttachedFile], k: &Kit) -> El {
         if !label.is_empty() {
             chip = chip.child(text(label).font(k.text(META)).color(ink3()));
         }
+        let pane = s.chat().id;
         let (menu_key, menu_path) = (key.clone(), file.path.clone());
-        chip = chip.on_secondary_press(move |s: &mut App, at, _: &mut Tx| {
+        chip = chip.on_secondary_press(move |s: &mut App, at, tx: &mut Tx| {
             let reason = attach::local_reason(&menu_path);
-            s.attach.menu = Some(Open { target: Target::Path { key: menu_key.clone(), path: menu_path.clone(), reason }, at });
+            menu_at(pane, Target::Path { key: menu_key.clone(), path: menu_path.clone(), reason })(s, at, tx);
         });
         if !file.path.is_empty() {
             let path = file.path.clone();

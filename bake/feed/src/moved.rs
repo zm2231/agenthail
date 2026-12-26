@@ -3,6 +3,8 @@ use serde_json::{Map, Value};
 const SEPARATOR: &str = "::";
 const THIS_COMPUTER: &str = "local";
 pub const UNCONFIRMED: &str = "Not confirmed: the phone changed computers before an answer came.";
+/// Why, for what says itself that it isn't confirmed.
+pub const NO_ANSWER_CAME: &str = "the phone changed computers before an answer came.";
 
 #[derive(Clone, Copy, Debug)]
 pub struct Move<'a> {
@@ -57,7 +59,7 @@ impl Move<'_> {
             }
         };
         match kind.as_str() {
-            "session" | "work" => set(1, &|id| self.id(id)),
+            "session" | "work" | "changes" | "overview" | "decisions" | "view" => set(1, &|id| self.id(id)),
             "page" => set(1, &|host| self.host(host, THIS_COMPUTER)),
             "project" => {
                 set(1, &|id| self.id(id));
@@ -106,6 +108,13 @@ impl Move<'_> {
             for id in rows(kept.get_mut(key)) {
                 each(Some(id), |id| self.slot(id));
             }
+        }
+        for host in ["/newChat/launch/host", "/newChat/filled/launch/host", "/newChat/place/host"] {
+            each(kept.pointer_mut(host), |host| self.host(host, ""));
+        }
+        self.ids(kept.pointer_mut("/newChat/existing"));
+        if let Some(receipt) = kept.pointer_mut("/newChat/attempt/receipt") {
+            *receipt = false.into();
         }
         for tab in rows(kept.pointer_mut("/navTabs/tabs")) {
             each(tab.get_mut("url"), |url| self.url(url));

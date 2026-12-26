@@ -30,20 +30,36 @@ pub(super) enum Resolution {
 }
 
 impl Facts {
+    /// The page a link opens, when it's known already.
+    pub fn landing(&self, link: &super::Link) -> Option<Route> {
+        let want = match link {
+            super::Link::Route(route) => return Some(route.clone()),
+            super::Link::Lead(project) => Want::Lead { project: project.clone() },
+            super::Link::Session { reference, panel } => Want::Session { reference: reference.clone(), panel: *panel },
+        };
+        match self.resolve(&want) {
+            Resolution::Landed(route) => Some(route),
+            Resolution::Missing(..) | Resolution::Pending => None,
+        }
+    }
+
     pub fn lead(&self, project: &str) -> Option<&SessionRef> {
         self.projects.get(project)?.lead.as_ref()
     }
 
     /// Why the route's subject is gone, if the catalog says it is.
     pub fn gone(&self, route: &Route) -> Option<GoneWhy> {
-        match route {
-            Route::Session { id } => self.removed.contains(id).then_some(GoneWhy::SessionRemoved),
-            Route::Project { key, view } => self.project_gone(key).or_else(|| match view {
-                ProjectView::Page(slot) => self.slot_gone(slot),
-                _ => None,
-            }),
-            Route::Page { slot } => self.slot_gone(slot),
-            Route::Home | Route::Work { .. } | Route::Sessions { .. } | Route::Apps | Route::NewSession { .. } => None,
+        if let Some(id) = route.chat() {
+            return self.removed.contains(id).then_some(GoneWhy::SessionRemoved);
+        }
+        route.project_key().and_then(|key| self.project_gone(key)).or_else(|| self.slot_gone(&route.page()?))
+    }
+
+    /// The chat the route's composer writes to: the session itself, or on a project's Overview its live lead.
+    pub fn composer(&self, route: &Route) -> Option<SessionRef> {
+        match route.view() {
+            Some(ProjectView::Overview) => self.lead(route.project_key()?).cloned(),
+            _ => route.session_id().map(str::to_string),
         }
     }
 

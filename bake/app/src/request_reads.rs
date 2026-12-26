@@ -12,6 +12,8 @@ struct Running {
     reads: HashMap<String, (u64, bool)>,
     #[cfg(test)]
     asked: usize,
+    #[cfg(test)]
+    wanted: usize,
 }
 
 #[derive(Clone, Default)]
@@ -62,6 +64,10 @@ impl Reads {
 
     /// Reads a session's open requests after each delay; a read asked for while one is under way runs once when it lands.
     pub fn fetch(&self, client: Client, tx: feed::wake::Sender<Bg>, id: String, delays_ms: &'static [u64]) {
+        #[cfg(test)]
+        {
+            self.0.lock().unwrap_or_else(|e| e.into_inner()).wanted += delays_ms.len();
+        }
         let reads = self.clone();
         let start = Instant::now();
         std::thread::spawn(move || {
@@ -70,10 +76,12 @@ impl Reads {
                 let Some(held) = reads.begin(&id) else { continue };
                 loop {
                     let fetched_at = Instant::now();
-                    if let Ok(read) = client.requests(&id) {
-                        let landed = if read.whole { Bg::Requests } else { Bg::RequestsInPart };
-                        let _ = tx.send(landed(id.clone(), read.open, fetched_at));
-                    }
+                    let landed = match client.requests(&id) {
+                        Ok(read) if read.whole => Bg::Requests(id.clone(), read.open, fetched_at),
+                        Ok(read) => Bg::RequestsInPart(id.clone(), read.open, fetched_at),
+                        Err(why) => Bg::RequestsUnread(id.clone(), why.to_string(), fetched_at),
+                    };
+                    let _ = tx.send(landed);
                     if !reads.again(&held) {
                         break;
                     }
@@ -85,7 +93,13 @@ impl Reads {
 
 #[cfg(test)]
 impl Reads {
+    /// How many reads have begun, each on a thread of its own and so a little after the app asks.
     pub fn asked(&self) -> usize {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).asked
+    }
+
+    /// How many the app has asked for.
+    pub fn wanted(&self) -> usize {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).wanted
     }
 }

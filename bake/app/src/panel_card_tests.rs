@@ -251,7 +251,7 @@ fn a_panel_app_that_stalls_after_it_starts_offers_reload_for_itself_alone() {
     let mut rt = super::panel_tabs::with_views_at(&dir, (1440.0, 900.0), 1.0);
     rt.update(|s, _| {
         instant_pages(&mut s.panel_web);
-        instant_pages(&mut s.ov.ext.web);
+        instant_pages(&mut s.chat_mut().web);
         s.hosts.connected(super::panel_tabs::apps_daemon());
         crate::ui::panel::pin_extension(s, "local/notes/page");
     });
@@ -291,12 +291,12 @@ fn a_panel_app_that_stalls_after_it_starts_offers_reload_for_itself_alone() {
     settle(&mut rt);
     assert!(slow_note_shows(&rt), "coming back from an outside link and stalling offers Reload too: {:?}", panel_texts(&rt));
 
-    let screen = rt.state.ov.ext.web.phase();
+    let screen = rt.state.chat().web.phase();
     let reload = rect(&rt, "panel-ext-reload");
     rt.pointer_move(reload[0] + reload[2] / 2.0, reload[1] + reload[3] / 2.0);
     rt.pointer_down(reload[0] + reload[2] / 2.0, reload[1] + reload[3] / 2.0);
     rt.pointer_up(reload[0] + reload[2] / 2.0, reload[1] + reload[3] / 2.0);
     rt.frame(DT);
     assert!(!opened_current(&rt.state.panel_web), "Reload opens the panel's page afresh");
-    assert_eq!(rt.state.ov.ext.web.phase(), screen, "the full page's own instance is untouched");
+    assert_eq!(rt.state.chat().web.phase(), screen, "the full page's own instance is untouched");
 }

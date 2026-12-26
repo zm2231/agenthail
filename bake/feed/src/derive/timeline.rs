@@ -110,6 +110,40 @@ fn park_why(text: &str) -> Option<&str> {
     part.split_once("): ").map(|(_, why)| why).filter(|w| !w.is_empty())
 }
 
+const AFTER_REASON: [&str; 4] = ["reviewed by ", "approved by ", "handed to ", "parked ("];
+
+pub fn reason(text: &str) -> Option<String> {
+    let mut rest = text.trim();
+    if let Some(end) = rest.rfind("handoff: done [").filter(|&at| is_handoff(&rest[at..])) {
+        rest = rest[..end].trim_end().trim_end_matches(';');
+    }
+    loop {
+        let (before, last) = rest.rsplit_once("; ").unwrap_or(("", rest));
+        let ours = AFTER_REASON.iter().any(|a| last.strip_prefix(a).is_some_and(|who| *a == "parked (" || !who.trim_end_matches(" for the person").contains(' ')));
+        if !ours {
+            break;
+        }
+        rest = before;
+    }
+    let said = plain(rest.trim());
+    (!said.is_empty()).then_some(said)
+}
+
+pub fn parked_for(w: &Work) -> Option<String> {
+    let last = w.timeline.iter().rev().find(|t| t.kind == "state").filter(|t| t.state.as_deref() == Some("parked"))?;
+    park_why(last.text.as_deref()?).map(plain)
+}
+
+pub fn latest_state<'a>(w: &'a Work, state: &str) -> Option<&'a Entry> {
+    w.timeline.iter().rev().find(|t| t.kind == "state").filter(|t| t.state.as_deref() == Some(state))
+}
+
+pub fn sent_back(w: &Work) -> Option<&Entry> {
+    let mut states = w.timeline.iter().rev().filter(|t| t.kind == "state");
+    let (last, before) = (states.next()?, states.next()?);
+    (w.state == "in_progress" && last.state.as_deref() == Some("in_progress") && before.state.as_deref() == Some("in_review")).then_some(last)
+}
+
 pub fn listed(kind: &str) -> bool {
     kind != "dep" && kind != "imported"
 }
@@ -167,6 +201,30 @@ mod tests {
         assert_eq!(said("edit", "acceptance; description"), "Changed what done means");
         assert_eq!(said("edit", "something new"), "Edited it");
         assert_eq!(said("edit", ""), "Edited it");
+    }
+
+    #[test]
+    fn a_reason_is_read_whole_without_who_reviewed_it() {
+        let says = |text: &str| reason(text);
+        assert_eq!(says("The threshold passed; build the spinner here; reviewed by 0bf8a5a7-21f2").as_deref(), Some("The threshold passed; build the spinner here"));
+        assert_eq!(says("Fold it again; approved by person for the person").as_deref(), Some("Fold it again"));
+        assert_eq!(says("Covered by the new sheet").as_deref(), Some("Covered by the new sheet"));
+        assert_eq!(says("Ask who; reviewed by the whole team yet").as_deref(), Some("Ask who; reviewed by the whole team yet"), "only the recorded reviewer is cut");
+        assert_eq!(says("Wait; handed to s-2; handoff: done [\"a; b\"], remaining [], decisions [], uncertain []").as_deref(), Some("Wait"));
+        assert_eq!(says("reviewed by s-1"), None, "no reason was given");
+        assert_eq!(says(""), None);
+    }
+
+    #[test]
+    fn only_work_whose_last_move_was_back_from_review_was_sent_back() {
+        let work = |state: &str, states: &[&str]| -> Work {
+            let entries: Vec<_> = states.iter().map(|s| serde_json::json!({"kind": "state", "state": s, "text": *s})).collect();
+            crate::reply::parse(serde_json::json!({"id": "w", "state": state, "timeline": entries})).unwrap()
+        };
+        assert!(sent_back(&work("in_progress", &["in_progress", "in_review", "in_progress"])).is_some());
+        assert!(sent_back(&work("in_progress", &["in_progress"])).is_none());
+        assert!(sent_back(&work("in_review", &["in_review", "in_progress", "in_review"])).is_none());
+        assert!(sent_back(&work("in_progress", &["in_review", "open", "in_progress"])).is_none());
     }
 
     #[test]

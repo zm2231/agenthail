@@ -16,6 +16,7 @@ pub struct Notices {
     acked: HashSet<i64>,
     error: Option<String>,
     seen: u64,
+    in_doubt: HashSet<String>,
 }
 
 pub fn poll(s: &mut App) -> bool {
@@ -90,6 +91,35 @@ fn banner(r: &LeadReplacement, k: &Kit) -> El {
         .child(ack)
 }
 
+pub fn message_in_doubt(s: &mut App, id: &str) {
+    s.notices.in_doubt.insert(id.to_string());
+}
+
+pub fn message_settled(s: &mut App, id: &str) {
+    s.notices.in_doubt.remove(id);
+}
+
+fn in_doubt(s: &App, id: &str, k: &Kit) -> Option<El> {
+    if !s.notices.in_doubt.contains(id) || crate::shown_text(s, id).trim().is_empty() {
+        return None;
+    }
+    let settled = id.to_string();
+    let side = if form::touch() { form::TARGET } else { k.text_size(18.0) };
+    let close = col()
+        .key("message-in-doubt-close")
+        .size(side, side)
+        .radius(5.0)
+        .items_center()
+        .justify_center()
+        .hover(theme::tone(0.08))
+        .role("button")
+        .label("Hide")
+        .on_press(move |s: &mut App| message_settled(s, &settled))
+        .child(icon(&icons::CLOSE, k.text_size(11.0)).color(ink3()));
+    let words = text("This chat started, but your message may not have arrived. It's in the box below; check the chat before sending it again.");
+    Some(row().key("message-in-doubt").w_full().gap(theme::space::S8).items_start().px(theme::space::S4).child(words.font(k.text(META)).color(you()).wrap().grow(1.0).w(1.0).min_w(0.0)).child(close))
+}
+
 pub fn shows_turn(x: &Session) -> bool {
     x.capabilities.reaches_as_note && feed::notice::shared().shows(&x.id)
 }
@@ -161,8 +191,9 @@ pub fn above(s: &App, x: &Session, k: &Kit) -> Option<El> {
     let banners: Vec<El> = s.notices.replacements.iter().filter(|r| r.session_id == x.id && !s.notices.acking.contains(&r.id)).map(|r| banner(r, k)).collect();
     let error = s.notices.error.as_ref().filter(|_| !banners.is_empty()).map(|e| text(e.clone()).font(k.text(META)).color(you()).wrap().w_full());
     let turn = turn(s, x, k);
-    if banners.is_empty() && turn.is_none() {
+    let in_doubt = in_doubt(s, &x.id, k);
+    if banners.is_empty() && turn.is_none() && in_doubt.is_none() {
         return None;
     }
-    Some(col().key("composer-notices").w_full().gap(8.0).px(10.0).pt(if banners.is_empty() && form::compact() { 0.0 } else { 10.0 }).children(banners).children(error).children(turn))
+    Some(col().key("composer-notices").w_full().gap(8.0).px(10.0).pt(if banners.is_empty() && in_doubt.is_none() && form::compact() { 0.0 } else { 10.0 }).children(banners).children(error).children(in_doubt).children(turn))
 }

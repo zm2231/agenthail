@@ -4,7 +4,7 @@ use serde::Deserialize;
 use time::format_description::well_known::Rfc3339;
 use time::{OffsetDateTime, UtcOffset};
 
-use super::{Event, Line, State};
+use super::{Event, Failure, Job, Line, Req, State};
 use crate::background::Clock;
 use crate::catalog::{Client, enc};
 
@@ -137,6 +137,11 @@ impl Transcript {
         state.events = if t.attempt == attempt { t.events.clone() } else { Vec::new() };
     }
 
+    fn known(shared: &Mutex<Transcript>, state: &mut State) {
+        let t = held(shared);
+        state.events = if state.attempt_id.as_ref() == Some(&t.attempt) { t.events.clone() } else { Vec::new() };
+    }
+
     fn follow(&mut self, conversation: &str, attempt: &str, state: &State) {
         if !conversation.is_empty() && conversation != self.conversation {
             *self = Transcript { conversation: conversation.to_string(), ..Transcript::default() };
@@ -212,6 +217,23 @@ impl Transcript {
         self.events.clear();
         self.last = 0;
     }
+}
+
+pub fn carry(client: &Client, transcript: &Mutex<Transcript>, job: &Job) -> Result<State, Failure> {
+    let mut result = match &job.action {
+        Some(action) => client.voice(action),
+        None => client.voice_state().map_err(Failure::from),
+    };
+    if let Some(state) = match &mut result {
+        Ok(state) => Some(state),
+        Err(failure) => failure.host.as_mut(),
+    } {
+        match job.req {
+            Req::Start(_) | Req::Connected(_) | Req::Heartbeat(..) | Req::Input(_) | Req::Stop | Req::Abandon => Transcript::known(transcript, state),
+            _ => Transcript::read(transcript, client, state),
+        }
+    }
+    result
 }
 
 impl Client {

@@ -139,7 +139,7 @@ pub fn open(s: &mut App, tx: &mut Tx) {
     s.ov.jump = None;
     let mut query = TextEdit::new("");
     query.focused = true;
-    s.composer.focused = false;
+    s.chat_mut().composer.focused = false;
     let f = Filter::default();
     s.ov.search.activity.panel = Some(Panel { query, kind: String::new(), kind_open: false, list: Activity::default(), expanded: HashSet::new(), error: None, loading: false, asked: None, typed: (f, Instant::now()), generation: 0 });
     load(s, true);
@@ -164,7 +164,7 @@ pub fn key(s: &mut App, ev: &KeyEvent) -> Option<bool> {
         load(s, true);
         return Some(true);
     }
-    if crate::ui::keys::pressed(crate::ui::keys::Act::GoToSession, ev) {
+    if crate::ui::keys::pressed("goToSession", ev) {
         close(s);
         return None;
     }

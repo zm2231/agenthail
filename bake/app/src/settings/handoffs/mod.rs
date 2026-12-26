@@ -1,6 +1,6 @@
-mod channels;
-mod queue;
-mod relays;
+pub mod channels;
+pub mod queue;
+pub mod relays;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,6 +14,7 @@ use rune::{El, TextEdit, Tx, col, row, text};
 use rune_kit::{ControlSize, Kit, TextInput};
 
 use super::parts;
+use super::phone::messages;
 use super::{Prefs, Read, Section, WINDOW, busy, explain, reread, token_verified, write};
 use agenthail_ui::theme::{self, META};
 
@@ -53,6 +54,7 @@ pub struct Form {
     pub unsettled: Arc<Mutex<Unsettled>>,
     pub found: Option<(Who, Vec<Pick>)>,
     pub chosen: HashMap<Who, (String, String)>,
+    pub shown: messages::Shown,
     searching: Arc<AtomicU64>,
     stale: bool,
 }
@@ -81,6 +83,7 @@ impl Default for Form {
             unsettled: Arc::new(Mutex::new(Unsettled::default())),
             found: None,
             chosen: HashMap::new(),
+            shown: messages::Shown::default(),
             searching: Arc::new(AtomicU64::new(0)),
             stale: false,
         }
@@ -104,11 +107,14 @@ pub fn flush(s: &mut Prefs) {
     if let Some(Ok(base)) = &s.base {
         let listed = &base.handoffs;
         s.handoffs.unsettled.lock().unwrap().keep_channels(listed);
+        s.handoffs.shown.close_changed(listed);
         if s.handoffs.editing.as_ref().is_some_and(|e| !listed.relays.iter().any(|r| r.id == e.id && r.changeable())) {
             s.handoffs.editing = None;
+            leave(&mut s.handoffs.shown, messages::Page::EditHandoff);
         }
         if !s.handoffs.picked.is_empty() && listed.channel(&s.handoffs.picked).is_none() {
             s.handoffs.picked.clear();
+            leave(&mut s.handoffs.shown, messages::Page::Channel);
             s.handoffs.message = TextEdit::new("");
             s.handoffs.member = TextEdit::new("");
             s.handoffs.chosen.remove(&Who::Member);
@@ -117,7 +123,21 @@ pub fn flush(s: &mut Prefs) {
     }
 }
 
+fn leave(shown: &mut messages::Shown, page: messages::Page) {
+    if shown.page == Some(page) {
+        shown.page = None;
+    }
+}
+
 pub fn saved(s: &mut Prefs, key: &str) {
+    let shown = &mut s.handoffs.shown.page;
+    match (shown.as_ref(), key) {
+        (Some(messages::Page::NewHandoff), "relay-add") => *shown = None,
+        (Some(messages::Page::EditHandoff), key) if key.starts_with("relay-edit-") => *shown = None,
+        (Some(messages::Page::Channel), key) if key.starts_with("channel-delete-") => *shown = None,
+        (Some(messages::Page::NewChannel), key) if key.starts_with("channel-create-") => *shown = Some(messages::Page::Channel),
+        _ => {}
+    }
     let f = &mut s.handoffs;
     if key == "relay-add" {
         f.chosen.remove(&Who::From);
@@ -269,6 +289,14 @@ pub fn matches(s: &Prefs, who: Who, off: bool, k: &Kit) -> Option<El> {
     Some(list)
 }
 
+pub fn typed(s: &mut Prefs, section: Section, who: Option<Who>) {
+    edited(s, section);
+    if let Some(who) = who {
+        s.handoffs.chosen.remove(&who);
+        search(s, who);
+    }
+}
+
 pub struct Field {
     pub key: &'static str,
     pub section: Section,
@@ -287,11 +315,7 @@ pub fn field(Field { key, section, label, hint, who, pick, submit }: Field, edit
         .disabled(off)
         .on_edit(pick)
         .on_change(move |s: &mut Prefs, _: &mut Tx| {
-            edited(s, section);
-            if let Some(who) = who {
-                s.handoffs.chosen.remove(&who);
-                search(s, who);
-            }
+            typed(s, section, who);
         })
         .on_submit(move |s: &mut Prefs, _: &mut Tx| submit(s))
         .build(k)
@@ -323,7 +347,7 @@ pub fn draft(s: &Prefs) -> RelayDraft {
     RelayDraft { from: sent(s, Who::From), to: sent(s, Who::To), pattern, handoff: f.relay_handoff.clone(), once: f.relay_once }
 }
 
-fn read_only(s: &Prefs) -> Failure {
+pub fn read_only(s: &Prefs) -> Failure {
     let why = match &s.preferences {
         Some(Err(f)) if refused(f) => f.clone(),
         _ => [Section::Relays, Section::RelayRows, Section::Channels].iter().find_map(|at| s.notes.get(at).filter(|f| refused(f))).cloned().unwrap_or_else(|| Failure::new("")),

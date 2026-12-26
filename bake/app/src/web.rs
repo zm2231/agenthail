@@ -384,6 +384,11 @@ impl Web {
         }
     }
 
+    #[cfg(test)]
+    pub fn fail_for_test(&mut self, why: &str) {
+        self.failure = Some(why.into());
+    }
+
     pub fn retry(&mut self, url: &str) {
         if self.failure.is_some() {
             self.reload();

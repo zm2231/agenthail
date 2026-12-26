@@ -17,7 +17,6 @@ use crate::over::ui::{self, BODY, BODY_STRONG, TITLE, META};
 use agenthail_ui::{form, theme};
 use agenthail_ui::wake::channel;
 use crate::over::extension_web::{Which, address, drive, in_web, own, serving, with_own};
-use crate::web::Webs;
 use crate::App;
 
 const PAIRED_EVERY: Duration = Duration::from_secs(30);
@@ -59,7 +58,6 @@ pub struct State {
     pub hosts_error: Option<String>,
     pub settings: bool,
     pub acting: Option<String>,
-    pub web: Webs,
     pub sheets: Sheets,
     pub pins: BTreeSet<String>,
     fetched_at: Option<Instant>,
@@ -77,7 +75,7 @@ pub struct State {
 impl State {
     pub fn new() -> State {
         let (tx, rx) = channel();
-        State { catalogs: Vec::new(), hosts_error: None, settings: false, acting: None, web: Webs::new(), sheets: Sheets::new(), pins: BTreeSet::new(), fetched_at: None, ages: Vec::new(), hosts_pending: false, hosts_failed_at: None, again: false, listing: HashSet::new(), stale: HashSet::new(), generation: HashMap::new(), tx, rx }
+        State { catalogs: Vec::new(), hosts_error: None, settings: false, acting: None, sheets: Sheets::new(), pins: BTreeSet::new(), fetched_at: None, ages: Vec::new(), hosts_pending: false, hosts_failed_at: None, again: false, listing: HashSet::new(), stale: HashSet::new(), generation: HashMap::new(), tx, rx }
     }
 }
 
@@ -90,7 +88,7 @@ fn host_key(host: &Host) -> String {
 }
 
 fn shown(s: &App) -> bool {
-    s.panel.adding || s.route().is_some_and(|r| matches!(r, agenthail_ui::nav::Route::Apps) || r.page().is_some())
+    s.panel.adding || s.chats.iter().filter_map(|p| p.nav.route()).any(|r| r.is(agenthail_ui::nav::APPS) || r.page().is_some())
 }
 
 fn wanted(s: &App, host: &Host) -> bool {
@@ -305,7 +303,7 @@ pub fn slots(s: &App) -> Option<std::collections::HashSet<agenthail_ui::nav::Slo
 }
 
 pub fn current_entry(s: &App) -> Option<Entry> {
-    let id = &crate::over::nav::entry_of(s.route().and_then(agenthail_ui::nav::Route::page)?);
+    let id = &crate::over::nav::entry_of(&s.route().and_then(|at| at.page())?);
     find(s, id)
 }
 
@@ -364,8 +362,10 @@ pub fn drain(s: &mut App) -> bool {
         s.ov.ext.ages = ages;
         changed = true;
     }
-    let want = current_entry(s).and_then(address);
-    changed |= drive(s, Which::Screen, want);
+    crate::ui::chat_pane::each(s, |s| {
+        let want = current_entry(s).and_then(address);
+        changed |= drive(s, Which::Screen(crate::transcript::spot(s)), want);
+    });
     for w in crate::ui::window::extension_panels(s) {
         crate::ui::window::within(s, w, |s| {
             let want = crate::ui::panel::extension_tab(s).and_then(|id| find(s, id)).and_then(address);
@@ -385,7 +385,7 @@ pub fn changed(s: &mut App) {
 }
 
 pub fn reopened(s: &mut App) {
-    s.ov.ext.web.recheck();
+    crate::ui::chat_pane::each(s, |s| s.chat_mut().web.recheck());
     for w in crate::ui::window::extension_panels(s) {
         crate::ui::window::within(s, w, |s| s.panel_web.recheck());
     }
@@ -402,10 +402,16 @@ pub fn open(s: &mut App, entry: &Entry) {
     match &entry.approval_session {
         Some(session) => crate::over::nav::go(s, agenthail_ui::nav::Route::session(session)),
         None => {
-            if let Some(url) = &entry.url {
-                s.ov.ext.web.retry(url);
-            }
-            crate::over::nav::open_page(s, &entry.id());
+            let id = entry.id();
+            crate::over::nav::open_page(s, &id);
+            let Some(url) = &entry.url else { return };
+            crate::ui::chat_pane::each(s, |s| {
+                if s.route().and_then(|at| at.page()).is_some_and(|slot| crate::over::nav::entry_of(&slot) == id)
+                    && let Some(web) = s.chat_mut().web.of(&entry.host_id)
+                {
+                    web.retry(url);
+                }
+            });
         }
     }
 }
@@ -621,7 +627,13 @@ fn host_tools(s: &App, catalog: &Catalog, k: &Kit) -> Option<El> {
     Some(row().gap(6.0).items_center().child(history).child(build))
 }
 
-fn catalog_block(s: &App, catalog: &Catalog, titled: bool, k: &Kit) -> El {
+const TOP: f32 = theme::space::S24;
+
+fn beside(first: bool, e: El) -> El {
+    if first { crate::shell::beside::head("extensions", TOP, e) } else { e }
+}
+
+fn catalog_block(s: &App, catalog: &Catalog, titled: bool, first: bool, k: &Kit) -> El {
     let mut block = col().w_full().gap(10.0);
     let touch = form::touch();
     let mut head = row().w_full().gap(8.0).items_center().pt(6.0);
@@ -635,7 +647,7 @@ fn catalog_block(s: &App, catalog: &Catalog, titled: bool, k: &Kit) -> El {
         text(feed::extensions::age(at.elapsed().as_secs(), refreshing)).font(k.text(META)).color(theme::ink3()).key(format!("ext-age-{}", catalog.key()))
     });
     let tools = host_tools(s, catalog, k).map(|t| t.shrink_by(0.0));
-    block = if touch { block.child(col().w_full().child(head.children(tools)).children(age)) } else { block.child(head.children(age).children(tools)) };
+    block = if touch { block.child(beside(first, col().w_full().child(head.children(tools)).children(age))) } else { block.child(head.children(age).children(tools)) };
     if let Some(error) = &catalog.error {
         block = block.child(text(error.clone()).font(k.text(META)).color(theme::fail()).wrap().w_full());
     }
@@ -647,7 +659,7 @@ fn catalog_block(s: &App, catalog: &Catalog, titled: bool, k: &Kit) -> El {
     };
     if list.extensions.is_empty() && catalog.error.is_none() {
         let empty = if catalog.host.is_local() { "No apps installed. Apps add pages, panel tabs and Home cards. Use New app to describe one.".to_string() } else { format!("No apps on {}.", catalog.host.name) };
-        return block.child(text(empty).font(k.text(BODY)).color(theme::ink2()));
+        return block.child(text(empty).font(k.text(BODY)).color(theme::ink2()).wrap().w_full());
     }
     if list.extensions.is_empty() {
         return block;
@@ -685,23 +697,24 @@ fn reload_button(s: &App, k: &Kit) -> Option<El> {
 
 pub fn hub(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {
     let k = cx.kit();
-    let mut list = col().w_full().max_w(880.0).gap(theme::space::S24).px(form::gutter(theme::space::S32)).pt(theme::space::S24).pb(theme::space::S32);
+    let mut list = col().w_full().max_w(880.0).gap(theme::space::S24).px(form::gutter(theme::space::S32)).pt(TOP).pb(theme::space::S32);
+    let mut first = true;
     let (name, reload) = ((!form::one_page()).then(|| text("Apps".to_string()).font(k.text(ui::PAGE)).color(theme::ink())), reload_button(s, &k));
     if name.is_some() || reload.is_some() {
-        list = list.child(row().w_full().items_center().children(name).child(ui::spacer()).children(reload));
+        list = list.child(beside(std::mem::take(&mut first), row().w_full().items_center().children(name).child(ui::spacer()).children(reload)));
     }
     if s.hosts.client().is_none() {
-        list = list.child(text("Fixture mode: no daemon to list apps from.".to_string()).font(k.text(BODY)).color(theme::ink2()));
+        list = list.child(beside(std::mem::take(&mut first), text("Fixture mode: no daemon to list apps from.".to_string()).font(k.text(BODY)).color(theme::ink2()).wrap().w_full()));
     }
     if let Some(error) = &s.ov.ext.hosts_error {
-        list = list.child(text(error.clone()).font(k.text(META)).color(theme::fail()).wrap().w_full());
+        list = list.child(beside(std::mem::take(&mut first), text(error.clone()).font(k.text(META)).color(theme::fail()).wrap().w_full()));
     }
     let shown = sections(s);
     let titled = shown.len() > 1 || shown.iter().any(|c| !c.host.is_local());
     for catalog in shown {
-        list = list.child(catalog_block(s, catalog, titled, &k));
+        list = list.child(catalog_block(s, catalog, titled, std::mem::take(&mut first), &k));
     }
-    let main = crate::shell::beside::scrolls("extensions", col().w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(list);
+    let main = crate::shell::beside::scrolls_headed("extensions", col().w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(list);
     let page = Page::new(main).title(crate::over::nav::title(s, &k, ui::crumb(&[("Apps", true)], &k))).actions(ui::needs_button(s, &k));
     ui::frame(cx, s, Some(crate::shell::sidebar::sidebar(s, None, None, &k)), page, main_kit)
 }
@@ -719,4 +732,9 @@ mod tests {
         assert!(offered_icon("").is_none());
         assert!(offered_icon("puzzlepiece.extension").is_none());
     }
+}
+
+#[cfg(test)]
+pub fn current_entry_in(s: &App, pane: crate::ui::chat_pane::Id) -> Option<Entry> {
+    crate::ui::chat_pane::draw(s, pane, || current_entry(s))
 }

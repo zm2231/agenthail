@@ -7,6 +7,7 @@ use feed::role::SessionRole;
 use feed::wake::Sender;
 use rune::El;
 use agenthail_ui::menu::{Menu, MenuItem};
+use super::spot::Spot;
 use rune_kit::{Kit, Placement};
 
 use crate::App;
@@ -43,6 +44,10 @@ impl Roles {
 pub const MENU: &str = "session-role-menu";
 
 pub fn open_menu(s: &mut App, id: &str) {
+    open_menu_at(s, Spot::Panel, id);
+}
+
+pub fn open_menu_at(s: &mut App, at: Spot, id: &str) {
     if s.roles.writing.is_some() {
         return;
     }
@@ -52,14 +57,16 @@ pub fn open_menu(s: &mut App, id: &str) {
     if let Some(open) = s.roles.menu.clone() {
         s.roles.menu = Some(feed::composer::current(&s.rekeyed, &open).to_string());
     }
-    let shown_here = s.roles.menu.as_deref().is_some_and(|m| s.selected() == Some(feed::composer::current(&s.rekeyed, m)));
+    let shown_here = s.roles.menu.as_deref().is_some_and(|m| s.menus.at.chat(s) == Some(feed::composer::current(&s.rekeyed, m)));
+    let same_place = std::mem::replace(&mut s.menus.at, at) == at;
     if s.roles.menu.is_some() && !shown_here && super::window::owner(s, super::window::Kind::RoleMenu).is_none_or(|w| w == here) {
         s.roles.menu = None;
     }
     if s.roles.menu.as_deref() == Some(id) {
         match super::window::owner(s, super::window::Kind::RoleMenu) {
             Some(w) if w != here => super::window::give(s, super::window::Kind::RoleMenu, here),
-            _ => s.roles.menu = None,
+            _ if same_place => s.roles.menu = None,
+            _ => {}
         }
         return;
     }
@@ -121,9 +128,9 @@ pub fn menu_open(s: &App) -> bool {
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
-    let Some(id) = s.roles.menu.clone().filter(|id| super::window::shows(s, super::window::Kind::RoleMenu) && s.selected() == Some(feed::composer::current(&s.rekeyed, id))) else { return };
+    let Some(id) = s.roles.menu.clone().filter(|id| super::window::shows(s, super::window::Kind::RoleMenu) && s.menus.at.chat(s) == Some(feed::composer::current(&s.rekeyed, id))) else { return };
     let id = feed::composer::current(&s.rekeyed, &id).to_string();
-    let mut m = Menu::new(MENU).open(true).min_width(220.0).placement(Placement::BottomEnd).group_label("Role").on_close(|s: &mut App| s.roles.menu = None);
+    let mut m = Menu::new(s.menus.at.key(MENU)).open(true).min_width(220.0).placement(Placement::BottomEnd).group_label("Role").on_close(|s: &mut App| s.roles.menu = None);
     match &s.roles.list {
         None => m = m.item(MenuItem::new("Reading roles…").disabled(true)),
         Some(Err(why)) => m = m.item(MenuItem::new("Couldn't read the roles").description(why.clone()).disabled(true)),
@@ -147,7 +154,7 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
 }
 
 pub fn load(s: &mut App, id: &str) {
-    let keep: Vec<String> = super::window::shown(s).into_iter().map(|(_, x)| x).chain(std::iter::once(id.to_string())).collect();
+    let keep: Vec<String> = super::follow::ids(s, super::follow::FACTS).into_iter().chain(std::iter::once(id.to_string())).collect();
     s.roles.shown.retain(|k, _| keep.contains(k));
     s.roles.newest.retain(|k, _| keep.contains(k));
     s.roles.failed.retain(|k, _| keep.contains(k) && k != id);
@@ -215,7 +222,7 @@ pub fn drain(s: &mut App) -> bool {
             }
         }
     }
-    let shown = super::window::shown_sessions(s);
+    let shown = super::follow::ids(s, super::follow::FACTS);
     let due: Vec<String> = s.roles.failed.iter().filter(|(id, at)| shown.contains(id) && agenthail_ui::wake::due_after(**at, RETRY)).map(|(id, _)| id.clone()).collect();
     for id in due {
         s.roles.failed.remove(&id);

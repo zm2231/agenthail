@@ -1,4 +1,7 @@
 mod alerts;
+mod commands;
+mod features;
+mod kinds;
 mod arrivals;
 mod differs;
 mod history;
@@ -22,6 +25,7 @@ mod menubar;
 mod notify;
 mod over;
 mod pairing;
+mod plugins;
 mod quiet;
 mod request_reads;
 mod settings;
@@ -80,6 +84,7 @@ pub enum Bg {
     Stopped(String, Result<feed::composer::Stop, feed::catalog::RespondError>),
     Requests(String, Vec<OpenRequest>, std::time::Instant),
     RequestsInPart(String, Vec<OpenRequest>, std::time::Instant),
+    RequestsUnread(String, String, std::time::Instant),
     Answered(String, String, Result<(), feed::catalog::RespondError>),
     NewSession(ui::new_session::Loaded),
     Looked(String, u64, Result<feed::gone::Gone, feed::gone::Lost>),
@@ -120,16 +125,14 @@ pub struct Fixtures {
 }
 
 pub struct App {
+    pub plugins: plugins::State,
     pub sessions: std::sync::Arc<Vec<Session>>,
     pub now: OffsetDateTime,
-    pub nav: agenthail_ui::nav::Nav,
-    pub nav_due: Option<f64>,
     pub panes: HashMap<String, Pane>,
     lru: Vec<String>,
     pub open: HashSet<String>,
     pub counter: u64,
-    pub composer: TextEdit,
-    pub composer_for: Option<String>,
+    pub chats: ui::chat_pane::Chats,
     pub wake: wake::Wake,
     pub drafts: Drafts,
     pub unsent: Unconfirmed,
@@ -151,14 +154,13 @@ pub struct App {
     pub queue_taking: Vec<feed::queue::Taking>,
     pub crew: ui::subagents::Crew,
     pub dock: feed::background::DockChoices,
-    pub cover: feed::composer::Cover,
     pub busy_default: Option<Busy>,
     pub busy_pick: HashMap<String, Busy>,
     pub rekeyed: HashMap<String, String>,
     pub items: HashMap<WorkKey, WorkItem>,
     pub item_reads: (u64, HashMap<WorkKey, u64>),
     pub requests: HashMap<String, Vec<OpenRequest>>,
-    pub answering: Option<String>,
+    pub answering: Option<ui::answers::Attempt>,
     pub settled: HashMap<String, Option<std::time::Instant>>,
     pub answer_status: HashMap<String, String>,
     pub status_line: HashMap<String, String>,
@@ -176,6 +178,7 @@ pub struct App {
     pub work_pick: HashMap<String, WorkKey>,
     pub diff: rune_kit::diff::DiffState,
     pub diff_shown: ui::session::Shown,
+    pub laid: ui::session::LaidOut,
     pub ov: Over,
     pub menus: ui::session_menu::Menus,
     pub limits: ui::limit::Limits,
@@ -189,14 +192,13 @@ pub struct App {
     pub delivery: ui::delivery::Delivery,
     pub readies: ui::ready::Readies,
     pub earlier: over::earlier::Earlier,
+    pub following: ui::follow::Following,
     pub worktrees: over::worktrees::Worktrees,
     pub new_session: Option<ui::new_session::Sheet>,
     bar: menubar::Bar,
     pub attach: ui::attach::Attach,
     pub complete: ui::complete::Complete,
-    pub paste: Option<ui::paste::Editing>,
     pub notices: ui::notice::Notices,
-    pub holder_menu: Option<String>,
     revealed: Option<String>,
     pub missing: HashMap<String, ui::gone::Missing>,
     pub notify: notify::State,
@@ -351,16 +353,14 @@ fn watch_overview(client: Client, tx: feed::wake::Sender<Bg>, poke: Receiver<Ask
 fn empty(live: Overview, persist: bool) -> App {
     let (outbox, inbox) = wake::channel();
     App {
+        plugins: Default::default(),
         sessions: Default::default(),
         now: feed::wake::minute_of(OffsetDateTime::now_utc()),
-        nav: agenthail_ui::nav::Nav::new(agenthail_ui::nav::Route::Home),
-        nav_due: None,
         panes: HashMap::new(),
         lru: Vec::new(),
         open: HashSet::new(),
         counter: 0,
-        composer: TextEdit::new(""),
-        composer_for: None,
+        chats: Default::default(),
         wake: wake::Wake::default(),
         drafts: Drafts::default(),
         unsent: Unconfirmed::default(),
@@ -382,7 +382,6 @@ fn empty(live: Overview, persist: bool) -> App {
         queue_taking: Vec::new(),
         crew: Default::default(),
         dock: Default::default(),
-        cover: Default::default(),
         busy_default: None,
         busy_pick: HashMap::new(),
         rekeyed: HashMap::new(),
@@ -407,6 +406,7 @@ fn empty(live: Overview, persist: bool) -> App {
         work_pick: HashMap::new(),
         diff: rune_kit::diff::DiffState::new(Vec::new()),
         diff_shown: Default::default(),
+        laid: Default::default(),
         ov: Over::new(live, persist),
         menus: ui::session_menu::Menus::new(),
         limits: ui::limit::Limits::new(),
@@ -420,14 +420,13 @@ fn empty(live: Overview, persist: bool) -> App {
         delivery: ui::delivery::Delivery::default(),
         readies: ui::ready::Readies::default(),
         earlier: over::earlier::Earlier::default(),
+        following: Default::default(),
         worktrees: over::worktrees::Worktrees::default(),
         new_session: None,
         bar: menubar::Bar::default(),
         attach: ui::attach::Attach::default(),
         complete: ui::complete::Complete::default(),
-        paste: None,
         notices: Default::default(),
-        holder_menu: None,
         revealed: None,
         missing: HashMap::new(),
         notify: notify::State::default(),
@@ -497,6 +496,9 @@ fn init() -> App {
         ui::connect::start(&mut app);
     }
     if app.ov.persist {
+        if let Some(dir) = plugins::dir() {
+            plugins::start(&mut app, dir);
+        }
         over::layout::load(&mut app);
     }
     app.ov.notice = world_error.or(app.ov.notice.take());
@@ -507,7 +509,7 @@ fn init() -> App {
         over::nav::send(&mut app, agenthail_ui::nav::Event::ProjectRow(project));
     }
     if let Some(project) = arg("--decisions") {
-        over::nav::go(&mut app, agenthail_ui::nav::Route::Project { key: project, view: agenthail_ui::nav::ProjectView::Decisions });
+        over::nav::go(&mut app, agenthail_ui::nav::Route::project_view(project, agenthail_ui::nav::ProjectView::Decisions));
     }
     if let Some(id) = arg("--select") {
         over::nav::go(&mut app, agenthail_ui::nav::Route::session(id));
@@ -524,15 +526,13 @@ const PANE_REBUILD_SECS: f64 = 1.0;
 const SETTLE_GRACE: std::time::Duration = std::time::Duration::from_secs(6);
 
 impl App {
-    pub fn is_settled(&self, request: &str) -> bool {
-        self.settled.contains_key(request)
-    }
-
-    fn reopen_undelivered(&mut self, requests: &[OpenRequest], fetched_at: std::time::Instant) -> Vec<String> {
-        let back = |id: &str| self.settled.get(id).copied().flatten().is_some_and(|at| fetched_at >= at + SETTLE_GRACE);
-        let reopened: Vec<String> = requests.iter().map(|r| r.id.clone()).filter(|id| back(id)).collect();
-        self.settled.retain(|id, _| !reopened.contains(id));
-        reopened
+    /// Lets questions be answered again that a read long enough after their answer still lists.
+    fn reopen_undelivered(&mut self, chat: &str, requests: &[OpenRequest], fetched_at: std::time::Instant) -> bool {
+        let back = |key: &String| self.settled.get(key).copied().flatten().or(self.ov.inbox.held_at(key)).is_some_and(|at| fetched_at >= at + SETTLE_GRACE);
+        let reopened: Vec<String> = requests.iter().map(|r| ui::answers::key(self, chat, &r.id)).filter(back).collect();
+        self.settled.retain(|key, _| !reopened.contains(key));
+        reopened.iter().for_each(|key| ui::answers::reopened(self, key));
+        !reopened.is_empty()
     }
 }
 
@@ -557,12 +557,17 @@ pub fn listed(s: &App) -> bool {
 pub fn select(s: &mut App, id: &str) {
     let id = &feed::composer::current(&s.rekeyed, id).to_string();
     switch_composer(s);
-    s.composer.focused = !agenthail_ui::form::follows_width();
+    s.chat_mut().composer.focused = ui::chat_pane::is_active(s) && !agenthail_ui::form::follows_width();
     load_pane(s, id);
+    fetch_requests(s, id);
+    read_facts(s, id);
+}
+
+/// Reads what's known of a chat besides its conversation and its questions.
+pub fn read_facts(s: &mut App, id: &str) {
     if let Some(work) = session(s, id).and_then(|x| x.primary_work(s.work_pick.get(id)).cloned()) {
         fetch_item(s, &work.key());
     }
-    fetch_requests(s, id);
     ui::session_menu::load(s, id);
     ui::queue::fetch(s, id);
     ui::subagents::load(s, id);
@@ -594,23 +599,33 @@ pub fn load_pane(s: &mut App, id: &str) {
         s.panes.insert(id.to_string(), pane);
     }
     streams::catch_up(s, id);
+    let mut shown = ui::window::shown_sessions(s);
+    shown.extend(ui::window::read_sessions(s, false));
     while s.lru.len() > 8 {
-        let Some(at) = s.lru.iter().position(|x| x != id && !s.windows.holds(x) && s.selected() != Some(x.as_str())) else { break };
+        let Some(at) = s.lru.iter().position(|x| x != id && !s.windows.holds(x) && !shown.contains(x)) else { break };
         let old = s.lru.remove(at);
         s.panes.remove(&old);
     }
+}
+
+fn projects_and_leads(s: &App) -> Vec<(String, Option<String>)> {
+    s.ov.d.projects.iter().map(|p| (p.key.clone(), p.lead.clone())).collect()
 }
 
 fn rebuild(s: &mut App) -> bool {
     let focused = over::focused_need(s);
     let shown = quiet::shown_minute(s);
     let mut moved = false;
-    let places = s.ov.d.places();
+    let (places, listed) = (s.ov.d.places(), projects_and_leads(s));
     over::jump::keep_highlight(s, |s| {
         let panes: Vec<(&str, &[feed::Item], Option<u64>)> = s.panes.iter().map(|(id, p)| (id.as_str(), p.transcript.items(), p.read_through.then_some(p.transcript.seq))).collect();
         moved = s.ov.rebuild(&panes, shown);
     });
     over::requested_needs(s, focused);
+    // Pages open or close with the projects just listed, and with the leads they have now.
+    if listed != projects_and_leads(s) || s.chats.iter().flat_map(|p| p.nav.tabs()).any(|t| t.route().is_none()) {
+        over::nav::catalog(s);
+    }
     over::worksearch::follow(s, &places);
     over::search::world_changed(s);
     over::worksearch::world_changed(s);
@@ -644,7 +659,12 @@ pub fn fetch_ledger(s: &mut App, project: &str) {
 
 fn selected_changed(s: &mut App, id: &str) -> bool {
     ui::gone::changed(s, id);
-    fetch_requests(s, id);
+    if ui::follow::has(s, id, ui::follow::QUESTIONS) {
+        fetch_requests(s, id);
+    }
+    if !ui::follow::has(s, id, ui::follow::FACTS) {
+        return false;
+    }
     if ui::queue::wants(s, id) {
         ui::queue::fetch(s, id);
     }
@@ -704,7 +724,7 @@ fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) -> bool {
         lead_requests_changed(s, Some(std::slice::from_ref(id)));
     }
     if let Some(id) = wants.session
-        && let Some((w, _)) = ui::window::shown(s).into_iter().find(|(_, x)| *x == id)
+        && let Some((w, _)) = ui::follow::chats(s, ui::follow::ANY).into_iter().find(|(_, x)| *x == id)
     {
         ui::window::within(s, w, |s| {
             moved |= selected_changed(s, &id);
@@ -715,13 +735,16 @@ fn changed_elsewhere(s: &mut App, wants: feed::watch::Wants) -> bool {
 }
 
 fn lead_requests_changed(s: &mut App, touched: Option<&[String]>) {
-    let Some(lead) = over::composer_target(s).filter(|_| matches!(s.route(), Some(agenthail_ui::nav::Route::Project { .. }))) else { return };
+    let Some(lead) = over::composer_target(s).filter(|_| s.route().is_some_and(|r| r.is(agenthail_ui::nav::PROJECT))) else { return };
     if touched.is_none_or(|t| t.iter().any(|id| feed::composer::current(&s.rekeyed, id) == lead)) {
         fetch_requests(s, &lead);
     }
 }
 
 fn selected_moved(s: &mut App, id: &str) {
+    if !ui::follow::has(s, id, ui::follow::FACTS) {
+        return;
+    }
     ui::role::refresh(s, id);
     ui::session_menu::agent_mode_changed(s, id);
 }
@@ -739,6 +762,7 @@ fn reopened(s: &mut App) {
     over::inbox::reopened(s);
     over::extensions::reopened(s);
     lead_requests_changed(s, None);
+    ui::follow::again(s);
     for (w, id) in ui::window::shown(s) {
         ui::window::within(s, w, |s| {
             selected_changed(s, &id);
@@ -784,31 +808,27 @@ pub fn open_link(url: &str) {
     }
 }
 
-pub fn open_settings(url: &str) {
-    if url.starts_with("x-apple.systempreferences:") {
-        let _ = std::process::Command::new("open").arg(url).spawn();
-    }
-}
-
 pub fn answer_request(s: &mut App, session: &str, request: &str, response: feed::request::Response) {
-    settle_request(s, session, request, move |client, id, request| client.answer(id, request, &response));
+    let words = ui::answers::words_in(s, session, request, &response);
+    settle_request(s, session, request, words, move |client, id, request| client.answer(id, request, &response));
 }
 
 pub fn withdraw_request(s: &mut App, session: &str, request: &str) {
-    settle_request(s, session, request, |client, id, request| client.withdraw_request(id, request));
+    settle_request(s, session, request, Vec::new(), |client, id, request| client.withdraw_request(id, request));
 }
 
-fn settle_request(s: &mut App, session: &str, request: &str, run: impl FnOnce(&Client, &str, &str) -> Result<(), feed::catalog::RespondError> + Send + 'static) {
-    let id = session.to_string();
+fn settle_request(s: &mut App, session: &str, request: &str, words: Vec<ui::answers::Words>, run: impl FnOnce(&Client, &str, &str) -> Result<(), feed::catalog::RespondError> + Send + 'static) {
+    let id = feed::composer::current(&s.rekeyed, session).to_string();
     let Some(client) = s.hosts.client().cloned() else {
         note(s, &id, "Fixture mode: not sent".into());
         return;
     };
-    if s.answering.is_some() || s.is_settled(request) {
+    if s.answering.is_some() || ui::answers::busy(s, &id, request) {
         return;
     }
-    s.answering = Some(request.to_string());
-    s.settled.insert(request.to_string(), None);
+    let key = ui::answers::key(s, &id, request);
+    s.answering = Some(ui::answers::Attempt { keys: vec![key.clone()], since: Some(ui::answers::now()), words, ..Default::default() });
+    s.settled.insert(key, None);
     note(s, &id, "Answering…".into());
     let (out, request) = (s.outbox.clone(), request.to_string());
     std::thread::spawn(move || {
@@ -817,8 +837,8 @@ fn settle_request(s: &mut App, session: &str, request: &str, run: impl FnOnce(&C
     });
 }
 
-pub fn pick_work(s: &mut App, item: &WorkKey) {
-    let Some(id) = s.selected().map(str::to_string) else { return };
+pub fn pick_work(s: &mut App, chat: &str, item: &WorkKey) {
+    let id = feed::composer::current(&s.rekeyed, chat).to_string();
     s.work_pick.insert(id.clone(), item.clone());
     if session(s, &id).is_some_and(|x| x.held_work.iter().any(|w| w.key() == *item)) {
         fetch_item(s, item);
@@ -856,7 +876,7 @@ fn fetch_item(s: &mut App, key: &WorkKey) {
 
 fn items_changed(s: &mut App, ledger: Option<&str>) -> bool {
     let before = s.items.clone();
-    let shown: Vec<WorkKey> = ui::window::shown(s).into_iter().filter_map(|(_, id)| session(s, &id).and_then(|x| x.primary_work(s.work_pick.get(&id))).map(|w| w.key())).collect();
+    let shown: Vec<WorkKey> = ui::follow::ids(s, ui::follow::FACTS).into_iter().filter_map(|id| session(s, &id).and_then(|x| x.primary_work(s.work_pick.get(&id))).map(|w| w.key())).collect();
     let kept = |k: &WorkKey| shown.contains(k) || ledger.is_some_and(|l| l != k.ledger);
     s.items.retain(|k, _| kept(k));
     s.item_reads.1.retain(|k, _| kept(k));
@@ -897,9 +917,11 @@ pub fn send_to(s: &mut App, id: &str, tx: &mut Tx) {
     if closed(s, id) {
         return;
     }
-    if !ui::complete::run(s, id, tx) {
-        send_with(s, id, None, tx);
-    }
+    ui::chat_pane::at_chat(s, id, |s| {
+        if !ui::complete::run(s, id, tx) {
+            send_with(s, id, None, tx);
+        }
+    });
 }
 
 pub fn closed(s: &App, id: &str) -> bool {
@@ -920,11 +942,17 @@ pub fn steer_text(s: &mut App, id: &str, text: String, tx: &mut Tx) {
     if closed(s, id) {
         return;
     }
-    ui::paste::set_composer(s, &text);
-    send_with(s, id, Some(Busy::Steer), tx);
+    ui::chat_pane::at_chat(s, id, |s| {
+        ui::paste::set_composer(s, &text);
+        send_with(s, id, Some(Busy::Steer), tx);
+    });
 }
 
 fn send_with(s: &mut App, id: &str, busy: Option<Busy>, tx: &mut Tx) {
+    ui::chat_pane::at_chat(s, id, |s| send_here(s, id, busy, tx));
+}
+
+fn send_here(s: &mut App, id: &str, busy: Option<Busy>, tx: &mut Tx) {
     ui::paste::finish(s);
     let draft = ui::paste::draft(s).trim().to_string();
     let message = ui::paste::expand(&draft).trim().to_string();
@@ -983,10 +1011,51 @@ fn send_with(s: &mut App, id: &str, busy: Option<Busy>, tx: &mut Tx) {
     }
 }
 
+/// Why a message waits that has never gone out, so it goes as itself once it can: to its chat's id then, under its own key.
+const HELD: &str = "an earlier message isn't confirmed yet";
+
+#[cfg(test)]
+impl App {
+    pub fn redeliver_due_for_test(&self, id: &str) -> Option<f64> {
+        self.redeliver.get(id).map(|b| b.due)
+    }
+}
+
+fn never_went(unsent: &Unsent) -> bool {
+    !unsent.maybe_delivered && (unsent.error == HELD || unsent.error == over::layout::SLOW)
+}
+
+/// Keeps messages whose saving nobody waited out, each in its place in line, to be tried again. They may be saved yet and so
+/// sent after a restart, so they can't be called unsent. `went` if they had gone out before. False, and nothing done, for
+/// any other failure.
+fn keep_trying(s: &mut App, messages: &[(&str, &Unsent)], went: bool, error: &str) -> bool {
+    let now = feed::composer::now_ms();
+    if error != over::layout::SLOW || !messages.iter().all(|(_, m)| m.redelivering(now)) {
+        return false;
+    }
+    let mut chats: Vec<&str> = Vec::new();
+    for (id, message) in messages {
+        s.unsent.add(id, Unsent { maybe_delivered: went && message.maybe_delivered, error: error.into(), ..(*message).clone() });
+        if !chats.contains(id) {
+            chats.push(id);
+        }
+    }
+    let clock = s.clock;
+    for id in chats {
+        s.redeliver.entry(id.to_string()).or_insert_with(|| feed::composer::Backoff::starting(clock)).failed(clock);
+    }
+    // Once, with all of them in it.
+    over::layout::save(s);
+    true
+}
+
 fn hold(s: &mut App, id: &str, pending: Unsent) {
-    let held = Unsent { maybe_delivered: false, error: "an earlier message isn't confirmed yet".into(), ..pending };
+    let held = Unsent { maybe_delivered: false, error: HELD.into(), ..pending };
     s.unsent.add(id, held.clone());
     if let Err(error) = over::layout::save_now(s) {
+        if keep_trying(s, &[(id, &held)], false, &error) {
+            return;
+        }
         let kept = Unsent { unanswered: false, error: format!("the message couldn't be saved first ({error})"), ..held };
         put_back(s, id, &kept);
         s.unsent.add(id, kept);
@@ -1000,15 +1069,15 @@ fn waiting_earlier(s: &App, id: &str) -> bool {
 }
 
 fn clear_sent(s: &mut App, id: &str, unsent: &Unsent) {
-    let chips = s.attach.tray.chips(id).len();
-    let same = ui::attach::adding(s, id) == 0 && ui::paste::expand(&shown_text(s, id)).trim() == unsent.text && chips == unsent.attachments.len() && s.attach.tray.ready(id).is_ok_and(|now| unsent.same(&unsent.text, &now));
-    if !same {
+    let same_files = ui::attach::ready(s, id).is_ok_and(|now| unsent.same(&unsent.text, &now));
+    if !same_files {
         return;
     }
-    if s.composer_for.as_deref() == Some(id) {
-        ui::paste::set_composer(s, "");
-        s.composer.focused = true;
-    } else {
+    ui::chat_pane::end_recall_of(s, id, &unsent.text);
+    if ui::paste::expand(&unsent_text(s, id)).trim() != unsent.text {
+        return;
+    }
+    if !ui::chat_pane::fill(s, id, "", true) {
         s.drafts.set(id, "");
     }
     ui::attach::clear(s, id);
@@ -1045,6 +1114,7 @@ fn retry_key(s: &mut App, id: &str, key: &str, auto: bool, tx: &mut Tx) {
     if unsent.reuses_key() {
         dispatch(s, id, unsent, true, tx);
     } else {
+        let never = never_went(&unsent);
         let mut pending = Unsent { draft: unsent.draft.clone(), turn: unsent.turn.as_ref().and_then(TurnOptions::for_new_send), ..fresh(s, id, unsent.text, unsent.attachments) };
         pending.busy = if auto { unsent.busy } else { steered(unsent.busy, pending.busy) };
         if pending.turn.is_some() && pending.busy == Some(Busy::Steer) {
@@ -1054,6 +1124,9 @@ fn retry_key(s: &mut App, id: &str, key: &str, auto: bool, tx: &mut Tx) {
             pending.sent_at = unsent.sent_at;
             pending.order = unsent.order;
             pending.pin = unsent.pin;
+        }
+        if never {
+            pending.key = unsent.key;
         }
         dispatch(s, id, pending, false, tx);
     }
@@ -1159,12 +1232,7 @@ pub fn put_back_unsent(s: &mut App, id: &str) {
     if unsent.busy == Some(Busy::Steer) {
         s.busy_pick.insert(id.to_string(), Busy::Steer);
     }
-    let merged = feed::composer::put_back(&shown_text(s, id), &ui::paste::unsent_draft(&unsent));
-    if s.composer_for.as_deref() == Some(id) {
-        ui::paste::set_composer(s, &merged);
-        s.composer.focused = true;
-    }
-    s.drafts.set(id, &merged);
+    ui::chat_pane::hand_back(s, id, &ui::paste::unsent_draft(&unsent), true);
     ui::attach::restore(s, id, &unsent);
     over::layout::save(s);
 }
@@ -1263,23 +1331,75 @@ pub fn send_reply(s: &mut App, id: &str, text: String, tx: &mut Tx) -> Result<St
     Ok(key)
 }
 
+/// Whether messages that go together can go now that they were `saved`. If they weren't, they're taken back out. If nobody
+/// knows, as the disk is slow, they may yet be saved and so sent after a restart, so they stay and wait like any message
+/// that hasn't gone through.
+pub fn together_kept(s: &mut App, kept: &mut [(String, Unsent, bool)], saved: Result<(), String>) -> Result<bool, String> {
+    let Err(error) = saved else { return Ok(true) };
+    for (id, pending, _) in kept.iter() {
+        settle(s, id, &pending.key);
+        s.unsent.remove(id, &pending.key);
+    }
+    let messages: Vec<(&str, &Unsent)> = kept.iter().map(|(id, pending, _)| (id.as_str(), pending)).collect();
+    if keep_trying(s, &messages, false, &error) {
+        return Ok(false);
+    }
+    over::layout::save(s);
+    Err(format!("It couldn't be saved first ({error})."))
+}
+
+/// Sends several messages as one: they're all kept before any goes, or none goes. For each, whether it waits behind an
+/// earlier one.
+pub fn send_together(s: &mut App, messages: Vec<(String, String)>, tx: &mut Tx) -> Result<Vec<bool>, String> {
+    let Some(client) = s.hosts.client().cloned() else { return Err("Agenthail isn't connected.".into()) };
+    if let Some(why) = messages.iter().find_map(|(id, _)| session(s, id).and_then(feed::notice::read_only)) {
+        return Err(why);
+    }
+    let mut kept: Vec<(String, Unsent, bool)> = Vec::new();
+    for (id, text) in messages {
+        let pending = fresh(s, &id, text, Vec::new());
+        let waits = waiting_earlier(s, &id) || sending(s, &id);
+        if waits {
+            s.unsent.add(&id, Unsent { maybe_delivered: false, error: HELD.into(), ..pending.clone() });
+        } else {
+            s.in_flight.entry(id.clone()).or_default().push(pending.clone());
+        }
+        kept.push((id, pending, waits));
+    }
+    let saved = over::layout::save_now(s);
+    if !together_kept(s, &mut kept, saved)? {
+        return Ok(kept.iter().map(|_| true).collect());
+    }
+    let waits = kept.iter().map(|(_, _, waits)| *waits).collect();
+    for (id, pending, _) in kept.into_iter().filter(|(_, _, waits)| !waits) {
+        s.confirming.remove(&id);
+        launch(s, client.clone(), id, pending, false, tx);
+    }
+    Ok(waits)
+}
+
 fn dispatch(s: &mut App, id: &str, pending: Unsent, resent: bool, tx: &mut Tx) {
     let Some(client) = s.hosts.client().cloned() else { return };
     let id = id.to_string();
     s.confirming.remove(&id);
     s.in_flight.entry(id.clone()).or_default().push(pending.clone());
-    if s.composer_for.as_deref() == Some(id.as_str()) {
-        s.drafts.set(&id, &ui::paste::draft(s));
-    }
+    ui::window::keep_drafts(s);
     if let Err(error) = over::layout::save_now(s) {
         settle(s, &id, &pending.key);
+        if keep_trying(s, &[(&id, &pending)], resent, &error) {
+            return;
+        }
         put_back(s, &id, &pending);
         let maybe_delivered = resent && pending.maybe_delivered;
         s.unsent.add(&id, Unsent { maybe_delivered, unanswered: false, error: format!("the message couldn't be saved first ({error})"), ..pending });
         over::layout::save(s);
         return;
     }
-    tx.scroll_to_bottom(format!("transcript-{id}"));
+    launch(s, client, id, pending, resent, tx);
+}
+
+fn launch(s: &mut App, client: feed::catalog::Client, id: String, pending: Unsent, resent: bool, tx: &mut Tx) {
+    ui::chat_pane::at_chat(s, &id, |s| transcript::to_latest(s, &id, tx));
     let out = s.outbox.clone();
     std::thread::spawn(move || {
         let result = client.send_receipt(&pending.session, &pending.text, &pending.ids(), pending.busy, pending.turn.as_ref(), pending.pin, &pending.key);
@@ -1377,22 +1497,27 @@ pub fn composer_note(s: &App, id: &str) -> Option<String> {
 }
 
 pub fn put_in_composer(s: &mut App, id: &str, text: &str) {
-    let merged = feed::composer::put_back(&shown_text(s, id), text);
-    if s.composer_for.as_deref() == Some(id) {
-        ui::paste::set_composer(s, &merged);
-        s.composer.focused = true;
-    } else {
-        s.drafts.set(id, &merged);
-    }
+    ui::chat_pane::hand_back(s, id, text, true);
     over::layout::save(s);
 }
 
+/// The unsent words for a chat, wherever they are. A message box may be showing an older prompt instead.
+fn unsent_text(s: &App, id: &str) -> String {
+    match ui::chat_pane::holding(s, id) {
+        Some(pane) => ui::chat_pane::draw(s, pane, || ui::paste::unsent(s)),
+        None => s.drafts.get(id).to_string(),
+    }
+}
+
 fn shown_text(s: &App, id: &str) -> String {
-    if s.composer_for.as_deref() == Some(id) { ui::paste::draft(s) } else { s.drafts.get(id).to_string() }
+    match ui::chat_pane::holding(s, id) {
+        Some(pane) => ui::chat_pane::draw(s, pane, || ui::paste::draft(s)),
+        None => s.drafts.get(id).to_string(),
+    }
 }
 
 fn put_back(s: &mut App, id: &str, unsent: &Unsent) {
-    if !shown_text(s, id).trim().is_empty() || ui::attach::has(s, id) {
+    if !unsent_text(s, id).trim().is_empty() || ui::attach::has(s, id) {
         return;
     }
     ui::attach::restore(s, id, unsent);
@@ -1400,9 +1525,7 @@ fn put_back(s: &mut App, id: &str, unsent: &Unsent) {
         s.busy_pick.insert(id.to_string(), Busy::Steer);
     }
     let text = ui::paste::unsent_draft(unsent);
-    if s.composer_for.as_deref() == Some(id) {
-        ui::paste::set_composer(s, &text);
-    } else {
+    if !ui::chat_pane::fill(s, id, &text, false) {
         s.drafts.set(id, &text);
     }
 }
@@ -1466,20 +1589,24 @@ fn answered_now(s: &mut App, id: &str, clock: f64) {
 
 pub fn switch_composer(s: &mut App) {
     let target = over::composer_target(s);
-    if target == s.composer_for {
+    if target == s.chat().composer_for {
         return;
     }
     ui::paste::finish(s);
-    let carried = match s.composer_for.take() {
+    let carried = match s.chat_mut().composer_for.take() {
         Some(old) => {
-            s.drafts.set(&old, &ui::paste::draft(s));
+            let draft = ui::paste::unsent(s);
+            if draft != s.chat().agreed {
+                s.drafts.set(&old, &draft);
+            }
             String::new()
         }
-        None => ui::paste::draft(s).trim().to_string(),
+        None => ui::paste::unsent(s).trim().to_string(),
     };
     let draft = target.as_deref().map(|id| s.drafts.get(id).to_string()).unwrap_or_default();
     ui::paste::set_composer(s, &if carried.is_empty() { draft } else { feed::composer::put_back(&draft, &carried) });
-    s.composer_for = target;
+    s.chat_mut().agreed = target.as_deref().map(|id| s.drafts.get(id).to_string()).unwrap_or_default();
+    s.chat_mut().composer_for = target;
 }
 
 pub(crate) fn move_key<V>(map: &mut HashMap<String, V>, old: &str, new: &str) {
@@ -1507,10 +1634,9 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
     }
     over::layout::touched();
     let before = std::mem::replace(&mut s.rekeyed, rekeyed);
-    ui::complete::leave_all_history(s);
-    if let Some(id) = s.composer_for.clone() {
-        s.drafts.set(&id, &ui::paste::draft(s));
-    }
+    ui::window::keep_drafts(s);
+    ui::chat_pane::each(s, ui::paste::end_recall);
+    ui::window::keep_drafts(s);
     let now = feed::composer::now_ms();
     let mut restored: Vec<(String, String)> = s.unsent.iter().filter(|(id, u)| !u.redelivering(now) && ui::paste::expand(s.drafts.get(id)).trim() == u.text).map(|(id, u)| (id.clone(), ui::paste::unsent_draft(u))).collect();
     restored.dedup_by(|a, b| a.0 == b.0);
@@ -1528,10 +1654,8 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
     }
     let retired: Vec<(String, String)> = s.rekeyed.keys().map(|old| (old.clone(), feed::composer::current(&s.rekeyed, old).to_string())).filter(|(old, new)| old != new).collect();
     for (old, new) in retired {
-        over::nav::rekeyed(s, &old, &new);
-        if s.composer_for.as_deref() == Some(old.as_str()) {
-            s.composer_for = Some(new.clone());
-        }
+        ui::chat_pane::each(s, |s| over::nav::rekeyed(s, &old, &new));
+        s.chats.rekeyed(&old, &new);
         streams::catch_up(s, &old);
         if let Some(prev) = s.panes.remove(&old) {
             s.lru.retain(|x| x != &old);
@@ -1555,6 +1679,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         move_key(&mut s.busy_pick, &old, &new);
         move_key(&mut s.redeliver, &old, &new);
         ui::turn_options::rekey(s, &old, &new);
+        ui::answers::rekey(s, &old, &new);
         ui::panel_views::rekey(s, &old, &new);
         if feed::composer::current(&before, &old) != new {
             ui::inspect::rekey(s, &old, &new);
@@ -1566,12 +1691,7 @@ fn follow_rekeys(s: &mut App, learned: impl IntoIterator<Item = (String, String)
         s.queue_fetching.remove(&old);
         ui::queue::invalidate(s, &new);
     }
-    if let Some(id) = s.composer_for.clone()
-        && s.drafts.get(&id) != ui::paste::draft(s)
-    {
-        let draft = s.drafts.get(&id).to_string();
-        ui::paste::set_composer(s, &draft);
-    }
+    ui::window::keep_drafts(s);
     true
 }
 
@@ -1597,6 +1717,10 @@ fn place_overview_timeout(s: &mut App) -> bool {
 }
 
 fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
+    ui::window::unasked(s, |s| poll_all(s, t, tx))
+}
+
+fn poll_all(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     wake::MAIN.rearm();
     wake::begin(wake::Window::Main);
     ui::attach::adopt(s);
@@ -1621,16 +1745,13 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         }
     }
     if arrived {
-        over::nav::refresh(s);
+        ui::chat_pane::each(s, over::nav::refresh);
     }
     let due: Vec<ui::window::Id> = ui::window::ids(s).into_iter().filter(|w| ui::window::diff_due(s, *w, changed)).collect();
     for w in due {
         ui::window::within(s, w, refresh_diff);
     }
-    let row = match s.route() {
-        Some(agenthail_ui::nav::Route::Project { key, .. }) => Some(crate::shell::rows::project_key(key)),
-        _ => s.selected().filter(|id| s.ov.d.session(id).is_some() || ui::gone::shown(s, id).is_some()).map(crate::shell::rows::chat_key),
-    };
+    let row = kinds::drawn(&s.chat().nav).and_then(|at| kinds::of(at).row(s, at));
     match row {
         None => s.revealed = None,
         Some(row) if s.revealed.as_deref() != Some(row.as_str()) && s.ov.sidebar.is_open() => {
@@ -1639,23 +1760,25 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
         }
         Some(_) => {}
     }
-    ui::tabs::reveal(s, tx);
+    ui::chat_pane::each(s, |s| ui::tabs::reveal(s, tx));
     voice::share(s.built_at, &s.ov.d, &s.ov.needs);
     if s.ov.live.follow_tail(voice::watched()) {
         fetch_tails(s);
     }
     if let Some(id) = voice::take_opened_session() {
         menubar::front(s);
-        over::nav::go(s, agenthail_ui::nav::Route::session(id));
+        ui::window::asked(s, |s| over::nav::go(s, agenthail_ui::nav::Route::session(id)));
         changed = true;
     }
     changed |= ui::session_menu::drain(s);
     changed |= over::inbox::drain(s);
+    changed |= ui::answers::poll(s);
     changed |= over::work::drain(s);
     changed |= over::search::drain(s);
     changed |= over::worksearch::drain(s);
     changed |= notify::tick(s, tx);
     alerts::tick(s);
+    ui::follow::poll(s);
     changed |= ui::gone::watch(s);
     changed |= ui::limit::drain(s) | ui::accounts::drain(s) | ui::pr_link::drain(s) | ui::inspect::drain(s);
     changed |= ui::role::drain(s);
@@ -1665,35 +1788,37 @@ fn poll(s: &mut App, t: f64, tx: &mut Tx) -> bool {
     changed |= ui::panel_views::pump(s);
     ui::panel::reveal(s, tx);
     changed |= ui::send_bar::expire_notes(s) | shell::swipe::settle(s);
-    let retries: Vec<_> = ui::window::shown(s).into_iter().filter(|(_, id)| ui::subagents::retry_due(s, id)).collect();
+    let retries: Vec<_> = ui::follow::chats(s, ui::follow::FACTS).into_iter().filter(|(_, id)| ui::subagents::retry_due(s, id)).collect();
     for (w, id) in retries {
         ui::window::within(s, w, |s| ui::subagents::retry(s, &id));
     }
     changed |= ui::text_size::pump(s);
     changed |= redeliver(s, tx);
     changed |= transcript::take_behind_moved();
+    changed |= plugins::poll(s, t, tx);
+    shell::keep::read(tx);
+    shell::beside::settle::<App>(agenthail_ui::wake::Window::Main, tx);
     changed |= over::extensions::drain(s);
     changed |= over::projects::drain(s);
-    changed |= ui::delivery::poll(s) | ui::ready::poll(s) | over::earlier::poll(s) | over::listing::poll(s) | over::worktrees::poll(s);
+    changed |= ui::delivery::poll(s) | ui::ready::poll(s) | over::earlier::poll(s) | kinds::poll(s) | over::worktrees::poll(s);
     if s.ov.live.next_tail_retry().is_some_and(wake::due) {
         fetch_tails(s);
     }
-    changed |= ui::complete::pump(s);
+    ui::chat_pane::each(s, |s| changed |= ui::complete::pump(s));
     changed |= look::poll(look::Window::Main, tx);
-    ui::paste::settle(s);
+    ui::chat_pane::each(s, ui::paste::settle);
     changed |= ui::notice::poll(s);
-    changed |= ui::tabs::expire(s);
-    changed |= over::nav::due(s);
+    ui::chat_pane::each(s, |s| changed |= ui::tabs::expire(s));
+    ui::chat_pane::each(s, |s| changed |= over::nav::due(s));
     pairing::tick(s);
+    changed |= ui::connect::tick(s);
     if s.ov.live.stale() {
         changed |= rebuild(s);
     }
     ui::window::open_shown(s, tx);
     ui::window::note_frames(s);
-    switch_composer(s);
-    if let Some(id) = s.composer_for.clone() {
-        s.drafts.set(&id, &ui::paste::draft(s));
-    }
+    ui::chat_pane::each(s, switch_composer);
+    ui::window::keep_drafts(s);
     over::layout::save_if_touched(s, changed);
     changed |= minute(s);
     if quiet::shown_minute(s).is_some_and(|m| m != s.ov.d.shown) {
@@ -1757,10 +1882,8 @@ fn on_focus(s: &mut App, focused: bool, _: &mut Tx) {
 }
 
 fn on_quit(s: &mut App, _: &mut Tx) {
-    ui::paste::finish(s);
-    if let Some(id) = s.composer_for.clone() {
-        s.drafts.set(&id, &ui::paste::draft(s));
-    }
+    ui::chat_pane::each(s, ui::paste::finish);
+    ui::window::keep_drafts(s);
     if let Err(error) = over::layout::save_now(s) {
         eprintln!("agenthail: couldn't save before quitting: {error}");
     }

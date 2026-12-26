@@ -2,10 +2,11 @@ use agenthail_ui::nav::{ProjectView, Route};
 use feed::derive::Recorded;
 use feed::derive::live::Overview;
 use feed::derive::needs::{Group as NeedGroup, Need, NeedKind, Target};
-use feed::shortcuts::{COMMANDS, FIXED, Group, NOW};
+use feed::shortcuts::FIXED;
 use rune::{Key, KeyEvent, Mods};
 use serde_json::json;
 
+use crate::commands::{self, Keys};
 use super::{App, Dir, at, isolated, runtime, session};
 
 const SYSTEM: [&str; 9] = ["mod+q", "mod+h", "mod+m", "mod+c", "mod+x", "mod+v", "mod+a", "mod+z", "shift+mod+z"];
@@ -28,6 +29,9 @@ fn event(spec: &str) -> KeyEvent {
             "bracketleft" => key = Some(Key::Command('[')),
             "bracketright" => key = Some(Key::Command(']')),
             "tab" => key = Some(Key::Tab),
+            "enter" => key = Some(Key::Enter),
+            "left" => key = Some(Key::Left),
+            "right" => key = Some(Key::Right),
             "up" => key = Some(Key::Up),
             "down" => key = Some(Key::Down),
             one if one.chars().count() == 1 => key = one.chars().next().map(Key::Command),
@@ -68,15 +72,15 @@ fn ready(s: &mut App, from: &Route) {
 }
 
 fn lands(spec: &str) -> (Route, Route) {
-    let home = Route::Home;
+    let home = Route::home();
     let second = Route::session(chat(2));
     match spec {
         "shift+mod+s" => (home, crate::over::sessions::route()),
-        "shift+mod+d" => (second, Route::Project { key: project(2), view: ProjectView::Decisions }),
+        "shift+mod+e" => (second, Route::project_view(project(2), ProjectView::Decisions)),
         "mod+j" => (home, Route::session(chat(7))),
         "ctrl+tab" => (second, Route::session(chat(3))),
         "ctrl+shift+tab" => (second, Route::session(chat(1))),
-        _ if spec == NOW => (second, home),
+        "shift+mod+n" => (second, home),
         _ => {
             let digit = |prefix: &str| spec.strip_prefix(prefix).and_then(|n| n.parse::<u8>().ok());
             if let Some(n) = digit("mod+").filter(|n| (1..=5).contains(n)) {
@@ -92,11 +96,10 @@ fn lands(spec: &str) -> (Route, Route) {
 
 #[test]
 fn every_rebindable_command_is_bound_to_its_own_action() {
-    for c in COMMANDS.iter().filter(|c| c.group != Group::Composer || crate::ui::keys::APP.iter().any(|b| b.id == c.id)) {
-        let binding = crate::ui::keys::APP.iter().find(|b| b.id == c.id).unwrap_or_else(|| panic!("{} \"{}\" is listed but no key binding acts on it", c.id, c.title));
-        let Some(spec) = c.default else { continue };
+    for c in commands::all().iter().filter(|c| c.works_anywhere()) {
+        let Some(spec) = c.keys.spec() else { continue };
         let ev = event(spec);
-        assert_eq!(crate::ui::keys::find(|chord| chord.matches(&ev)), Some(binding.act), "{spec} runs \"{}\"", c.title);
+        assert_eq!(crate::ui::keys::find(|chord| chord.matches(&ev)), Some(*c), "{spec} runs \"{}\"", c.title);
     }
 }
 
@@ -106,10 +109,11 @@ fn every_fixed_shortcut_lands_where_its_name_says() {
         return;
     }
     let dir = Dir::new("shortcut-handlers");
-    for (spec, title) in FIXED.iter().filter(|(spec, _)| !SYSTEM.contains(spec)) {
+    let fixed = commands::all().iter().filter_map(|c| if let Keys::Fixed(spec) = c.keys { Some((spec, c.title)) } else { None });
+    for (spec, title) in FIXED.iter().copied().filter(|(spec, _)| !SYSTEM.contains(spec)).chain(fixed) {
         let mut rt = runtime(app(&dir), (1440.0, 900.0));
         let ev = event(spec);
-        if *spec == SETTINGS {
+        if spec == SETTINGS {
             let mut handled = false;
             rt.update(|s, tx| handled = crate::on_key(s, &ev, tx));
             assert!(handled, "{spec} \"{title}\" opens the settings window");

@@ -76,12 +76,16 @@ fn fresher(a: (&str, &crate::catalog::Pr), b: (&str, &crate::catalog::Pr)) -> bo
 }
 
 
-pub fn unchecked(w: &Work) -> Vec<String> {
+pub fn raised(w: &Work) -> Vec<String> {
     let submitted = w.submitted_at();
     if submitted.is_empty() {
         return Vec::new();
     }
-    w.timeline.iter().filter(|t| t.kind == "comment" && t.at > submitted).map(|t| first_sentence(&plain(t.text.as_deref().unwrap_or("")), 260)).collect()
+    w.timeline.iter().filter(|t| t.kind == "comment" && t.at > submitted).map(|t| plain(t.text.as_deref().unwrap_or(""))).collect()
+}
+
+pub fn unchecked(w: &Work) -> Vec<String> {
+    raised(w).iter().map(|t| first_sentence(t, 260)).collect()
 }
 
 impl World {
@@ -185,6 +189,16 @@ mod unchecked_tests {
             {"at": "2026-11-27T03:00:00Z", "kind": "comment", "text": "After."}
         ]));
         assert_eq!(unchecked(&w), vec!["After".to_string()]);
+    }
+
+    #[test]
+    fn what_was_raised_is_read_whole() {
+        let long = "The field empties. ".repeat(40);
+        let w = work(serde_json::json!([
+            {"at": "2026-11-27T02:00:00Z", "kind": "state", "state": "in_review"},
+            {"at": "2026-11-27T03:00:00Z", "kind": "comment", "text": long}
+        ]));
+        assert_eq!(super::raised(&w), vec![long]);
     }
 
     #[test]

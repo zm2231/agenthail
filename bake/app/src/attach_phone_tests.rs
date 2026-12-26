@@ -75,7 +75,7 @@ fn the_paperclip_on_a_phone_offers_the_library_and_files_and_attaches_what_is_pi
     press(&mut rt, "Attach files or images");
     assert!(!rt.file_dialog_handles(), "nothing opens until a source is chosen");
     press(&mut rt, "Photo Library");
-    assert!(rt.state.attach.menu.is_none(), "choosing closes the sheet");
+    assert!(rt.state.chat().attach_menu.is_none(), "choosing closes the sheet");
     assert!(rt.file_dialog_multiple() && rt.file_dialog_handles(), "several photos can be picked at once");
     rt.resolve_file_dialog_handles(Some(vec![from_library("IMG_0002.png", 90), from_library("IMG_0001.png", 90)])).unwrap();
     attached(&mut rt, 2);
@@ -112,7 +112,7 @@ fn a_photo_taken_attaches_to_its_chat_and_a_refused_camera_says_so() {
     let mut rt = chat(&dir, (1440.0, 900.0));
     let taken = picture();
     rt.update(move |s, _| {
-        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::home());
         crate::ui::attach::took(s, "a", Ok(Box::new(move || Some(taken))));
     });
     attached(&mut rt, 1);
@@ -131,6 +131,6 @@ fn the_paperclip_in_a_window_opens_the_file_dialog_at_once() {
     let dir = Dir::new("attach-window");
     let mut rt = chat(&dir, (1440.0, 900.0));
     press(&mut rt, "Attach files or images");
-    assert!(rt.state.attach.menu.is_none());
+    assert!(rt.state.chat().attach_menu.is_none());
     assert!(rt.file_dialog_multiple() && !rt.file_dialog_handles());
 }

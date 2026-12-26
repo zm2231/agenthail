@@ -67,9 +67,9 @@ pub(super) fn laid_out_in(scale: f32, screen: &str, dir: &Dir, size: (f32, f32),
         named if named.starts_with("project:") => crate::over::nav::go(s, agenthail_ui::nav::Route::project("p1")),
         "work" => {
             let key = s.ov.d.work.keys().find(|k| k.id == "p1-W1").cloned().expect("p1-W1 is recorded");
-            crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: key });
+            crate::over::nav::go(s, agenthail_ui::nav::Route::work(key));
         }
-        "apps" => crate::over::nav::go(s, agenthail_ui::nav::Route::Apps),
+        "apps" => crate::over::nav::go(s, agenthail_ui::nav::Route::apps()),
         "jump" => crate::over::open_jump(s, tx),
         _ => {}
     });
@@ -300,17 +300,17 @@ fn command_zero_resets_the_text_size_and_shift_command_n_opens_now() {
     rt.key(press(rune::Key::Command('0'), false));
     rt.frame(DT);
     assert_eq!(crate::look::text_scale(), Some(1.0), "⌘0 puts the text back to its actual size");
-    assert!((rt.state.route() != Some(&agenthail_ui::nav::Route::Home)), "⌘0 leaves the chat open");
+    assert!((rt.state.route() != Some(&agenthail_ui::nav::Route::home())), "⌘0 leaves the chat open");
 
     for mods in [rune::Mods { alt: true, ..rune::Mods::default() }, rune::Mods { ctrl: true, ..rune::Mods::default() }] {
         rt.key(rune::KeyEvent { key: rune::Key::Command('n'), mods: rune::Mods { cmd: true, shift: true, ..mods } });
         rt.frame(DT);
-        assert!((rt.state.route() != Some(&agenthail_ui::nav::Route::Home)), "another modifier with ⇧⌘N leaves Now alone");
+        assert!((rt.state.route() != Some(&agenthail_ui::nav::Route::home())), "another modifier with ⇧⌘N leaves Now alone");
     }
 
     rt.key(press(rune::Key::Command('n'), true));
     rt.frame(DT);
-    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Home)), "⇧⌘N opens Now");
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::home())), "⇧⌘N opens Now");
 }
 
 #[test]
@@ -455,15 +455,15 @@ fn the_sidebar_shows_nows_keys_only_while_no_command_holds_them() {
         return;
     }
     let dir = Dir::new("text-scale-now-keys");
-    let hint = |rt: &Runtime<App>| rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("home") && e.text.as_deref() == Some("⌘⇧N"));
+    let hint = |rt: &Runtime<App>| rt.elements().into_iter().any(|e| !e.exiting && e.path.contains("home") && e.text.as_deref() == Some("⇧⌘N"));
     let rt = laid_out(1.0, "session", &dir);
-    assert!(hint(&rt), "the sidebar shows ⌘⇧N for Home");
-    crate::ui::bindings::change(|sc| *sc = feed::shortcuts::Shortcuts::load(Some(br#"{"refresh":{"carbonKeyCode":45,"carbonModifiers":768}}"#), None)).unwrap();
+    assert!(hint(&rt), "the sidebar shows ⇧⌘N for Home");
+    crate::ui::bindings::change(|sc| *sc = crate::commands::Shortcuts::load(Some(br#"{"refresh":{"carbonKeyCode":45,"carbonModifiers":768}}"#), None)).unwrap();
     let mut rt = laid_out(1.0, "session", &dir);
     assert!(!hint(&rt), "a Refresh saved on ⇧⌘N takes the hint away");
     rt.key(rune::KeyEvent { key: rune::Key::Command('n'), mods: rune::Mods { cmd: true, shift: true, ..rune::Mods::default() } });
     rt.frame(DT);
-    assert!((rt.state.route() != Some(&agenthail_ui::nav::Route::Home)), "and ⇧⌘N does what was saved for it");
+    assert!((rt.state.route() != Some(&agenthail_ui::nav::Route::home())), "and ⇧⌘N does what was saved for it");
 }
 
 #[test]
@@ -620,7 +620,7 @@ fn home_keeps_its_session_tabs_clear_of_the_toolbar_buttons_at_every_width() {
                         }
                         crate::over::nav::send(s, agenthail_ui::nav::Event::ActivateTab(0));
                         if notice {
-                            s.tabs.closed = Some((agenthail_ui::nav::Route::session("z"), "An older chat".into(), s.clock + 600.0));
+                            s.chat_mut().strip.closed = Some((agenthail_ui::nav::Route::session("z"), "An older chat".into(), s.clock + 600.0));
                         }
                     });
                     for _ in 0..4 {
@@ -735,7 +735,7 @@ fn a_review_in_decisions_keeps_its_title_and_line_readable_at_larger_text() {
         for scale in [1.0, 1.5, 1.6] {
             let mut rt = laid_out_in(scale, "project", &dir, size, Some(LONG_TITLE));
             rt.update(|s, _| {
-                crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+                crate::over::nav::go(s, agenthail_ui::nav::Route::home());
                 let key = s.ov.d.work.keys().find(|k| k.id == "p1-W1").cloned().expect("p1-W1 is recorded");
                 let review = Decision { group: "review".into(), key: "review:shared:p1:p1-W1".into(), work_item: "p1-W1".into(), ledger_key: "shared:p1".into(), session_id: "a".into(), project_id: "p1".into(), since: "2026-11-27T09:00:00Z".into(), submit: Some(1), ..Default::default() };
                 s.ov.inbox.inbox = Some(Inbox { decisions: vec![review], ..Default::default() });

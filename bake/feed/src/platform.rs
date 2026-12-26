@@ -15,6 +15,9 @@ pub trait Platform: Send + Sync {
     fn device_name(&self) -> String;
     fn local_socket(&self) -> Option<PathBuf>;
     fn restart_daemon(&self) -> Result<(), Problem>;
+    fn starts_daemon(&self) -> bool {
+        true
+    }
     fn sign_in_return(&self) -> Result<Box<dyn SignInReturn>, String>;
     fn keep(&self) -> Option<&dyn crate::computers::Keep> {
         None

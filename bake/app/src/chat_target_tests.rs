@@ -223,7 +223,7 @@ fn a_model_picker_open_while_its_chat_moves_sets_the_moved_chat() {
 }
 
 fn composer(rt: &Runtime<App>) -> String {
-    rt.state.composer.text.clone()
+    rt.state.chat().composer.text.clone()
 }
 
 fn typed(rt: &mut Runtime<App>, words: &str) {

@@ -72,7 +72,7 @@ fn next(s: &mut App) -> u64 {
 }
 
 pub fn open_history(s: &mut App, host: Host) {
-    s.composer.focused = false;
+    s.chat_mut().composer.focused = false;
     s.ov.ext.sheets.history = Some(History { host, changes: None, failure: None, undoing: None, patch: None, read: 0 });
     s.ov.ext.sheets.diff.set_files(Vec::new());
     load(s);
@@ -138,7 +138,7 @@ fn close_history(s: &mut App) {
 }
 
 pub fn open_build(s: &mut App, host: Host) {
-    s.composer.focused = false;
+    s.chat_mut().composer.focused = false;
     let mut text = TextEdit::new("");
     text.focused = true;
     s.ov.ext.sheets.building = Some(Building { host, text, starting: false, failure: None });
@@ -342,7 +342,7 @@ fn build_dialog(b: &Building, layer: &mut Vec<El>, k: &Kit) {
         .placeholder("A board of open work across my projects".to_string(), weak(k))
         .on_edit(|s: &mut App| match s.ov.ext.sheets.building.as_mut() {
             Some(b) => &mut b.text,
-            None => &mut s.composer,
+            None => &mut s.chats.current_mut().composer,
         });
     let mut body = col().w_full().gap(10.0).px(16.0).pb(16.0).child(input);
     if let Some(failure) = &b.failure {

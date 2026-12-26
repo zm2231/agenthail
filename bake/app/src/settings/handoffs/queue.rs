@@ -1,4 +1,4 @@
-use feed::delivery::{OUTCOMES, Tone, outcomes};
+use feed::delivery::{OUTCOMES, Outcome, Tone, outcomes};
 use feed::handoffs::Handoffs;
 use feed::queue::Queued;
 use rune::{El, col, row, text};
@@ -10,10 +10,19 @@ use super::super::{Prefs, Section, saving};
 use super::{change, status};
 use agenthail_ui::theme::{self, BODY, META};
 
-fn take_back(s: &mut Prefs, row: &Queued) {
+pub fn take_back(s: &mut Prefs, row: &Queued) {
     crate::ui::delivery::ask(crate::ui::delivery::Asked::TakeBack(Box::new(row.clone())));
     super::forget(s);
     super::super::touch::away(s);
+}
+
+pub fn cancel_key(row: &Queued) -> String {
+    format!("queue-cancel-{}", row.id)
+}
+
+pub fn cancel(s: &mut Prefs, row: &Queued) {
+    let (id, host) = (row.id, row.host.clone());
+    change(s, Section::Queue, cancel_key(row), move |c| c.queue_remove(id, &host));
 }
 
 fn item(s: &Prefs, q: &Queued, now: OffsetDateTime, off: bool, k: &Kit) -> El {
@@ -50,16 +59,13 @@ fn item(s: &Prefs, q: &Queued, now: OffsetDateTime, off: bool, k: &Kit) -> El {
         );
     }
     if q.can_cancel() {
-        let (id, host) = (q.id, q.host.clone());
-        let key = format!("queue-cancel-{id}");
+        let it = q.clone();
+        let key = cancel_key(q);
         actions = actions.child(
             parts::button("Cancel")
                 .control_size(ControlSize::Small)
                 .disabled(off || saving(s, &key))
-                .on_press(move |s: &mut Prefs| change(s, Section::Queue, format!("queue-cancel-{id}"), {
-                    let host = host.clone();
-                    move |c| c.queue_remove(id, &host)
-                }))
+                .on_press(move |s: &mut Prefs| cancel(s, &it))
                 .build(k)
                 .key(format!("settings-{key}")),
         );
@@ -77,8 +83,12 @@ pub fn waiting(s: &Prefs, h: &Handoffs, off: bool, k: &Kit) -> El {
     parts::section(&format!("Waiting to go out · {}", h.queue.len()), rows, Some("Messages Agenthail is holding for every chat, including ones that need a decision.".into()), k)
 }
 
-fn close_up(words: &str) -> String {
+pub fn close_up(words: &str) -> String {
     words.lines().map(str::trim_end).filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+pub fn finished(h: &Handoffs, history: &[feed::search::Entry]) -> Vec<Outcome> {
+    outcomes(history).into_iter().filter(|o| o.queue_id.is_none_or(|id| !h.queue.iter().any(|w| w.id == id && w.host.is_empty()))).take(OUTCOMES).collect()
 }
 
 pub fn recent(h: &Handoffs, k: &Kit) -> El {
@@ -88,7 +98,7 @@ pub fn recent(h: &Handoffs, k: &Kit) -> El {
         None => rows.push(parts::words("Reading delivery history…", k)),
         Some(Err(error)) => rows.push(text(error.clone()).font(k.text(META)).color(theme::you()).wrap().px(16.0).py(12.0)),
         Some(Ok(history)) => {
-            let list: Vec<_> = outcomes(history).into_iter().filter(|o| o.queue_id.is_none_or(|id| !h.queue.iter().any(|w| w.id == id && w.host.is_empty()))).take(OUTCOMES).collect();
+            let list = finished(h, history);
             if list.is_empty() {
                 rows.push(parts::words("No delivery outcomes have been recorded yet.", k));
             }
@@ -107,7 +117,7 @@ pub fn recent(h: &Handoffs, k: &Kit) -> El {
                                 .child(text(format!("{} · {}", o.label, o.route)).font(k.text(BODY)).color(if o.tone == Tone::Problem { theme::fail() } else { theme::ink() }).truncate().grow(1.0).min_w(0.0))
                                 .child(text(feed::catalog::ago(&o.created_at, now)).font(k.text(META)).color(theme::ink2())),
                         )
-                        .children(o.detail.as_deref().map(|d| if agenthail_ui::form::touch() { close_up(d) } else { d.to_string() }).filter(|d| !d.is_empty()).map(|d| text(d).font(k.text(META)).color(theme::ink2()).wrap().max_lines(3).selectable(true)))
+                        .children(o.detail.clone().filter(|d| !d.is_empty()).map(|d| text(d).font(k.text(META)).color(theme::ink2()).wrap().max_lines(3).selectable(true)))
                         .children(o.problem.map(|p| text(p).font(k.text(META)).color(theme::fail()).wrap())),
                 );
             }

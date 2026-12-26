@@ -11,16 +11,57 @@ use super::*;
 pub struct Asks {
     pub(crate) quotes: HashMap<String, String>,
     pub(crate) comment_views: HashMap<String, feed::basis::ViewPin>,
-    pub(crate) enlarged: Option<feed::basis::BasisView>,
+    pub(crate) enlarged: Option<(feed::basis::BasisView, crate::views::Key)>,
     shown: HashMap<String, String>,
     step: HashMap<String, usize>,
     forms: HashMap<String, Form>,
     replying: HashSet<String>,
+    pub(crate) kept: Vec<super::secret::Kept>,
+    /// Comments that may have got there.
+    pub(crate) unsettled: Vec<super::answers::Unsettled>,
 }
 
 impl Asks {
-    pub(crate) fn turn_to(&mut self, request: &str, step: usize) {
-        self.step.insert(request.to_string(), step);
+    pub(crate) fn turn_to(&mut self, asked: &str, step: usize) {
+        self.step.insert(asked.to_string(), step);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn step_of(&self, asked: &str) -> Option<usize> {
+        self.step.get(asked).copied()
+    }
+
+    /// Its chat has a new id. What the new one has already stays.
+    pub(crate) fn rekey(&mut self, moved: &dyn Fn(&str) -> Option<String>) {
+        fn moves<V>(map: &mut HashMap<String, V>, moved: &dyn Fn(&str) -> Option<String>) {
+            for (old, new) in map.keys().filter_map(|key| Some((key.clone(), moved(key)?))).collect::<Vec<_>>() {
+                crate::move_key(map, &old, &new);
+            }
+        }
+        moves(&mut self.quotes, moved);
+        moves(&mut self.comment_views, moved);
+        moves(&mut self.step, moved);
+        moves(&mut self.forms, moved);
+        self.replying = self.replying.drain().map(|key| moved(&key).unwrap_or(key)).collect();
+        self.kept.iter_mut().for_each(|k| k.asked = moved(&k.asked).unwrap_or_else(|| std::mem::take(&mut k.asked)));
+        for u in &mut self.unsettled {
+            u.said.words.key = moved(&u.said.words.key).unwrap_or_else(|| std::mem::take(&mut u.said.words.key));
+        }
+        let mut had = HashSet::new();
+        self.kept.retain(|k| had.insert(k.asked.clone()));
+    }
+
+    /// Takes along to another computer where each question was, and what's known of what was typed for it.
+    pub(crate) fn carry(&mut self, next: &mut Asks, named: &dyn Fn(&str) -> String, chat: &dyn Fn(&str) -> String) {
+        next.unsettled = std::mem::take(&mut self.unsettled);
+        for words in next.unsettled.iter_mut().map(|u| &mut u.said.words) {
+            words.key = named(&words.key);
+            words.view.iter_mut().for_each(|view| view.session_id = chat(&view.session_id));
+        }
+        next.step = self.step.drain().map(|(key, step)| (named(&key), step)).collect();
+        next.forms = self.forms.drain().map(|(key, form)| (named(&key), form)).collect();
+        next.replying = self.replying.drain().map(|key| named(&key)).collect();
+        next.kept = self.kept.drain(..).map(|k| super::secret::Kept { asked: named(&k.asked), ..k }).collect();
     }
 
     pub(crate) fn show(&mut self, owner: &str, request: &str) {
@@ -42,10 +83,18 @@ impl Route {
         }
     }
 
+    /// The question by its chat and its id, which is what everything typed and picked for it is kept by.
+    fn asked(&self, s: &App, request: &str) -> String {
+        match self {
+            Route::Session(id) => super::answers::key(s, id, request),
+            Route::Decision(d) => super::answers::key(s, &d.session_id, request),
+        }
+    }
+
     fn sending(&self, s: &App, request: &str) -> bool {
         match self {
-            Route::Session(_) => s.answering.as_deref() == Some(request),
-            Route::Decision(d) => s.ov.inbox.acting.contains(&d.id()),
+            Route::Session(id) => super::answers::sending(s, id, request),
+            Route::Decision(d) => super::answers::sending(s, &d.session_id, request),
         }
     }
 }
@@ -78,7 +127,7 @@ pub(crate) fn question_in(body: &str) -> Option<String> {
 }
 
 pub(crate) fn open_requests<'a>(s: &'a App, x: &Session) -> Vec<&'a OpenRequest> {
-    s.requests.get(&x.id).map(|r| r.iter().filter(|r| !s.is_settled(&r.id)).collect()).unwrap_or_default()
+    super::answers::open_in(s, &x.id)
 }
 
 pub(crate) fn shown_of<'a>(s: &App, owner: &str, open: &[&'a OpenRequest]) -> Option<&'a OpenRequest> {
@@ -133,8 +182,8 @@ pub(crate) fn has_settled(s: &App, x: &Session) -> bool {
 }
 
 pub(crate) fn settled_request<'a>(s: &'a App, x: &Session) -> Option<&'a feed::catalog::OpenRequest> {
-    let settled = s.requests.get(&x.id)?.iter().filter(|r| s.is_settled(&r.id));
-    settled.max_by_key(|r| s.settled.get(&r.id).copied().flatten().map_or((1, None), |at| (0, Some(at))))
+    let settled = s.requests.get(&x.id)?.iter().filter(|r| super::answers::settled(s, &x.id, &r.id));
+    settled.max_by_key(|r| s.settled.get(&super::answers::key(s, &x.id, &r.id)).copied().flatten().map_or((1, None), |at| (0, Some(at))))
 }
 
 pub(crate) fn question_context(q: &feed::catalog::RequestQuestion, k: &Kit) -> Option<El> {
@@ -163,20 +212,21 @@ pub(crate) fn question_context(q: &feed::catalog::RequestQuestion, k: &Kit) -> O
 }
 
 struct PickState {
+    pane: super::chat_pane::Id,
     multi: bool,
     picked: bool,
     recommended: bool,
     busy: bool,
 }
 
-fn pick_el(request: &str, (qi, count): (usize, usize), siblings: Vec<String>, option: &feed::catalog::RequestOption, PickState { multi, picked, recommended, busy }: PickState, k: &Kit) -> El {
+fn pick_el(asked: &str, (qi, count): (usize, usize), siblings: Vec<String>, option: &feed::catalog::RequestOption, PickState { pane, multi, picked, recommended, busy }: PickState, k: &Kit) -> El {
     let label = option.label.replace(" (Recommended)", "").replace(" (recommended)", "");
     let mut el = option_row(format!("pick-{}", option.id), picked, label, &option.description, recommended, k);
     if busy {
         return el.opacity(0.5);
     }
-    let (request, id) = (request.to_string(), option.id.clone());
-    el = el.on_press(move |s: &mut App, tx: &mut Tx| {
+    let (request, id) = (asked.to_string(), option.id.clone());
+    el = el.on_press(super::chat_pane::act(pane, move |s, tx| {
         put_down_composer(s, tx);
         s.asks.step.insert(request.clone(), if multi || count < 2 { qi } else { qi + 1 });
         let was_typed = super::secret::forget_words(s, &request, qi);
@@ -186,7 +236,7 @@ fn pick_el(request: &str, (qi, count): (usize, usize), siblings: Vec<String>, op
         if multi || !s.picks.get(&request).is_some_and(|p| p.contains(&id)) {
             toggle_pick(s, &request, &siblings, &id, multi)
         }
-    });
+    }));
     el
 }
 
@@ -219,8 +269,14 @@ fn takes_note(request: &OpenRequest) -> bool {
     request.takes_note() && !request.asks_secret()
 }
 
-pub(crate) fn typed_key(request: &str, qi: usize) -> String {
-    format!("{request}|{qi}")
+/// The box for one of a question's parts. Like all of its boxes, it starts with the question's chat and id.
+pub(crate) fn typed_key(asked: &str, qi: usize) -> String {
+    format!("{asked}|{qi}")
+}
+
+/// What a box is called on screen: without its chat, so it keeps the keyboard when the chat gets a new id.
+pub(crate) fn on_screen(key: &str) -> &str {
+    key.split_once('|').map_or(key, |(_, rest)| rest)
 }
 
 pub(crate) type Submit = Box<dyn Fn(&mut App, String)>;
@@ -230,7 +286,8 @@ pub(crate) fn own_words(s: &App, key: String, placeholder: &str, submit: Option<
     let edit = s.typed.get(&key).unwrap_or(&empty);
     let lens = key.clone();
     let input = text_input(edit, k.text(agenthail_ui::theme::BODY))
-        .key(format!("other-{key}"))
+        .key(s.chat().key(&format!("other-{}", on_screen(&key))))
+        .chain_on_focus_change(super::chat_pane::focused(s.chat().id))
         .w_full()
         .px(12.0)
         .py(8.0)
@@ -257,73 +314,81 @@ pub(crate) fn own_words(s: &App, key: String, placeholder: &str, submit: Option<
     })
 }
 
-fn compound_ready(s: &App, request: &OpenRequest) -> bool {
-    let picks = s.picks.get(&request.id);
-    let picked = |q: &feed::catalog::RequestQuestion| q.options.iter().any(|o| picks.is_some_and(|p| p.contains(&o.id)));
-    request.questions.as_ref().is_some_and(|all| !all.is_empty() && all.iter().enumerate().all(|(qi, q)| super::secret::has_words(s, request, qi, q) || picked(q)))
+pub(crate) fn forget_picks(s: &mut App, asked: &str) {
+    s.picks.remove(asked);
+    s.asks.forms.remove(asked);
+    s.asks.step.remove(asked);
+    s.asks.replying.remove(asked);
 }
 
-pub(crate) fn compound_answer(s: &App, request: &OpenRequest) -> Option<Response> {
-    if !compound_ready(s, request) {
+fn compound_ready(s: &App, asked: &str, request: &OpenRequest) -> bool {
+    let picks = s.picks.get(asked);
+    let picked = |q: &feed::catalog::RequestQuestion| q.options.iter().any(|o| picks.is_some_and(|p| p.contains(&o.id)));
+    request.questions.as_ref().is_some_and(|all| !all.is_empty() && all.iter().enumerate().all(|(qi, q)| super::secret::has_words(s, asked, request, qi, q) || picked(q)))
+}
+
+pub(crate) fn compound_answer(s: &App, asked: &str, request: &OpenRequest) -> Option<Response> {
+    if !compound_ready(s, asked, request) {
         return None;
     }
     let questions = request.questions.as_deref().unwrap_or_default();
-    let mut chosen: Vec<String> = s.picks.get(&request.id).into_iter().flatten().filter(|p| questions.iter().any(|q| q.options.iter().any(|o| &o.id == *p))).cloned().collect();
+    let mut chosen: Vec<String> = s.picks.get(asked).into_iter().flatten().filter(|p| questions.iter().any(|q| q.options.iter().any(|o| &o.id == *p))).cloned().collect();
     let mut answers = std::collections::BTreeMap::new();
     for (qi, q) in questions.iter().enumerate() {
-        if let Some(own) = super::secret::words(s, request, qi, q) {
+        if let Some(own) = super::secret::words(s, asked, request, qi, q) {
             chosen.retain(|p| !q.options.iter().any(|o| &o.id == p));
             answers.insert(q.question.clone(), own);
         }
     }
-    let note = if takes_note(request) { s.typed.get(&format!("{}|note", request.id)).map(|t| t.text.trim().to_string()).unwrap_or_default() } else { String::new() };
+    let note = if takes_note(request) { s.typed.get(&format!("{asked}|note")).map(|t| t.text.trim().to_string()).unwrap_or_default() } else { String::new() };
     Some(Response { message: note, ..Response::picks(chosen, answers) })
 }
 
 fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Kit) -> El {
-    let picks = s.picks.get(&request.id).cloned().unwrap_or_default();
+    let asked = &route.asked(s, &request.id);
+    let picks = s.picks.get(asked).cloned().unwrap_or_default();
     let questions = request.questions.clone().unwrap_or_default();
-    let step = s.asks.step.get(&request.id).copied().unwrap_or(0);
+    let step = s.asks.step.get(asked).copied().unwrap_or(0);
     let reviewing = questions.len() > 1 && step >= questions.len();
     let mut list = col().w_full().gap(12.0).pt(4.0);
     for (qi, q) in questions.iter().enumerate() {
-        let key = typed_key(&request.id, qi);
+        let key = typed_key(asked, qi);
         let siblings: Vec<String> = q.options.iter().map(|o| o.id.clone()).collect();
         let hint = (!q.options.is_empty()).then_some(if q.multi_select { "Pick any" } else { "Pick one" });
         let current = questions.len() > 1 && qi == step;
-        let (rid, at) = (request.id.clone(), qi);
+        let (rid, at) = (asked.clone(), qi);
         list = list.child(
             col()
-                .key(format!("question-{key}"))
+                .key(format!("question-{}", on_screen(&key)))
                 .w_full()
                 .gap(6.0)
                 .px(if questions.len() > 1 { 10.0 } else { 0.0 })
                 .py(if questions.len() > 1 { 8.0 } else { 0.0 })
                 .radius(12.0)
                 .border(1.0, if current { you().alpha(0.45) } else { rune::Color::TRANSPARENT })
-                .on_press(move |s: &mut App, tx: &mut Tx| {
+                .on_press(super::chat_pane::act(s.chat().id, move |s, tx| {
                     put_down_composer(s, tx);
                     s.asks.step.insert(rid.clone(), at);
-                })
+                }))
                 .child(row().w_full().gap(8.0).items_start().children((questions.len() > 1).then(|| text(format!("{}/{}", qi + 1, questions.len())).font(k.text(CAPTION)).color(if current { you() } else { ink3() }))).child(text(q.question.clone()).font(k.text(BODY_STRONG)).color(theme::ink()).wrap().grow(1.0).shrink()).children(hint.map(|h| text(h).font(k.text(META)).color(ink3()))))
                 .children(question_context(q, k))
                 .children(q.options.iter().enumerate().map(|(i, o)| {
                     let recommended = feed::catalog::suggests(q.suggested, i, &o.label);
-                    pick_el(&request.id, (qi, questions.len()), siblings.clone(), o, PickState { multi: q.multi_select, picked: picks.contains(&o.id) && !super::secret::has_words(s, request, qi, q), recommended, busy }, k)
+                    pick_el(asked, (qi, questions.len()), siblings.clone(), o, PickState { pane: s.chat().id, multi: q.multi_select, picked: picks.contains(&o.id) && !super::secret::has_words(s, asked, request, qi, q), recommended, busy }, k)
                 }))
-                .children((!request.options_only).then(|| super::secret::answer_box(s, request, qi, q, "Or answer in your own words", None, k))),
+                .children((!request.options_only).then(|| super::secret::answer_box(s, asked, qi, q, "Or answer in your own words", None, k))),
         );
     }
     if takes_note(request) {
-        list = list.child(own_words(s, format!("{}|note", request.id), "Add a note for the agent (optional)", None, k));
+        list = list.child(own_words(s, format!("{asked}|note"), "Add a note for the agent (optional)", None, k));
     }
-    let ready = !busy && compound_ready(s, request);
-    let submit = crate::ui::send_button(Button::new(if route.sending(s, &request.id) { "Sending…" } else { "Send answers" }).icon(&icons::ARROW_UP), ready, k).build(k).key("pick-submit");
-    let (asked, to) = (request.clone(), route.clone());
+    let ready = !busy && compound_ready(s, asked, request);
+    let submit = crate::ui::send_button(Button::new(if route.sending(s, &request.id) { "Sending…" } else { "Send answers" }).icon(&icons::ARROW_UP), ready, k).build(k).key("pick-submit").preserve_focus_on_press(agenthail_ui::form::touch());
+    let (question, to, by) = (request.clone(), route.clone(), asked.clone());
     let submit = if ready {
         submit.on_press(move |s: &mut App| {
-            if let Some(response) = compound_answer(s, &asked) {
-                to.answer(s, &asked.id, response);
+            if let Some(response) = compound_answer(s, &by, &question) {
+                to.answer(s, &question.id, response);
             }
         })
     } else {
@@ -333,15 +398,15 @@ fn compound_el(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Ki
     list.child(row().w_full().flex_wrap().gap(10.0).items_center().child(submit).children(decline(s, request, route, busy, k)).child(spacer()).child(pager_hint(questions.iter().any(|q| !q.options.is_empty()), true, k)))
 }
 
-fn answer_button(s: &App, request: &OpenRequest, q: &feed::catalog::RequestQuestion, route: &Route, busy: bool, send: std::rc::Rc<dyn Fn(&mut App, String)>, k: &Kit) -> El {
-    let ready = !busy && super::secret::has_words(s, request, 0, q);
-    let button = crate::ui::send_button(Button::new(if route.sending(s, &request.id) { "Sending…" } else { "Send" }).icon(&icons::ARROW_UP), ready, k).build(k).key("answer-send");
+fn answer_button(s: &App, by: &str, request: &OpenRequest, q: &feed::catalog::RequestQuestion, route: &Route, busy: bool, send: std::rc::Rc<dyn Fn(&mut App, String)>, k: &Kit) -> El {
+    let ready = !busy && super::secret::has_words(s, by, request, 0, q);
+    let button = crate::ui::send_button(Button::new(if route.sending(s, &request.id) { "Sending…" } else { "Send" }).icon(&icons::ARROW_UP), ready, k).build(k).key("answer-send").preserve_focus_on_press(agenthail_ui::form::touch());
     if !ready {
         return button;
     }
-    let (asked, q) = (request.clone(), q.clone());
+    let (by, asked, q) = (by.to_string(), request.clone(), q.clone());
     button.on_press(move |s: &mut App| {
-        if let Some(words) = super::secret::words(s, &asked, 0, &q) {
+        if let Some(words) = super::secret::words(s, &by, &asked, 0, &q) {
             send(s, words);
         }
     })
@@ -361,7 +426,7 @@ fn decline(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Kit) -
 }
 
 pub(crate) fn put_down_composer(s: &mut App, _: &mut Tx) {
-    s.composer.focused = false;
+    s.chat_mut().composer.focused = false;
 }
 
 fn pager_hint(numbers: bool, arrows: bool, k: &Kit) -> El {
@@ -424,20 +489,20 @@ fn request_choices(request: &OpenRequest) -> Vec<Choice> {
     actions.into_iter().map(|(id, label)| Choice { recommended: id == "allow", label, detail: String::new(), request: (request.id.clone(), vec![id]) }).collect()
 }
 
-fn field_key(request: &str, field: &Field) -> String {
-    format!("{request}|field|{}", field.name)
+fn field_key(asked: &str, field: &Field) -> String {
+    format!("{asked}|field|{}", field.name)
 }
 
-fn form_content(s: &App, request: &OpenRequest, fields: &[Field]) -> Option<serde_json::Value> {
-    let form = s.asks.forms.get(&request.id).cloned().unwrap_or_default();
-    form.content(fields, |f| s.typed.get(&field_key(&request.id, f)).map(|t| t.text.clone()).unwrap_or_else(|| f.default_text()))
+fn form_content(s: &App, asked: &str, fields: &[Field]) -> Option<serde_json::Value> {
+    let form = s.asks.forms.get(asked).cloned().unwrap_or_default();
+    form.content(fields, |f| s.typed.get(&field_key(asked, f)).map(|t| t.text.clone()).unwrap_or_else(|| f.default_text()))
 }
 
-fn field_el(s: &App, request: &str, field: &Field, busy: bool, k: &Kit) -> El {
-    let form = s.asks.forms.get(request).cloned().unwrap_or_default();
+fn field_el(s: &App, asked: &str, field: &Field, busy: bool, k: &Kit) -> El {
+    let form = s.asks.forms.get(asked).cloned().unwrap_or_default();
     let mut c = col().key(format!("field-{}", field.name)).w_full().gap(5.0);
     if field.is_switch() {
-        let (rid, f) = (request.to_string(), field.clone());
+        let (rid, f) = (asked.to_string(), field.clone());
         c = c.child(Switch::new(form.is_on(field)).label(field.label()).disabled(busy).on_toggle(move |s: &mut App| s.asks.forms.entry(rid.clone()).or_default().flip(&f)).build(k).min_h(agenthail_ui::form::target(0.0)));
     } else if field.is_choice() {
         let picked = form.picked(field);
@@ -457,17 +522,17 @@ fn field_el(s: &App, request: &str, field: &Field, busy: bool, k: &Kit) -> El {
             if busy {
                 return pill.opacity(0.5);
             }
-            let (rid, f, value) = (request.to_string(), field.clone(), o.value.clone());
+            let (rid, f, value) = (asked.to_string(), field.clone(), o.value.clone());
             pill.hover(agenthail_ui::theme::tone(0.10)).on_press(move |s: &mut App| s.asks.forms.entry(rid.clone()).or_default().pick(&f, &value))
         })));
     } else {
-        let key = field_key(request, field);
+        let key = field_key(asked, field);
         let fresh = rune::TextEdit::new(field.default_text());
         let edit = s.typed.get(&key).unwrap_or(&fresh);
         let (lens, initial) = (key.clone(), field.default_text());
         c = c.child(text(field.label()).font(k.text(CAPTION)).color(ink2())).child(
             text_input(edit, k.text(META))
-                .key(format!("field-input-{key}"))
+                .key(format!("field-input-{}", on_screen(&key)))
                 .w_full()
                 .px(12.0)
                 .py(8.0)
@@ -503,16 +568,17 @@ fn input_el(s: &App, request: &OpenRequest, e: &feed::request::Elicitation, rout
         };
         return c.child(link).child(row().gap(8.0).child(answer("Opened, continue", ButtonVariant::Submit, Some(Response::choose("allow")), "continue")).child(spacer()).child(answer("Decline", ButtonVariant::Neutral, Some(Response::choose("deny")), "decline")));
     }
+    let asked = route.asked(s, &request.id);
     for field in &e.fields {
-        c = c.child(field_el(s, &request.id, field, busy, k));
+        c = c.child(field_el(s, &asked, field, busy, k));
     }
-    let content = form_content(s, request, &e.fields);
+    let content = form_content(s, &asked, &e.fields);
     let submit = if e.fields.is_empty() { Some(Response::choose("allow")) } else { content.map(Response::form) };
     c.child(row().gap(8.0).pt(2.0).child(answer("Submit", ButtonVariant::Submit, submit, "submit")).child(spacer()).child(answer("Decline", ButtonVariant::Neutral, Some(Response::choose("deny")), "decline")))
 }
 
 fn reply_box(s: &App, request: &OpenRequest, route: &Route, busy: bool, k: &Kit) -> El {
-    let key = format!("{}|reply", request.id);
+    let key = format!("{}|reply", route.asked(s, &request.id));
     let words = s.typed.get(&key).map(|t| t.text.trim().to_string()).unwrap_or_default();
     let send = {
         let (id, route) = (request.id.clone(), route.clone());
@@ -564,27 +630,29 @@ fn request_body_plain(s: &App, request: &OpenRequest, route: Route, busy: bool, 
             .children(request.shown_detail().map(|d| col().key("request-detail").w_full().max_h(140.0).scroll(ScrollSpec { stick_bottom: false }).px(10.0).py(8.0).radius(8.0).fill(agenthail_ui::theme::tone(0.06)).child(text(d).font(k.text(META.mono())).color(theme::ink()).wrap())))
             .children((!request.blocked_path.trim().is_empty()).then(|| text(request.blocked_path.clone()).font(k.text(META.mono())).color(ink2()).wrap()));
     }
-    let replying = s.asks.replying.contains(&request.id);
-    c = c.child(col().w_full().gap(6.0).pt(4.0).children(request_choices(request).into_iter().enumerate().map(|(i, choice)| choice_el(i, choice, busy, &route, k))));
+    let by = route.asked(s, &request.id);
+    let replying = s.asks.replying.contains(&by);
+    c = c.child(col().w_full().gap(6.0).pt(4.0).children(request_choices(request).into_iter().enumerate().map(|(i, choice)| choice_el(s, i, choice, busy, &route, k))));
     if let Some(q) = question.filter(|_| !request.options_only) {
         let (id, to, asked) = (request.id.clone(), route.clone(), q.question.clone());
         let send: std::rc::Rc<dyn Fn(&mut App, String)> = std::rc::Rc::new(move |s: &mut App, words: String| to.answer(s, &id, Response::picks(Vec::new(), [(asked.clone(), words)].into_iter().collect())));
-        let button = (q.is_secret() || q.options.is_empty()).then(|| answer_button(s, request, q, &route, busy, send.clone(), k));
+        let button = (q.is_secret() || q.options.is_empty()).then(|| answer_button(s, &by, request, q, &route, busy, send.clone(), k));
         let submit: Option<Submit> = (!busy).then(|| Box::new(move |s: &mut App, words: String| send(s, words)) as Submit);
-        c = c.child(super::secret::answer_box(s, request, 0, q, "Or answer in your own words, then press Return", submit, k)).child(row().w_full().flex_wrap().gap(10.0).items_center().children(button).children(decline(s, request, &route, busy, k)).child(spacer()).child(pager_hint(!q.options.is_empty(), !q.options.is_empty(), k)));
+        c = c.child(super::secret::answer_box(s, &by, 0, q, "Or answer in your own words, then press Return", submit, k)).child(row().w_full().flex_wrap().gap(10.0).items_center().children(button).children(decline(s, request, &route, busy, k)).child(spacer()).child(pager_hint(!q.options.is_empty(), !q.options.is_empty(), k)));
     } else if replying {
         c = c.child(reply_box(s, request, &route, busy, k));
     }
     c
 }
 
-pub(crate) fn choice_el(i: usize, c: Choice, busy: bool, route: &Route, k: &Kit) -> El {
+pub(crate) fn choice_el(s: &App, i: usize, c: Choice, busy: bool, route: &Route, k: &Kit) -> El {
     let card_el = option_row(format!("choice-{i}"), false, c.label.clone(), &c.detail, c.recommended, k).child(text((i + 1).to_string()).font(k.text(agenthail_ui::theme::CAPTION)).color(agenthail_ui::theme::ink3()));
     if busy {
         return card_el.opacity(0.5);
     }
     let (request, choices) = c.request;
     if choices == [feed::request::REPLY] {
+        let request = route.asked(s, &request);
         return card_el.on_press(move |s: &mut App| {
             if !s.asks.replying.remove(&request) {
                 s.asks.replying.insert(request.clone());
@@ -599,11 +667,13 @@ fn pager_target(s: &App, route: &Route) -> Option<(Route, OpenRequest, bool)> {
     let (route, request, busy) = match route {
         Route::Session(owner) => {
             let x = session(s, owner).filter(|x| !x.archived)?;
-            (Route::Session(x.id.clone()), open_request(s, x)?.clone(), s.answering.is_some())
+            let request = open_request(s, x)?.clone();
+            let busy = s.answering.is_some() || super::answers::busy(s, &x.id, &request.id);
+            (Route::Session(x.id.clone()), request, busy)
         }
         Route::Decision(d) => {
             let d = s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|x| x.id() == d.id())?.clone();
-            let open: Vec<&OpenRequest> = d.requests.iter().collect();
+            let open = super::answers::open_of(s, &d);
             let request = shown_of(s, &d.session_id, &open)?.clone();
             let busy = crate::over::inbox::held(s, &d, &request.id);
             (Route::Decision(Box::new(d)), request, busy)
@@ -630,40 +700,41 @@ pub(crate) fn pager_key(s: &mut App, ev: &KeyEvent, route: &Route) -> bool {
         return true;
     }
     let questions = request.questions.clone().unwrap_or_default();
-    let step = s.asks.step.get(&request.id).copied().unwrap_or(0);
-    let mut picks = s.picks.get(&request.id).cloned().unwrap_or_default();
+    let asked = &route.asked(s, &request.id);
+    let step = s.asks.step.get(asked).copied().unwrap_or(0);
+    let mut picks = s.picks.get(asked).cloned().unwrap_or_default();
     if let PagerKey::Pick(n) = key
         && let Some(q) = questions.get(step).filter(|q| n <= q.options.len())
-        && super::secret::forget_words(s, &request.id, step)
+        && super::secret::forget_words(s, asked, step)
     {
         picks.retain(|p| !q.options.iter().any(|o| &o.id == p));
     }
     let paged = feed::request::page(&questions, step, key, &mut picks, !request.uses_pager());
-    s.picks.insert(request.id.clone(), picks);
-    s.asks.step.insert(request.id.clone(), paged.step);
+    s.picks.insert(asked.clone(), picks);
+    s.asks.step.insert(asked.clone(), paged.step);
     if paged.send
-        && let Some(response) = compound_answer(s, &request)
+        && let Some(response) = compound_answer(s, asked, &request)
     {
         route.answer(s, &request.id, response);
     }
     true
 }
 
-pub(crate) fn answer_field(s: &App, r: &OpenRequest) -> Option<String> {
-    let asked = r.questions.as_ref().map_or(0, Vec::len);
-    if asked > 0 && !r.options_only && !r.is_input() {
-        let step = if r.uses_pager() { s.asks.step.get(&r.id).copied().unwrap_or(0).min(asked - 1) } else { 0 };
+pub(crate) fn answer_field(s: &App, asked: &str, r: &OpenRequest) -> Option<String> {
+    let parts = r.questions.as_ref().map_or(0, Vec::len);
+    if parts > 0 && !r.options_only && !r.is_input() {
+        let step = if r.uses_pager() { s.asks.step.get(asked).copied().unwrap_or(0).min(parts - 1) } else { 0 };
         return Some(format!("other-{}|{step}", r.id));
     }
     r.actions.iter().any(|a| a.id == feed::request::REPLY).then(|| format!("other-{}|reply", r.id))
 }
 
-pub(crate) fn focus_answer(s: &mut App, request: &str, field: &str, tx: &mut Tx) {
+pub(crate) fn focus_answer(s: &mut App, asked: &str, field: &str, tx: &mut Tx) {
     put_down_composer(s, tx);
     if field.ends_with("|reply") {
-        s.asks.replying.insert(request.to_string());
+        s.asks.replying.insert(asked.to_string());
     }
-    tx.focus(field.to_string(), true);
+    tx.focus(s.chat().key(field), true);
 }
 
 pub(crate) fn approval(r: &OpenRequest) -> bool {
@@ -678,10 +749,15 @@ pub(crate) fn questions(open: &[&OpenRequest]) -> usize {
     open.iter().filter(|r| question(r)).map(|r| if r.uses_pager() { r.questions.as_ref().map_or(1, |q| q.len().max(1)) } else { 1 }).sum()
 }
 
+/// Whether this pane shows what a chat waits on without the chat, so there's no message box beside it.
+fn on_page(s: &App) -> bool {
+    super::spot::Spot::drawn(s) != super::spot::Spot::Panel
+}
+
 pub(crate) fn waiting_card(s: &App, x: &Session, pick: fn(&OpenRequest) -> bool, roomy: bool, k: &Kit) -> El {
     let open: Vec<&OpenRequest> = open_requests(s, x).into_iter().filter(|r| pick(r)).collect();
     let shown = shown_of(s, &x.id, &open);
-    let busy = s.answering.is_some();
+    let busy = s.answering.is_some() || shown.is_some_and(|r| super::answers::busy(s, &x.id, &r.id));
     if let Some(place) = shown.is_none().then(|| feed::inspect::unreached(x)).flatten() {
         return unreached_card(s, x, place, roomy, k);
     }
@@ -690,13 +766,21 @@ pub(crate) fn waiting_card(s: &App, x: &Session, pick: fn(&OpenRequest) -> bool,
     let question = shown.map(|r| request_heading(r, &x.title())).or_else(|| waiting_reason(x)).or_else(asked).or_else(summary).unwrap_or_else(|| "This chat is waiting for you.".into());
     let offers = shown.is_some();
     let reply = Button::new(if offers { "Something else" } else { "Reply" }).variant(if offers { ButtonVariant::Neutral } else { ButtonVariant::Submit }).icon(&icons::CORNER).build(k).key("waiting-reply");
-    let reply = match shown.filter(|r| !field_only(r)).map(|r| (r.id.clone(), answer_field(s, r))) {
+    let reply = match shown.filter(|r| !field_only(r)).map(|r| super::answers::key(s, &x.id, &r.id)).zip(shown).map(|(asked, r)| (asked.clone(), answer_field(s, &asked, r))) {
         None if shown.is_some() => None,
-        None => Some(reply.on_press(|_: &mut App, tx: &mut Tx| tx.focus("composer", true))),
+        None if on_page(s) => {
+            let id = x.id.clone();
+            Some(reply.on_press(super::chat_pane::act(s.chat().id, move |s, tx| {
+                crate::over::nav::go(s, agenthail_ui::nav::Route::session(id.clone()));
+                super::chat_pane::take_cursor(s);
+                tx.focus(s.chat().key("composer"), true);
+            })))
+        }
+        None => Some(reply.on_press(super::chat_pane::act(s.chat().id, |s, tx| tx.focus(s.chat().key("composer"), true)))),
         Some((_, None)) => None,
-        Some((id, Some(field))) => Some(reply.on_press(move |s: &mut App, tx: &mut Tx| focus_answer(s, &id, &field, tx))),
+        Some((asked, Some(field))) => Some(reply.on_press(super::chat_pane::act(s.chat().id, move |s, tx| focus_answer(s, &asked, &field, tx)))),
     };
-    let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press(crate::over::next_need);
+    let next = (!on_page(s)).then(|| Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press(crate::over::next_need));
     let dismiss = (shown.is_none() && crate::over::inbox::can_dismiss(s, &x.id, None)).then(|| {
         let id = x.id.clone();
         Button::new("Dismiss").variant(ButtonVariant::Neutral).build(k).key("waiting-dismiss").on_press(move |s: &mut App| crate::over::inbox::dismiss_in_session(s, &id, None))
@@ -710,9 +794,16 @@ pub(crate) fn waiting_card(s: &App, x: &Session, pick: fn(&OpenRequest) -> bool,
         .child(text(question).font(k.text(TITLE)).color(theme::ink()).wrap());
     if let Some(request) = shown {
         body = body.child(request_body(s, request, Route::Session(x.id.clone()), busy, None, k));
+        // Beside its chat, the chat says it.
+        if let Some(said) = super::answers::status(s, &x.id, &request.id).filter(|t| on_page(s) && t.starts_with("Not ")) {
+            body = body.child(super::answers::saying(s, &[&x.id], said, true, text(said.to_string()).font(k.text(META)).color(fail()).wrap().key("answer-failed")));
+        }
+        if super::answers::unsure(s, &x.id, &request.id) {
+            body = body.child(text("Sent, not confirmed yet").font(k.text(META)).color(ink2()).key("answer-not-confirmed"));
+        }
     }
-    body = body.child(row().w_full().flex_wrap().gap(8.0).pt(4.0).items_center().children(reply).children(dismiss).child(next).child(spacer()).child(keys(&["⌘", "J"], k)));
-    card_shell(body, Route::Session(x.id.clone()), "waiting-card".into(), roomy, k)
+    body = body.child(row().w_full().flex_wrap().gap(8.0).pt(4.0).items_center().children(reply).children(dismiss).children(next.map(|next| [next, spacer(), keys(&["⌘", "J"], k)]).into_iter().flatten()));
+    card_shell(s, body, Route::Session(x.id.clone()), s.chat().key("waiting-card"), roomy, k)
 }
 
 fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, roomy: bool, k: &Kit) -> El {
@@ -743,15 +834,15 @@ fn unreached_card(s: &App, x: &Session, place: feed::inspect::Unreached, roomy: 
         let variant = if place == feed::inspect::Unreached::Restart { ButtonVariant::Neutral } else { ButtonVariant::Submit };
         actions = actions.child(Button::new("Open in terminal").variant(variant).icon(&icons::TERMINAL).build(k).key("waiting-terminal").on_press(move |s: &mut App| super::session_menu::run(s, &id, feed::menu::Act::Terminal)));
     }
-    let next = Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press(crate::over::next_need);
+    let next = (!on_page(s)).then(|| Button::new("Next waiting").variant(ButtonVariant::Ghost).icon(&icons::ARROW_RIGHT).build(k).key("waiting-next").on_press(crate::over::next_need));
     let dismiss = crate::over::inbox::can_dismiss(s, &x.id, None).then(|| {
         let id = x.id.clone();
         Button::new("Dismiss").variant(ButtonVariant::Neutral).build(k).key("waiting-dismiss").on_press(move |s: &mut App| crate::over::inbox::dismiss_in_session(s, &id, None))
     });
-    card_shell(body.child(actions.children(dismiss).child(next)), Route::Session(x.id.clone()), "waiting-card".into(), roomy, k)
+    card_shell(s, body.child(actions.children(dismiss).children(next)), Route::Session(x.id.clone()), s.chat().key("waiting-card"), roomy, k)
 }
 
-pub(crate) fn card_shell(body: El, route: Route, key: String, roomy: bool, k: &Kit) -> El {
+pub(crate) fn card_shell(s: &App, body: El, route: Route, key: String, roomy: bool, k: &Kit) -> El {
     let shell = row()
         .w_full()
         .gap(14.0)
@@ -759,7 +850,7 @@ pub(crate) fn card_shell(body: El, route: Route, key: String, roomy: bool, k: &K
         .px(if roomy { 18.0 } else { 12.0 })
         .py(if roomy { 16.0 } else { 12.0 })
         .transition(Transition::scale(0.97))
-        .on_press(put_down_composer)
+        .on_press(super::chat_pane::act(s.chat().id, put_down_composer))
         .key(key)
         .focusable(true)
         .on_key(move |s: &mut App, ev: &KeyEvent, _: &mut Tx| pager_key(s, ev, &route));

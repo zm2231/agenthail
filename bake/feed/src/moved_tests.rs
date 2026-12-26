@@ -58,6 +58,8 @@ fn kept() -> Value {
             {"url": "agenthail://", "title": "Home"},
             {"url": "agenthail://session/s1", "title": "Same name"},
             {"url": "agenthail://session/h-b%3A%3As1", "title": "Same name"},
+            {"url": "agenthail://changes/s1", "title": "Its changes"},
+            {"url": "agenthail://view/h-b%3A%3As1/sales", "title": "Sales"},
             {"url": "agenthail://project/%2Fwork/decisions", "title": "Work"},
             {"url": "agenthail://project/repo%3Agithub.com%2Fx%2Fy/page/local/disk/page", "title": "Disk"},
             {"url": "agenthail://work/h-b%3A%3A%2Fmy%20lab/W1", "title": "Item"},
@@ -103,6 +105,8 @@ fn everything_kept_follows_its_chat_to_the_other_computer() {
         "agenthail://",
         "agenthail://session/h-a%3A%3As1",
         "agenthail://session/s1",
+        "agenthail://changes/h-a%3A%3As1",
+        "agenthail://view/s1/sales",
         "agenthail://project/h-a%3A%3A%2Fwork/decisions",
         "agenthail://project/repo%3Agithub.com%2Fx%2Fy/page/h-a/disk/page",
         "agenthail://work/%2Fmy%20lab/W1",
@@ -137,4 +141,24 @@ fn a_draft_is_never_lost_when_two_ids_become_one() {
     let moved = OUT.layout(json!({"drafts": {"s1": "one", "h-a::s1": "two"}}));
     let text = moved["drafts"]["h-a::s1"].as_str().unwrap();
     assert!(text.contains("one") && text.contains("two"), "{text}");
+}
+
+#[test]
+fn a_new_chat_draft_keeps_its_computer_and_stops_trusting_a_receipt_the_other_computer_holds() {
+    let draft = |host: &str, existing: &str| json!({"newChat": {"launch": {"host": host, "message": "Fix it"}, "filled": {"launch": {"host": host}, "folder": "/w"}, "place": {"host": host}, "existing": existing, "attempt": {"key": "k1", "receipt": true}}});
+    let moved = OUT.layout(draft("", "s1"));
+    assert_eq!((&moved["newChat"]["launch"]["host"], &moved["newChat"]["filled"]["launch"]["host"], &moved["newChat"]["place"]["host"]), (&json!("h-a"), &json!("h-a"), &json!("h-a")));
+    assert_eq!((&moved["newChat"]["existing"], &moved["newChat"]["attempt"]["receipt"], &moved["newChat"]["launch"]["message"]), (&json!("h-a::s1"), &json!(false), &json!("Fix it")));
+    assert_eq!(OUT.layout(draft("h-b", ""))["newChat"]["launch"]["host"], "");
+    assert_eq!(OUT.layout(json!({"newChat": null})), json!({"newChat": null}));
+}
+
+#[test]
+fn a_chats_pages_follow_it_to_the_other_computer() {
+    for page in ["session", "changes", "overview", "decisions"] {
+        let mut want = json!({"navTabs": {"active": 0, "tabs": [{"url": format!("agenthail://{page}/s1"), "title": "It"}]}});
+        let moved = OUT.layout(want.clone());
+        want["navTabs"]["tabs"][0]["url"] = json!(format!("agenthail://{page}/h-a%3A%3As1"));
+        assert_eq!(moved["navTabs"]["tabs"], want["navTabs"]["tabs"], "{page}");
+    }
 }

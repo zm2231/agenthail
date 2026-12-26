@@ -122,24 +122,30 @@ fn before(s: &App) -> Option<&Before> {
 pub fn nav(s: &App) -> &Nav {
     match before(s).filter(|_| peeking(s)) {
         Some(b) => &b.nav,
-        None => &s.nav,
+        None => &s.chat().nav,
     }
 }
 
 pub fn draft(s: &App) -> &TextEdit {
     match before(s).filter(|_| peeking(s)) {
         Some(b) => &b.draft,
-        None => &s.composer,
+        None => &s.chat().composer,
     }
 }
 
 pub fn measured(s: &App, e: El, f: impl Fn(&mut App, [f32; 4]) + 'static) -> El {
-    if peeking(s) { e } else { e.on_layout(f) }
+    if peeking(s) {
+        return e;
+    }
+    let pane = s.chat().id;
+    e.chain_on_layout_tx(move |s: &mut App, r, _| {
+        crate::ui::chat_pane::within(s, pane, |s| f(s, r));
+    })
 }
 
 fn peek<T>(s: &App, f: impl FnOnce() -> T) -> T {
     s.ov.swipe.peeking.set(true);
-    let out = f();
+    let out = super::keep::under(f);
     s.ov.swipe.peeking.set(false);
     out
 }
@@ -159,11 +165,11 @@ pub fn under(s: &App) -> Vec<El> {
 }
 
 fn page_before(s: &mut App) -> Option<Before> {
-    let mut nav = s.nav.clone();
+    let mut nav = s.chat().nav.clone();
     step(&mut nav, &crate::over::nav::facts(s), Event::Back);
     let route = nav.route()?.clone();
-    let target = route.composer_target(&crate::over::nav::facts(s)).map(|id| feed::composer::current(&s.rekeyed, &id).to_string());
-    let text = target.map(|id| crate::shown_text(s, &id)).unwrap_or_default();
+    let target = crate::over::nav::facts(s).composer(&route).map(|id| feed::composer::current(&s.rekeyed, &id).to_string());
+    let text = target.map(|id| crate::unsent_text(s, &id)).unwrap_or_default();
     let mut draft = crate::ui::paste::edit(&text);
     draft.focused = false;
     Some(Before { nav, draft, drawn: RefCell::new(None) })
@@ -244,7 +250,8 @@ fn dragged(s: &mut App, d: &mut Drag, by: f32, speed: f32, still: bool, tx: &mut
             let at = Instant::now() + LANDS_IN;
             sl.lands = Some((at, commit));
             sl.release(commit, speed);
-            wake::by(at);
+            // Asked for here, as `live_only` keeps the app from being polled, and the page may have no way left to move.
+            s.wake.until(tx, at);
             tx.live_only();
         }
     }
@@ -288,7 +295,7 @@ pub fn settle(s: &mut App) -> bool {
     }
     match sl.lands {
         Some((at, commit)) if wake::due(at) => {
-            finish(s, commit);
+            crate::ui::window::asked(s, |s| finish(s, commit));
             true
         }
         _ => false,

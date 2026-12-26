@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
-use agenthail_ui::nav::Route;
 
 use crate::App;
 
@@ -22,6 +21,11 @@ impl OnScreen {
         OnScreen { all: false, projects: projects.iter().map(|p| p.to_string()).collect() }
     }
 
+    #[cfg(test)]
+    pub fn every(&self) -> bool {
+        self.all
+    }
+
     fn has(&self, id: &str, key: &str) -> bool {
         self.all || self.projects.contains(id) || self.projects.contains(key)
     }
@@ -29,17 +33,12 @@ impl OnScreen {
 
 pub fn on_screen(s: &App) -> OnScreen {
     let mut screen = OnScreen::default();
-    match s.route() {
-        Some(Route::Home) => screen.all = true,
-        Some(Route::Project { key, .. }) => {
-            screen.projects.insert(key.clone());
-        }
-        Some(Route::Work { key }) => {
-            screen.projects.insert(key.ledger.clone());
-        }
-        _ => {}
+    for at in crate::shell::splits::drawn(&s.chats).filter_map(|p| p.nav.route()) {
+        let kind = crate::kinds::of(at);
+        screen.all |= kind.shows_every_project();
+        screen.projects.extend(kind.ledger(s, at));
     }
-    for id in crate::ui::window::shown_sessions(s) {
+    for id in crate::ui::window::drawn_sessions(s) {
         if let Some(project) = crate::session(s, &id).map(|x| x.project_key()).filter(|p| !p.is_empty()) {
             screen.projects.insert(project);
         }

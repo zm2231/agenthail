@@ -51,7 +51,7 @@ fn due(m: &Missing, clock: f64) -> bool {
 }
 
 pub fn watch(s: &mut App) -> bool {
-    let shown = super::window::shown_sessions(s);
+    let shown = super::follow::ids(s, super::follow::ANY);
     let before = s.missing.len();
     s.missing.retain(|id, _| shown.contains(id));
     s.last_rows.retain(|id, _| shown.contains(id));
@@ -236,7 +236,7 @@ fn failed_view(message: &str, k: &Kit) -> El {
         .gap(12.0)
         .px(agenthail_ui::form::gutter(24.0))
         .child(text(message.to_string()).font(k.text(BODY_STRONG)).color(ink2()).wrap())
-        .child(Button::new("Go to Home").variant(ButtonVariant::Ghost).build(k).key("gone-now").on_press(|s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Home)))
+        .child(Button::new("Go to Home").variant(ButtonVariant::Ghost).build(k).key("gone-now").on_press(|s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::home())))
         .child(el().h(80.0))
 }
 
@@ -261,7 +261,7 @@ pub fn list(s: &App, id: &str) -> Option<String> {
     if !g.exchanges.is_empty() {
         return Some("gone-exchanges".into());
     }
-    s.panes.get(id).is_some_and(|p| !p.blocks.is_empty()).then(|| format!("transcript-{id}"))
+    s.panes.get(id).is_some_and(|p| !p.blocks.is_empty()).then(|| transcript::list(s, id))
 }
 
 pub fn screen(s: &App, id: &str, k: &Kit) -> El {
@@ -280,6 +280,11 @@ pub fn screen(s: &App, id: &str, k: &Kit) -> El {
             }
         }
     }
+}
+
+#[cfg(test)]
+pub fn looked_for_test(id: &str, look: Look) -> Missing {
+    Missing { id: id.into(), look, asked: f64::INFINITY, asking: Some(0), fixing: None, fresh: true, stale: false, error: None }
 }
 
 #[cfg(test)]
@@ -356,7 +361,7 @@ pub mod tests {
         looked(&mut s, "s1", 5, Err(Lost::Moved("hb::s1".into())));
         assert_eq!(s.selected(), Some("hb::s1"), "the open screen follows the chat to its new id");
         assert!(!s.missing.contains_key("s1"), "no note says the old id is gone");
-        assert_eq!(s.nav.tabs().iter().map(|t| t.route().cloned()).collect::<Vec<_>>(), [Some(agenthail_ui::nav::Route::session("hb::s1"))]);
+        assert_eq!(s.chat().nav.tabs().iter().map(|t| t.route().cloned()).collect::<Vec<_>>(), [Some(agenthail_ui::nav::Route::session("hb::s1"))]);
         let mut back = missing(Look::Pending, 0.0);
         back.id = "hb::s1".into();
         back.asking = Some(6);
@@ -364,7 +369,7 @@ pub mod tests {
         looked(&mut s, "hb::s1", 6, Err(Lost::Moved("s1".into())));
         assert_eq!(s.selected(), Some("s1"), "moved back, the screen follows it home");
         assert_eq!((feed::composer::current(&s.rekeyed, "s1"), feed::composer::current(&s.rekeyed, "hb::s1")), ("s1", "s1"), "no cycle: {:?}", s.rekeyed);
-        assert_eq!(s.nav.tabs().iter().map(|t| t.route().cloned()).collect::<Vec<_>>(), [Some(agenthail_ui::nav::Route::session("s1"))]);
+        assert_eq!(s.chat().nav.tabs().iter().map(|t| t.route().cloned()).collect::<Vec<_>>(), [Some(agenthail_ui::nav::Route::session("s1"))]);
     }
 
     #[test]

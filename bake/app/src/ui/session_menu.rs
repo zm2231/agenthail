@@ -41,6 +41,8 @@ pub struct Confirm {
 pub struct Menus {
     pub open: Option<Open>,
     pub chip: Option<(String, &'static str)>,
+    /// Where the menu that's open was pressed: this one, or a role's, a queued input's or a decision's.
+    pub at: super::spot::Spot,
     pub confirm: Option<Confirm>,
     pub renaming: Option<String>,
     pub rename_text: TextEdit,
@@ -71,7 +73,7 @@ impl Menus {
         let (tx, rx) = channel();
         Menus {
             open: None,
-            chip: None,
+            chip: None, at: super::spot::Spot::Panel,
             confirm: None,
             renaming: None,
             rename_text: TextEdit::new(""),
@@ -182,7 +184,7 @@ pub fn load(s: &mut App, id: &str) {
 }
 
 pub(crate) fn changed(s: &mut App, id: &str) {
-    if s.hosts.client().is_none() || !super::window::shown_sessions(s).iter().any(|x| x == id) {
+    if s.hosts.client().is_none() || !super::follow::has(s, id, super::follow::FACTS) {
         return;
     }
     s.menus.refreshed.insert(id.to_string(), Instant::now());
@@ -241,6 +243,28 @@ fn fetch_models(s: &mut App, id: &str) {
     spawn(s, Duration::ZERO, move |c| Some(Done::Models(id.clone(), seq, c.session_models(&surface, &id).map_err(|e| e.to_string()))));
 }
 
+/// Another page is coming in this pane, of the same chat or another: the menus opened on the one that was go with it.
+pub fn left_page(s: &mut App) {
+    s.chat_mut().holder_menu = None;
+    if s.menus.at == super::spot::Spot::here(s) {
+        close_at(s);
+    }
+}
+
+/// Closes the menus that were opened on a page. Whether any were.
+fn close_at(s: &mut App) -> bool {
+    s.menus.at = super::spot::Spot::Panel;
+    let open = s.menus.chip.take().is_some() | super::role::menu_open(s) | super::native_queue::menu_open(s) | s.ov.inbox.menu.take().is_some();
+    super::role::close_menu(s);
+    super::native_queue::close_menu(s);
+    open
+}
+
+#[cfg(test)]
+pub fn refreshed_a_while_ago(s: &mut App, id: &str) {
+    s.menus.refreshed.insert(id.to_string(), Instant::now().checked_sub(RETRY).unwrap());
+}
+
 fn failed_now(s: &mut App, id: &str) {
     if super::window::shown_sessions(s).iter().any(|x| x == id) {
         s.menus.refreshed.insert(id.to_string(), Instant::now());
@@ -251,7 +275,7 @@ fn refresh_shown(s: &mut App) {
     if s.hosts.client().is_none() {
         return;
     }
-    let shown = super::window::shown_sessions(s);
+    let shown = super::follow::ids(s, super::follow::FACTS);
     s.menus.refreshed.retain(|id, _| shown.contains(id));
     for id in shown {
         refresh_one(s, &id);
@@ -412,7 +436,7 @@ fn start_rename(s: &mut App, id: &str) {
     s.menus.renaming = Some(id.to_string());
     s.menus.rename_text = TextEdit::new(current.as_str());
     s.menus.rename_text.focused = true;
-    s.composer.focused = false;
+    s.chat_mut().composer.focused = false;
     s.menus.rename_error = None;
     s.menus.rename_saving = false;
 }
@@ -499,14 +523,11 @@ fn stamp() -> String {
 fn leave_archived(s: &mut App, id: &str) {
     let Some(order) = s.menus.leaving.remove(id) else { return };
     let now = feed::composer::current(&s.rekeyed, id).to_string();
-    if s.selected().is_none() || s.selected() != Some(now.as_str()) {
-        return;
-    }
     let order: Vec<String> = order.iter().map(|x| feed::composer::current(&s.rekeyed, x).to_string()).collect();
-    match feed::gone::next_after(&order, &now, |x| session(s, x).is_some_and(|x| !x.archived)) {
-        Some(next) => crate::over::nav::go(s, agenthail_ui::nav::Route::session(&next)),
-        None => crate::over::nav::go(s, agenthail_ui::nav::Route::Home),
-    }
+    let shown = super::window::shown_sessions(s);
+    let next = feed::gone::next_after(&order, &now, |x| !shown.iter().any(|id| id == x) && session(s, x).is_some_and(|x| !x.archived));
+    let to = next.map_or(agenthail_ui::nav::Route::home(), agenthail_ui::nav::Route::session);
+    super::chat_pane::each_showing(s, &now, |s| crate::over::nav::go_here(s, to.clone()));
 }
 
 pub(super) fn land(s: &mut App, id: &str, patch: Patch) {
@@ -615,7 +636,7 @@ fn settled(s: &mut App, done: Done) -> bool {
                     land(s, &id, Patch::Alias((!alias.is_empty()).then_some(alias)));
                     if current {
                         close_rename(s);
-                        s.composer.focused = true;
+                        s.chat_mut().composer.focused = true;
                     }
                 }
                 Err(error) if current => {
@@ -694,6 +715,11 @@ pub fn drain(s: &mut App) -> bool {
     if let Some(at) = s.ov.live.next_expiry() {
         agenthail_ui::wake::by(at);
     }
+    super::chat_pane::each(s, |s| changed |= super::holders::let_go(s));
+    // A page's menu goes with the page.
+    if s.menus.at != super::spot::Spot::Panel && s.menus.at.chat(s).is_none() {
+        changed |= close_at(s);
+    }
     if let Some((id, key)) = s.menus.chip.clone()
         && !chips_for(s, &id).iter().any(|c| c.key == key && c.changeable)
     {
@@ -702,4 +728,10 @@ pub fn drain(s: &mut App) -> bool {
     }
     refresh_shown(s);
     changed
+}
+
+#[cfg(test)]
+pub fn archived_for_test(s: &mut App, id: &str, order: &[&str]) {
+    s.menus.leaving.insert(id.to_string(), order.iter().map(|x| x.to_string()).collect());
+    leave_archived(s, id);
 }

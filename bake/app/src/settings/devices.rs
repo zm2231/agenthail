@@ -490,11 +490,6 @@ fn devices(s: &Prefs, k: &Kit) -> El {
     section("Paired devices", rows, None, k)
 }
 
-fn own(s: &Prefs, k: &Kit) -> Option<El> {
-    let d = s.dev.own.as_ref()?;
-    Some(section("Paired devices", vec![line(d.title(), Some(d.detail(OffsetDateTime::now_utc())), el(), k).key("settings-own-device")], None, k))
-}
-
 fn confirm(s: &Prefs, layer: &mut Vec<El>, k: &Kit) {
     let Some(d) = &s.dev.revoking else { return };
     let close = |s: &mut Prefs| s.dev.revoking = None;
@@ -548,11 +543,11 @@ fn hosts(s: &Prefs, k: &Kit) -> Option<El> {
     }
     let mut rows = Vec::new();
     if let Some(h) = &daemon.host {
-        rows.push(parts::fact(if agenthail_ui::form::touch() { "Connected computer" } else { "This computer" }, h.name.clone(), k));
+        rows.push(parts::fact("This computer", h.name.clone(), k));
     }
     let paired = daemon.hosts.as_deref().unwrap_or_default();
     if paired.is_empty() {
-        rows.push(parts::words(dev::no_hosts(agenthail_ui::form::touch()), k));
+        rows.push(parts::words(dev::no_hosts(false), k));
     }
     rows.extend(paired.iter().map(|h| host_row(s, h, k)));
     Some(section("Computers", rows, None, k))
@@ -560,9 +555,6 @@ fn hosts(s: &Prefs, k: &Kit) -> Option<El> {
 
 pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
     let mut out = parts::page();
-    if super::view_only(s) {
-        return out.child(parts::elsewhere("Phone access, pairing codes and paired devices are", k)).children(own(s, k)).children(hosts(s, k));
-    }
     if let Some(f) = s.notes.get(&Section::Devices) {
         out = out.child(parts::failure(s, f, k));
     }
@@ -584,7 +576,7 @@ pub fn page(s: &Prefs, layer: &mut Vec<El>, k: &Kit) -> El {
         }
     }
     out = out.child(pair(s, remote.is_some_and(|r| r.enabled), k)).child(devices(s, k));
-    if let Some(h) = hosts(s, k) {
+    if let Some(h) = hosts(s, k).filter(|_| !agenthail_ui::form::touch()) {
         out = out.child(h);
     }
     confirm(s, layer, k);

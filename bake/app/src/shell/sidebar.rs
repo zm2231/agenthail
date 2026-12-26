@@ -71,58 +71,56 @@ fn label(words: &str, on: bool, k: &Kit) -> El {
     text(words.to_string()).font(k.text(BODY)).color(ink_for(on)).truncate().grow(1.0).shrink().min_w(0.0).a11y_hidden()
 }
 
+fn hint_if_it_fits(words: &str, said: &str, on: bool, mark: Option<El>, k: &Kit) -> El {
+    let h = k.text(BODY).line_px();
+    let room = rune::text::advance(words, k.text(BODY)).ceil() + mark.as_ref().map_or(0.0, |_| k.text_size(GLYPH + space::S8));
+    let named = row().h(h).flex_basis(room).min_w(room).grow(1.0).gap(k.text_size(space::S8)).items_center().child(label(words, on, k)).children(mark);
+    row().key("name-and-hint").grow(1.0).shrink().min_w(0.0).h(h).gap(k.text_size(space::S8)).flex_wrap().clip_soft(0.0).a11y_clip().child(named).child(row().h(h).items_center().child(hint(said, k)))
+}
+
 fn icon_button(key: impl Into<String>, glyph: &'static Icon, name: &str, k: &Kit) -> El {
     let side = form::target(k.text_size(BUTTON));
     row().key(key.into()).size(side, side).center().radius(theme::radius::PILL).hover(theme::hover()).label(name.to_string()).child(icon(glyph, k.text_size(GLYPH)).color(theme::ink2()))
 }
 
 struct Head {
-    id: &'static str,
-    words: &'static str,
+    id: String,
+    words: String,
     glyph: &'static Icon,
     hint: Option<String>,
     working: bool,
     on: bool,
-    pick: fn(&mut App, &mut Tx),
     route: Option<Route>,
 }
 
 fn head_part<'a>(h: Head, k: &'a Kit) -> Part<'a> {
-    Part::row(h.id, (h.words, h.hint.clone(), h.working, h.on), move || {
-        let mut r = line(h.id, HEAD_H, CHILD, h.on, k).gap(k.text_size(space::S8)).label(h.words).child(leading(h.glyph, h.on, k)).child(label(h.words, h.on, k));
-        if h.working {
-            r = r.child(marks::glyph(Mark::Working, k));
-        }
-        if let Some(words) = &h.hint {
-            r = r.child(hint(words, k));
-        }
-        let pick = h.pick;
-        let r = r.on_press(move |s: &mut App, tx: &mut Tx| pick(s, tx));
+    Part::row(h.id.clone(), (h.words.clone(), h.hint.clone(), h.working, h.on), move || {
+        let r = line(h.id.clone(), HEAD_H, CHILD, h.on, k).gap(k.text_size(space::S8)).label(h.words.clone()).child(leading(h.glyph, h.on, k));
+        let mark = h.working.then(|| marks::glyph(Mark::Working, k));
+        let r = match &h.hint {
+            Some(words) if form::touch() => r.child(hint_if_it_fits(&h.words, words, h.on, mark, k)),
+            words => r.child(label(&h.words, h.on, k)).children(mark).children(words.as_ref().map(|words| hint(words, k))),
+        };
         match h.route.clone() {
-            Some(route) => opens_tabs(r, route),
-            None => r,
+            Some(route) => {
+                let to = route.clone();
+                opens_tabs(r.on_press(move |s: &mut App| crate::over::nav::go(s, to.clone())), route)
+            }
+            None => r.on_press(go::jump),
         }
     })
 }
 
-fn home_keys() -> Option<String> {
-    if form::touch() {
-        return None;
-    }
-    crate::ui::bindings::read(|sc| sc.command_on(feed::shortcuts::NOW)).is_none().then(|| "⌘⇧N".to_string())
-}
-
 fn heads<'a>(s: &'a App, k: &'a Kit) -> Vec<Part<'a>> {
-    let working = s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None));
-    let mut out = vec![
-        head_part(Head { id: "jump", words: "Jump to", glyph: &icons::MAGNIFYING_GLASS, hint: (!form::touch()).then(|| "⌘K".into()), working: false, on: false, pick: go::jump, route: None }, k),
-        head_part(Head { id: "home", words: "Home", glyph: &agenthail_ui::icons::HOME, hint: home_keys(), working: false, on: s.route() == Some(&Route::Home), pick: go::home, route: Some(Route::Home) }, k),
-        head_part(Head { id: "chats", words: "Chats", glyph: &agenthail_ui::icons::MESSAGE, hint: if working > 0 { Some(format!("{working} working")) } else { (!form::touch()).then(|| "⇧⌘S".into()) }, working: working > 0, on: matches!(s.route(), Some(Route::Sessions { .. })), pick: go::chats, route: Some(crate::over::sessions::route()) }, k),
-        head_part(Head { id: "apps", words: "Apps", glyph: &icons::EXTENSIONS, hint: None, working: false, on: s.route() == Some(&Route::Apps), pick: go::apps, route: Some(Route::Apps) }, k),
-    ];
+    let jump = Head { id: "jump".into(), words: "Jump to".into(), glyph: &icons::MAGNIFYING_GLASS, hint: crate::kinds::hint("goToSession"), working: false, on: false, route: None };
+    let pages = crate::kinds::listed(s).into_iter().map(|row| {
+        let id = std::iter::once(row.at.kind()).chain(row.at.parts().iter().map(String::as_str)).collect::<Vec<_>>().join("-");
+        Head { id, words: row.words, glyph: row.icon, hint: row.hint, working: row.working, on: s.route() == Some(&row.at), route: Some(row.at) }
+    });
+    let mut out: Vec<Part> = std::iter::once(jump).chain(pages).map(|h| head_part(h, k)).collect();
     for entry in crate::over::extensions::pinned(s) {
         let id = format!("pin-{}", entry.id());
-        let on = s.route().and_then(Route::page).is_some_and(|slot| crate::over::nav::entry_of(slot) == entry.id());
+        let on = s.route().and_then(|at| at.page()).is_some_and(|slot| crate::over::nav::entry_of(&slot) == entry.id());
         out.push(Part::row(id.clone(), (format!("{entry:?}"), on), move || {
             let mut r = line(id.clone(), HEAD_H, CHILD, on, k).gap(k.text_size(space::S8)).label(entry.label.clone()).child(leading(crate::over::extensions::entry_icon(&entry), on, k)).child(label(&entry.label, on, k));
             if let Some(b) = entry.badge.clone() {
@@ -185,7 +183,11 @@ fn group_trailing(g: &Group, k: &Kit) -> El {
         hint(&g.age, k)
     };
     if form::touch() {
-        return row().key("trailing").items_center().justify_end().child(shown);
+        let more = g.key.clone().map(|key| {
+            let trigger = format!("group-menu-{key}");
+            placed(icon_button("project-more", &agenthail_ui::icons::MORE, &format!("Actions for {}", g.name), k), trigger.clone()).on_press(move |s: &mut App| go::project_menu(s, &key, below(&trigger)))
+        });
+        return row().key("trailing").pl(space::S8).shrink_by(0.0).items_center().justify_end().child(shown).children(more);
     }
     let mut slot = row().key("trailing").h(k.text_size(BUTTON)).items_center().justify_end().child(shown.group_opacity(if g.selected { 0.0 } else { 1.0 }, 0.0));
     if let Some(key) = g.key.clone() {
@@ -274,15 +276,20 @@ pub fn chat_row(c: &ChatRow, base: f32, k: &Kit) -> El {
             col().key("lines").grow(1.0).shrink().min_w(0.0).child(first).children(second)
         }
     };
-    let trigger = format!("chat-menu-{}", c.id);
+    let trigger = format!("chat-menu-{base}-{}", c.id);
     let (menu_id, open_id, right_id) = (c.id.clone(), c.id.clone(), c.id.clone());
-    let menu = placed(icon_button("chat-more", &agenthail_ui::icons::MORE, "Chat actions", k), trigger.clone()).absolute(0.0, 0.0).group_opacity(0.0, 1.0).on_press(move |s: &mut App| {
+    let actions = if form::touch() { format!("Actions for {}", c.title) } else { "Chat actions".into() };
+    let menu = placed(icon_button("chat-more", &agenthail_ui::icons::MORE, &actions, k), trigger.clone()).on_press(move |s: &mut App| {
         if let Some(at) = below(&trigger) {
             go::chat_menu(s, &menu_id, at);
         }
     });
     let slot = row().key("kind-slot").size(k.text_size(BUTTON), k.text_size(BUTTON)).center();
-    let kind = if c.menu && !form::touch() { slot.child(marks::kind(&c.surface, k).group_opacity(1.0, 0.0)).child(menu) } else { slot.child(marks::kind(&c.surface, k)) };
+    let kind = match (c.menu, form::touch()) {
+        (true, true) => menu.mr(-space::S8),
+        (true, false) => slot.child(marks::kind(&c.surface, k).group_opacity(1.0, 0.0)).child(menu.absolute(0.0, 0.0).group_opacity(0.0, 1.0)),
+        (false, _) => slot.child(marks::kind(&c.surface, k)),
+    };
     let label = if c.lead { format!("{}, lead", c.title) } else { c.title.clone() };
     let mut r = line(rows::chat_key(&c.id), height, indent, c.selected, k).gap(k.text_size(TEXT_GAP)).label(label).help(c.gist.clone()).child(glyph).child(lines);
     if let Some(words) = state_words(c) {
@@ -350,6 +357,9 @@ fn group_part<'a>(g: Group, k: &'a Kit) -> Part<'a> {
 }
 
 pub fn sidebar(s: &App, current_project: Option<&str>, selected: Option<&str>, k: &Kit) -> El {
+    if super::splits::aside(s) {
+        return col();
+    }
     sidebar_part(s, current_project, selected, k).el()
 }
 

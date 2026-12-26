@@ -15,6 +15,7 @@ const FLEXIBLE_SIZE: usize = 1 << 1 | 1 << 4;
 thread_local! {
     static WATCHING: Cell<bool> = const { Cell::new(false) };
     static WATCHING_SETTINGS: Cell<bool> = const { Cell::new(false) };
+    static WATCHING_CALL: Cell<bool> = const { Cell::new(false) };
     static FOUND: RefCell<Vec<(*const AnyObject, Vec<DisplayFeature>)>> = const { RefCell::new(Vec::new()) };
 }
 
@@ -23,7 +24,11 @@ pub fn watch() {
 }
 
 pub fn watch_settings() {
-    add(&WATCHING_SETTINGS, super::over::view);
+    add(&WATCHING_SETTINGS, super::over::settings_view);
+}
+
+pub fn watch_call() {
+    add(&WATCHING_CALL, super::over::call_view);
 }
 
 fn add(watching: &'static LocalKey<Cell<bool>>, page: fn() -> Option<Retained<AnyObject>>) {

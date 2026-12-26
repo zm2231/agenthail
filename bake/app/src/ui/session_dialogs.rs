@@ -84,7 +84,7 @@ fn session_menu(s: &App, open: &Open, layer: &mut Vec<El>, k: &Kit) {
         groups[0].push(lead);
     }
     if agenthail_ui::form::touch() {
-        groups.iter_mut().for_each(|g| g.retain(|e| !matches!(e.act, Act::Window | Act::Call)));
+        groups.iter_mut().for_each(|g| g.retain(|e| e.act != Act::Window));
     }
     for (i, group) in groups.into_iter().enumerate() {
         if i > 0 {
@@ -104,16 +104,19 @@ fn session_menu(s: &App, open: &Open, layer: &mut Vec<El>, k: &Kit) {
             m = m.item(parent);
         }
     }
-    if agenthail_ui::form::one_page() {
+    if agenthail_ui::form::touch() {
         let folded = crate::transcript::focused();
-        m = m.separator().item(MenuItem::new("Show work").checked(!folded).on_select(move |s: &mut App| crate::transcript::set_focus(s, !folded)));
+        m = m
+            .separator()
+            .item(MenuItem::new("Focus").checked(folded).on_select(|s: &mut App| crate::transcript::set_focus(s, true)))
+            .item(MenuItem::new("Show work").checked(!folded).on_select(|s: &mut App| crate::transcript::set_focus(s, false)));
     }
     m.build(k, layer);
 }
 
 fn chip_menu(s: &App, id: &str, key: &'static str, layer: &mut Vec<El>, k: &Kit) {
     let Some(chip) = chips_for(s, id).into_iter().find(|c| c.key == key) else { return };
-    let mut m = Menu::new(format!("chip-{key}")).open(true).min_width(200.0).placement(Placement::BottomStart).on_close(|s: &mut App| s.menus.chip = None).group_label(chip.name);
+    let mut m = Menu::new(s.menus.at.key(&format!("chip-{key}"))).open(true).min_width(200.0).placement(Placement::BottomStart).on_close(|s: &mut App| s.menus.chip = None).group_label(chip.name);
     for choice in &chip.choices {
         let (id, chip_, choice_) = (id.to_string(), chip.clone(), choice.clone());
         m = m.item(MenuItem::new(choice.label.clone()).checked(choice.id == chip.value).on_select(move |s: &mut App| choose(s, &id, &chip_, &choice_)));

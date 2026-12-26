@@ -14,27 +14,27 @@ fn slot() -> SlotId {
 
 #[test]
 fn every_deep_link_reads_as_its_route() {
-    let project = |view| to(Route::Project { key: "agenthail".into(), view });
-    assert_eq!(link("agenthail://"), to(Route::Home));
-    assert_eq!(link("agenthail:///"), to(Route::Home));
-    assert_eq!(link("agenthail://open"), to(Route::Home));
-    assert_eq!(link("AgentHail://OPEN"), to(Route::Home));
+    let project = |view| to(Route::project_view("agenthail", view));
+    assert_eq!(link("agenthail://"), to(Route::home()));
+    assert_eq!(link("agenthail:///"), to(Route::home()));
+    assert_eq!(link("agenthail://open"), to(Route::home()));
+    assert_eq!(link("AgentHail://OPEN"), to(Route::home()));
     assert_eq!(link("agenthail://project/agenthail"), project(ProjectView::Overview));
     assert_eq!(link("agenthail:///project/agenthail/"), project(ProjectView::Overview));
     assert_eq!(link("agenthail://project/agenthail/lead"), Some(Link::Lead("agenthail".into())));
     assert_eq!(link("agenthail://project/agenthail/decisions"), project(ProjectView::Decisions));
     assert_eq!(link("agenthail://project/agenthail/work"), project(ProjectView::Work));
     assert_eq!(link("agenthail://project/agenthail/page/forge/atlas/map"), project(ProjectView::Page(slot())));
-    assert_eq!(link("agenthail://work/repo%3Agithub.com%2Fa%2Fb/W212"), to(Route::Work { key: WorkKey::new("repo:github.com/a/b", "W212") }));
+    assert_eq!(link("agenthail://work/repo%3Agithub.com%2Fa%2Fb/W212"), to(Route::work(WorkKey::new("repo:github.com/a/b", "W212"))));
     assert_eq!(link("agenthail://session/019a-thread"), Some(Link::Session { reference: "019a-thread".into(), panel: None }));
     assert_eq!(link("agenthail://session/@optimizer"), Some(Link::Session { reference: "@optimizer".into(), panel: None }));
     assert_eq!(link("agenthail://session/a%20b"), Some(Link::Session { reference: "a b".into(), panel: None }));
     assert_eq!(link("agenthail://session/019a/decisions"), Some(Link::Session { reference: "019a".into(), panel: Some(Panel::Decisions) }));
-    assert_eq!(link("agenthail://new"), to(Route::NewSession { project: None }));
-    assert_eq!(link("agenthail://new?project=agenthail"), to(Route::NewSession { project: Some("agenthail".into()) }));
-    assert_eq!(link("agenthail://new?project=my%20app"), to(Route::NewSession { project: Some("my app".into()) }));
-    assert_eq!(link("agenthail://apps"), to(Route::Apps));
-    assert_eq!(link("agenthail://page/forge/atlas/map"), to(Route::Page { slot: slot() }));
+    assert_eq!(link("agenthail://new"), to(Route::new_chat(None)));
+    assert_eq!(link("agenthail://new?project=agenthail"), to(Route::new_chat(Some("agenthail".into()))));
+    assert_eq!(link("agenthail://new?project=my%20app"), to(Route::new_chat(Some("my app".into()))));
+    assert_eq!(link("agenthail://apps"), to(Route::apps()));
+    assert_eq!(link("agenthail://page/forge/atlas/map"), to(Route::app_page(slot())));
 }
 
 #[test]
@@ -82,7 +82,7 @@ fn anything_else_is_refused() {
 
 #[test]
 fn test_builds_answer_only_their_own_scheme() {
-    assert_eq!(Link::parse("agenthail-bake://new", "agenthail-bake"), to(Route::NewSession { project: None }));
+    assert_eq!(Link::parse("agenthail-bake://new", "agenthail-bake"), to(Route::new_chat(None)));
     assert_eq!(Link::parse("agenthail://new", "agenthail-bake"), None);
 }
 
@@ -90,19 +90,20 @@ fn test_builds_answer_only_their_own_scheme() {
 fn every_link_reads_back_as_itself() {
     let odd = "a b/c?d#e%f+g:h";
     let routes = [
-        Route::Home,
-        Route::Apps,
-        Route::NewSession { project: None },
-        Route::NewSession { project: Some(odd.into()) },
+        Route::home(),
+        Route::apps(),
+        Route::chats(),
+        Route::new_chat(None),
+        Route::new_chat(Some(odd.into())),
         Route::project(odd),
-        Route::Project { key: odd.into(), view: ProjectView::Decisions },
-        Route::Project { key: odd.into(), view: ProjectView::Work },
-        Route::Project { key: odd.into(), view: ProjectView::Page(SlotId { host: odd.into(), ext: "e".into(), name: "n".into() }) },
-        Route::Work { key: WorkKey::new(odd, "W1") },
-        Route::Page { slot: slot() },
+        Route::project_view(odd, ProjectView::Decisions),
+        Route::project_view(odd, ProjectView::Work),
+        Route::project_view(odd, ProjectView::Page(SlotId { host: odd.into(), ext: "e".into(), name: "n".into() })),
+        Route::work(WorkKey::new(odd, "W1")),
+        Route::app_page(slot()),
     ];
     for route in routes {
-        let url = route.url("agenthail").expect("every route but the sessions list has a link");
+        let url = route.url("agenthail");
         assert_eq!(link(&url), to(route.clone()), "{url}");
         assert_eq!(Link::Route(route).url("agenthail"), url);
     }
@@ -115,7 +116,15 @@ fn every_link_reads_back_as_itself() {
         let url = l.url("agenthail-bake");
         assert_eq!(Link::parse(&url, "agenthail-bake"), Some(l.clone()), "{url}");
     }
-    assert_eq!(Route::session("forge::019a").url("agenthail").as_deref(), Some("agenthail://session/forge%3A%3A019a"));
+    assert_eq!(Route::session("forge::019a").url("agenthail"), "agenthail://session/forge%3A%3A019a");
     assert_eq!(link("agenthail://session/forge%3A%3A019a"), Some(Link::Session { reference: "forge::019a".into(), panel: None }), "a session's own link names it by id");
-    assert_eq!(Route::Sessions { filter: Filter::default(), project: None }.url("agenthail"), None);
+}
+
+#[test]
+fn a_page_the_app_adds_has_a_link_once_its_known() {
+    let at = Route::at("notes", vec!["a b".into(), "2".into()]);
+    let url = at.url("agenthail");
+    assert_eq!(url, "agenthail://notes/a%20b/2");
+    assert_eq!(link(&url), None);
+    assert_eq!(Link::parse_with(&url, "agenthail", |r| r.is("notes")), to(at));
 }

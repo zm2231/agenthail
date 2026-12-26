@@ -85,7 +85,7 @@ pub(super) fn grid(s: &Prefs, view: &View, k: &Kit) -> El {
     let image_fill = if current.starts_with("image:") { swatch_fill(s, &current) } else { el().fill(theme::selected()).center().child(text("Choose…").font(k.text(META)).color(theme::ink2())) };
     tiles.push(tile("Image…", "appearance-bg-image".into(), image_fill, current.starts_with("image:"), super::choose_image, k));
     let mut grid = col().w_full().gap(12.0).px(16.0).py(12.0).key("appearance-backgrounds");
-    let mut it = tiles.into_iter().peekable();
+    let mut it = tiles.into_iter().map(|tile| super::super::standing::faded(s, tile)).peekable();
     let columns = if agenthail_ui::form::compact() { TILE_COLUMNS_COMPACT } else { TILE_COLUMNS };
     while it.peek().is_some() {
         let line: Vec<El> = it.by_ref().take(columns).collect();

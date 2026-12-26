@@ -18,7 +18,8 @@ pub struct Polled {
 
 pub fn poll(s: &mut App, t: f64) -> Polled {
     let mut shown: HashSet<String> = crate::ui::window::shown(s).into_iter().map(|(_, id)| id).collect();
-    shown.extend(crate::ui::window::panels(s).into_iter().map(|(id, _)| id));
+    shown.extend(crate::ui::window::panels(s).into_iter().map(|(_, id, _)| id));
+    shown.extend(crate::ui::window::read_sessions(s, true));
     let ids: Vec<String> = s.panes.keys().cloned().collect();
     let mut out = Polled::default();
     for id in ids {
@@ -65,6 +66,7 @@ fn step(s: &mut App, id: &str, shown: bool, t: f64, now: bool) -> (bool, bool) {
     for message in arrived {
         match message {
             Message::Batch(b) => {
+                s.laid.heard(&s.rekeyed, id, &b.events);
                 viewed |= b.events.iter().any(shows_a_view);
                 pane.asks.extend(ask_ids(b.events.iter().filter_map(|e| match e {
                     Event::Upsert(item) => Some(item),

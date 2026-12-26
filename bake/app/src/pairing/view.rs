@@ -17,7 +17,7 @@ pub fn screen(s: &App, cx: &mut Cx<App>, chrome: &KitTheme) -> Option<El> {
         return None;
     }
     let k = cx.kit();
-    let page = col().key("pairing").w_full().h_full().items_center().justify_center().px(space::S16).child(col().w_full().max_w(COLUMN).gap(space::S16).children(steps(s, &k)));
+    let page = crate::ui::connect::whole_page("pairing", col().w_full().max_w(COLUMN).gap(space::S16).children(steps(s, &k)));
     Some(cx.with_kit(chrome, |cx| crate::over::ui::frame(cx, s, None, Page::new(page), &k)))
 }
 
@@ -162,8 +162,12 @@ pub fn entry(s: &App) -> Option<Entry> {
     }
     let lines = lines(s);
     let away = lines.iter().filter(|l| !l.up).count();
-    let count = if lines.len() == 1 { lines[0].name.clone() } else { format!("{} computers", lines.len()) };
-    let words = if away == 0 { count } else { format!("{count} · {away} not connected") };
+    let words = match (lines.as_slice(), away) {
+        ([only], 0) => only.name.clone(),
+        ([only], _) => s.link.problem.as_ref().map_or_else(|| format!("Can't reach {}", only.name), |problem| crate::ui::connect::phrase(Some(problem))),
+        (all, 0) => format!("{} computers", all.len()),
+        (all, away) => format!("{} computers · {away} not connected", all.len()),
+    };
     Some(Entry { words, all_up: away == 0 })
 }
 

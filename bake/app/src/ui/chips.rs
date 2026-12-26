@@ -7,6 +7,7 @@ use rune_kit::{Kit, ProgressCircle};
 use crate::App;
 use agenthail_ui::icons;
 use crate::ui::session_menu::{chips_for, compact};
+use crate::ui::spot::Spot;
 
 pub fn fact(name: &str, value: El, k: &Kit) -> El {
     row()
@@ -30,15 +31,17 @@ fn chip_row(s: &App, x: &Session, chip: &Chip, k: &Kit) -> El {
     if let Some(note) = &chip.note {
         el = el.description(note.clone());
     }
-    let key = format!("chip-{}-trigger", chip.key);
+    let at = Spot::drawn(s);
+    let key = format!("{}-trigger", at.key(&format!("chip-{}", chip.key)));
     if !chip.changeable || busy {
         return el.key(key).label(format!("{}, {}", chip.name, chip.label()));
     }
     let (id, which) = (x.id.clone(), chip.key);
     pickable(el, key, format!("{}, {}", chip.name, chip.label()), k).on_press(move |s: &mut App| {
         s.menus.open = None;
+        let here = std::mem::replace(&mut s.menus.at, at) == at;
         s.menus.chip = match &s.menus.chip {
-            Some((open, k)) if *open == id && *k == which => None,
+            Some((open, k)) if here && *open == id && *k == which => None,
             _ => Some((id.clone(), which)),
         };
     })

@@ -311,7 +311,7 @@ fn two_apps_with_one_name_say_which_computer_each_is_on() {
     rt.update(|s, _| {
         let id = s.panel.extensions[0].clone();
         crate::over::extensions::toggle_pin(s, id);
-        crate::over::nav::go(s, agenthail_ui::nav::Route::Apps);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::apps());
     });
     for _ in 0..10 {
         rt.frame(DT);

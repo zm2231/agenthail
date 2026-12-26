@@ -7,7 +7,27 @@ fn git(args: &[&str]) -> Option<String> {
     out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+/// Every feature in src/features is part of the app for being there.
+fn features() {
+    let dir = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("src/features");
+    let mut found: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| {
+            let path = e.unwrap().path();
+            let name = path.file_stem()?.to_str()?.to_string();
+            let file = if path.is_dir() { path.join("mod.rs") } else { path };
+            (name != "mod" && !name.starts_with('.') && file.extension().is_some_and(|x| x == "rs") && file.is_file()).then_some((name, file))
+        })
+        .collect();
+    found.sort();
+    let mut out: String = found.iter().map(|(name, file)| format!("#[path = {file:?}]\npub mod {name};\n")).collect();
+    let all: Vec<String> = found.iter().map(|(name, _)| format!("{name}::FEATURE")).collect();
+    out += &format!("static FEATURES: &[Feature] = &[{}];\n", all.join(", "));
+    std::fs::write(std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("features.rs"), out).unwrap();
+}
+
 fn main() {
+    features();
     for name in ["AGENTHAIL_VERSION", "AGENTHAIL_REVISION", "AGENTHAIL_MODIFIED", "AGENTHAIL_RELEASE"] {
         println!("cargo:rerun-if-env-changed={name}");
     }

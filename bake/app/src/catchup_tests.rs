@@ -59,10 +59,10 @@ fn catchup_in_the_lead_composer_sends_one_brief_request_and_no_message() {
     settle(&mut rt);
     let cleared = std::cell::Cell::new(None);
     rt.update(|s, tx| {
-        s.composer = rune::TextEdit::new("/catchup");
+        s.chat_mut().composer = rune::TextEdit::new("/catchup");
         crate::send_to(s, "lead", tx);
-        cleared.set(Some(s.composer.text.clone()));
-        s.composer = rune::TextEdit::new("/catchup");
+        cleared.set(Some(s.chat().composer.text.clone()));
+        s.chat_mut().composer = rune::TextEdit::new("/catchup");
         crate::send_to(s, "lead", tx);
     });
     until(&mut rt, |s| s.ov.inbox.briefs.get("p1").is_some_and(|b| !b.asking && b.asked.is_some()));
@@ -141,7 +141,7 @@ fn a_message_to_an_idle_lead_opens_the_overview_composer_while_it_sends_and_rest
     let resting = height(&rt);
     let texts = |rt: &Runtime<App>| rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("composer-box")).filter_map(|e| e.text).collect::<Vec<_>>();
     rt.update(|s, tx| {
-        s.composer = rune::TextEdit::new("hello");
+        s.chat_mut().composer = rune::TextEdit::new("hello");
         crate::send_to(s, "lead", tx);
     });
     settle(&mut rt);
@@ -171,7 +171,7 @@ fn chat(name: &str, open: &str, typed_to: &str) -> (Runtime<App>, Seen, Dir) {
     settle(&mut rt);
     let to = typed_to.to_string();
     rt.update(|s, tx| {
-        s.composer = rune::TextEdit::new("/catchup");
+        s.chat_mut().composer = rune::TextEdit::new("/catchup");
         crate::send_to(s, &to, tx);
     });
     settle(&mut rt);
@@ -200,7 +200,7 @@ fn catchup_in_a_chat_that_leads_no_project_says_so_and_sends_nothing() {
     let seen = seen.lock().unwrap().clone();
     assert!(seen.iter().all(|(line, body)| !line.contains("/brief") && !body.contains("/catchup")), "nothing is asked or sent: {seen:?}");
     assert!(rt.state.ov.inbox.briefs.get("p1").is_none(), "no catch-up is asked for");
-    assert_eq!(rt.state.composer.text, "/catchup", "the command stays in the composer");
+    assert_eq!(rt.state.chat().composer.text, "/catchup", "the command stays in the composer");
     let said = crate::composer_note(&rt.state, "w1").unwrap_or_default();
     assert!(said.contains("/catchup isn't available"), "the chat says it isn't available: {said:?}");
 }

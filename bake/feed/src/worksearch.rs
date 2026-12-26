@@ -84,6 +84,20 @@ pub fn read(value: &Value) -> Result<Search, String> {
     Ok(Search { items, truncated: value["truncated"].as_bool().unwrap_or(false) })
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum Unread {
+    Gone(String),
+    Failed(String),
+}
+
+impl Unread {
+    pub fn said(&self) -> &str {
+        match self {
+            Unread::Gone(said) | Unread::Failed(said) => said,
+        }
+    }
+}
+
 impl Client {
     pub fn search_work(&self, query: &str) -> Result<Search, String> {
         let path = format!("/api/v1/ledger/search?q={}&limit={LIMIT}", enc(query));
@@ -93,11 +107,15 @@ impl Client {
         }
     }
 
-    pub fn found_work(&self, ledger: &str, id: &str) -> Result<Work, String> {
+    pub fn found_work(&self, ledger: &str, id: &str) -> Result<Work, Unread> {
         let path = format!("/api/v1/ledger?projectKey={}&view=item&id={}", enc(ledger), enc(id));
         match self.timed(TIMEOUT).get_reply(&path) {
-            Ok(value) => crate::reply::parse::<Work>(value["item"]["item"].clone()).map(|w| Work { steps: crate::derive::phase::Steps::from_reply(&value), ..w }).map_err(|e| format!("This work item came back in a form Agenthail can't read: {e}")),
-            Err((code, body)) => Err(failure("this work item", code, &body)),
+            Ok(value) => crate::reply::parse::<Work>(value["item"]["item"].clone()).map(|w| Work { steps: crate::derive::phase::Steps::from_reply(&value), ..w }).map_err(|e| Unread::Failed(format!("This work item came back in a form Agenthail can't read: {e}"))),
+            Err((code, body)) => {
+                let said = failure("this work item", code, &body);
+                let gone = code == 404 && serde_json::from_str::<Value>(&body).is_ok_and(|b| b["error"]["code"] == "not_found");
+                Err(if gone { Unread::Gone(said) } else { Unread::Failed(said) })
+            }
         }
     }
 }
@@ -334,6 +352,8 @@ mod tests {
             (200, r#"{"item":{"item":{"id":"p-1-W9","text":"Old export","state":"done","timeline":[{"at":"2026-09-01T00:00:00Z","actor":"a","kind":"created"}]}}}"#),
             (200, r#"{"item":{"item":{"id":"z-W1","text":"Elsewhere","state":"parked"}}}"#),
             (404, r#"{"error":{"code":"not_found","message":"no work item z-W2"}}"#),
+            (404, r#"{"error":{"code":"unknown_route","message":"no such route"}}"#),
+            (503, r#"{"error":{"code":"busy","message":"the ledger store is busy"}}"#),
         ]));
         let w = world();
         let got = w.place(client.found_work("project:p-1", "p-1-W9").unwrap(), "project:p-1");
@@ -346,7 +366,9 @@ mod tests {
         w.found_names.insert("shared:z".into(), "Zed".into());
         assert_eq!(w.project_name("shared:z"), "Zed", "a project known only from search keeps its name");
         assert_eq!(w.project_name("p-1"), "Atlas", "a project with no sessions or archived keeps its record's name");
-        assert_eq!(client.found_work("shared:z", "z-W2").unwrap_err(), "no work item z-W2");
+        assert_eq!(client.found_work("shared:z", "z-W2").unwrap_err(), Unread::Gone("no work item z-W2".into()));
+        assert!(matches!(client.found_work("shared:z", "z-W2").unwrap_err(), Unread::Failed(_)), "an older Agenthail without the route says nothing about the item");
+        assert_eq!(client.found_work("shared:z", "z-W2").unwrap_err(), Unread::Failed("the ledger store is busy".into()));
     }
 
     #[test]

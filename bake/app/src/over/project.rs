@@ -44,8 +44,8 @@ pub(crate) fn pending_composer(s: &App, key: &str, lead: &str, pad: f32, k: &Kit
         .color(strong(k))
         .on_edit(move |s: &mut App| crate::over::projects::lead_draft(s, &edit_key))
         .on_submit(move |s: &mut App, _: &mut Tx| crate::over::projects::message_lead(s, &to));
-    let input = crate::ui::composer_fit::finger_sized(input, k.text(BODY.lh(21.0)).line_px());
-    let input = crate::ui::composer_fit::hinted(input, draft, format!("Tell {lead}…"), k.text(BODY.lh(21.0)), weak(k));
+    let input = crate::ui::composer_fit::finger_sized(input, k.text(BODY.lh(21.0)).line_px(), crate::ui::composer_fit::slot(k));
+    let input = crate::ui::composer_fit::hinted(input, draft, format!("Tell {lead}…"), k.text(BODY.lh(21.0)), weak(k), crate::ui::composer_fit::slot(k));
     let send = crate::ui::send_bar::send_disc(!draft.text.trim().is_empty(), k).on_press(move |s: &mut App| crate::over::projects::message_lead(s, &to2));
     col()
         .w_full()
@@ -68,26 +68,28 @@ pub(crate) fn pending_composer(s: &App, key: &str, lead: &str, pad: f32, k: &Kit
 pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &Kit, main_kit: &Kit) -> El {
     let lead = feed::composer::current(&s.rekeyed, lead);
     if let Some(why) = crate::session(s, lead).and_then(feed::notice::read_only) {
-        return col().w_full().max_w(agenthail_ui::page::metrics().column_max).px(agenthail_ui::form::gutter(28.0)).pb(16.0).child(col().w_full().radius(14.0).fill(k.c.surface_raised).border(1.0, ui::edge()).child(crate::ui::session::closed_note(why, k))).on_layout(|s: &mut App, r: [f32; 4]| s.cover.set_composer(r));
+        return col().w_full().max_w(agenthail_ui::page::metrics().column_max).px(agenthail_ui::form::gutter(28.0)).pb(16.0).child(col().w_full().radius(14.0).fill(k.c.surface_raised).border(1.0, ui::edge()).child(crate::ui::session::closed_note(why, k))).on_layout(|s: &mut App, r: [f32; 4]| s.chat_mut().cover.set_composer(r));
     }
     let to = lead.to_string();
-    let input = crate::ui::paste::field(text_input(crate::shell::swipe::draft(s), k.text(BODY.lh(21.0)))
-        .key("composer")
+    let pane = s.chat().id;
+    let input = crate::ui::paste::field(s, text_input(crate::shell::swipe::draft(s), k.text(BODY.lh(21.0)))
+        .key(s.chat().key("composer"))
         .label("Message")
         .w_full()
         .min_h(if quiet { 21.0 } else { 44.0 })
         .color(strong(k))
-        .on_edit(|s: &mut App| &mut s.composer))
-        .on_input_key(crate::ui::complete::key)
-        .on_submit(move |s: &mut App, tx: &mut Tx| crate::send_to(s, &to, tx));
+        .on_edit(move |s: &mut App| s.chats.composer(pane)))
+        .on_input_key(crate::ui::chat_pane::keyed(pane, crate::ui::complete::key))
+        .on_submit(crate::ui::chat_pane::act(pane, move |s, tx| crate::send_to(s, &to, tx)))
+        .chain_on_focus_change(crate::ui::chat_pane::focused(pane));
     let lead_session = crate::session(s, lead);
     let attention = lead_session.and_then(|x| crate::ui::send_bar::attention(s, x, k));
     let (stuck, line) = match (s.unsent.has(lead), attention) {
         (true, attention) => (Some(crate::ui::session::stuck(s, lead, attention.unwrap_or_else(|| text("")), k).px(0.0).pb(0.0)), None),
         (false, attention) => (None, attention.map(|a| a.truncate().shrink().min_w(0.0))),
     };
-    let input = crate::ui::composer_fit::finger_sized(input, k.text(BODY.lh(21.0)).line_px());
-    let input = crate::ui::composer_fit::hinted(input, crate::shell::swipe::draft(s), placeholder.to_string(), k.text(BODY.lh(21.0)), weak(k));
+    let input = crate::ui::composer_fit::finger_sized(input, k.text(BODY.lh(21.0)).line_px(), crate::ui::composer_fit::slot(k));
+    let input = crate::ui::composer_fit::hinted(input, crate::shell::swipe::draft(s), placeholder.to_string(), k.text(BODY.lh(21.0)), weak(k), crate::ui::composer_fit::slot(k));
     let send = crate::ui::send_bar::send(s, lead, k);
     let tools = crate::ui::composer_fit::Tools {
         attach: crate::ui::attach::button(s, lead, k),
@@ -100,7 +102,7 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
     let resting = quiet && stuck.is_none() && line.is_none();
     let column = col().w_full().max_w(agenthail_ui::page::metrics().column_max).px(if agenthail_ui::form::compact() { 0.0 } else { 28.0 }).pb(BELOW + agenthail_ui::form::foot());
     crate::shell::swipe::measured(s, column, |s, r| {
-        s.cover.set_composer(r);
+        s.chat_mut().cover.set_composer(r);
         crate::trace::composer(r);
     })
         .children(lead_session.and_then(|x| crate::ui::notice::above(s, x, main_kit)))
@@ -115,7 +117,7 @@ pub(crate) fn composer(s: &App, placeholder: &str, lead: &str, quiet: bool, k: &
                 .radius(14.0)
                 .backdrop_blur(agenthail_ui::theme::paint().blur)
                 .fill(agenthail_ui::theme::glass())
-                .border(1.0, if s.attach.dropping { agenthail_ui::theme::ink() } else { ui::edge() })
+                .border(1.0, if s.chat().dropping { agenthail_ui::theme::ink() } else { ui::edge() })
                 .children(lead_session.and_then(|x| crate::ui::complete::search(s, x, k)))
                 .children(lead_session.and_then(|x| crate::ui::complete::menu(s, x, k)))
                 .children(crate::ui::attach::chips(s, lead, main_kit).map(|c| crate::ui::composer_fit::docks(s, "composer-docks", col().w_full().child(c))))

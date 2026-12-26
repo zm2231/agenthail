@@ -1,4 +1,5 @@
 use agenthail_ui::menu::{Menu, MenuItem};
+use agenthail_ui::nav::Route;
 use agenthail_ui::page::Detail;
 use agenthail_ui::theme::{space, radius};
 
@@ -33,16 +34,18 @@ pub struct Kind {
     pub owns: fn(&str) -> bool,
     pub body: fn(&App, &Session, &str, &Kit) -> El,
     pub close: fn(&mut App, &str, &str),
+    /// The page that shows the same, to open beside the chat.
+    pub page: fn(&App, &Session, &str) -> Option<Route>,
 }
 
 fn no_close(_: &mut App, _: &str, _: &str) {}
 
 pub static KINDS: &[Kind] = &[
-    Kind { entries: |_, _| vec![Entry::fixed(OVERVIEW, "Overview")], owns: |id| id == OVERVIEW, body: |s, x, _, k| super::rail::rail(s, x, k), close: no_close },
-    Kind { entries: super::panel_decisions::entries, owns: |id| id == super::panel_decisions::DECISIONS, body: super::panel_decisions::body, close: no_close },
-    Kind { entries: changes_entries, owns: |id| id == CHANGES, body: |s, x, _, k| super::session::changes_panel(s, &x.id, k), close: no_close },
-    Kind { entries: super::panel_views::entries, owns: |id| id.starts_with(super::panel_views::VIEW), body: view_body, close: super::panel_views::close },
-    Kind { entries: extension_entries, owns: |id| id.starts_with(EXTENSION), body: extension_body, close: close_extension },
+    Kind { entries: |_, _| vec![Entry::fixed(OVERVIEW, "Overview")], owns: |id| id == OVERVIEW, body: |s, x, _, k| super::rail::rail(s, x, k), close: no_close, page: |_, x, _| Some(Route::overview(x.id.clone())) },
+    Kind { entries: super::panel_decisions::entries, owns: |id| id == super::panel_decisions::DECISIONS, body: super::panel_decisions::body, close: no_close, page: |_, x, _| Some(Route::decisions(x.id.clone())) },
+    Kind { entries: changes_entries, owns: |id| id == CHANGES, body: |s, x, _, k| super::session::changes_panel(s, &x.id, k), close: no_close, page: |_, x, _| Some(Route::changes(x.id.clone())) },
+    Kind { entries: super::panel_views::entries, owns: |id| id.starts_with(super::panel_views::VIEW), body: view_body, close: super::panel_views::close, page: |_, x, id| Some(Route::chat_view(x.id.clone(), super::panel_views::name(id)?)) },
+    Kind { entries: extension_entries, owns: |id| id.starts_with(EXTENSION), body: extension_body, close: close_extension, page: extension_page },
 ];
 
 #[derive(Default)]
@@ -206,9 +209,61 @@ fn extension_entries(s: &App, _: &Session) -> Vec<Entry> {
     s.panel.extensions.iter().map(|id| Entry { id: format!("{EXTENSION}{id}"), title: crate::over::extensions::label(s, id), closes: true }).collect()
 }
 
+fn extension_page(_: &App, _: &Session, id: &str) -> Option<Route> {
+    crate::over::nav::slot_of(id.trim_start_matches(EXTENSION)).map(Route::app_page)
+}
+
+/// The page that shows what the panel is on.
+pub fn page(s: &App) -> Option<Route> {
+    let x = crate::session(s, s.selected()?).filter(|_| crate::over::panel::is_open(s) && crate::shell::splits::possible(s))?;
+    let tab = selected(s, x);
+    (kind(&tab)?.page)(s, x, &tab)
+}
+
+/// What opening it beside the chat is called.
+pub fn beside_words(s: &App, at: &Route) -> String {
+    let name = selected_title(s).unwrap_or_else(|| crate::kinds::of(at).title(s, at));
+    format!("Open {name} beside the chat")
+}
+
+fn selected_title(s: &App) -> Option<String> {
+    let x = crate::session(s, s.selected()?)?;
+    let tab = selected(s, x);
+    let title = entries(s, x).into_iter().find(|e| e.id == tab)?.title;
+    // The app's own say how many after it. What an agent called a view is said whole.
+    Some(if pinned(&tab).is_some() { title.split(" · ").next().unwrap_or_default().to_string() } else { title })
+}
+
+/// Moves what the panel is on into a pane beside the chat, which keeps the keyboard.
+pub fn open_beside(s: &mut App, tx: &mut rune::Tx) {
+    let Some(at) = page(s) else { return };
+    s.panel.adding = false;
+    s.ov.inspector.set_open(false);
+    let here = s.chat().id;
+    let open = s.chats.iter().find_map(|p| Some((p.id, p.nav.tabs().iter().position(|t| t.route() == Some(&at))?)));
+    s.chats.layout.restore();
+    match open {
+        None => drop(crate::shell::splits::open_beside(s, agenthail_ui::nav::Nav::new(at), rune_kit::shell::DockEdge::Right)),
+        Some((pane, i)) if pane == here => {
+            let tab = s.chat().nav.ids()[i];
+            crate::shell::splits::move_tab(s, here, tab, here, rune_kit::shell::DockEdge::Right);
+        }
+        Some((pane, i)) => {
+            super::chat_pane::within(s, pane, |s| {
+                if s.chat().nav.active() != i {
+                    crate::over::nav::send(s, agenthail_ui::nav::Event::ActivateTab(i));
+                }
+            });
+        }
+    }
+    super::chat_pane::activate(s, here);
+    super::chat_pane::take_cursor(s);
+    tx.focus(s.chat().key("composer"), false);
+}
+
 fn view_body(s: &App, x: &Session, id: &str, k: &Kit) -> El {
     let name = id.trim_start_matches(super::panel_views::VIEW);
-    let key = Key::new(&x.id, name, Place::Tab);
+    let key = Key::new(&x.id, name, Place::Tab).in_window(s.windows.current());
     col().w_full().h_full().px(INSET).pb(INSET).child(frame(s, &key, None, k).grow(1.0))
 }
 
@@ -225,18 +280,24 @@ pub fn frame_on_top(s: &App, key: &Key, height: Option<f32>, k: &Kit) -> El {
 }
 
 fn placed(s: &App, key: &Key, height: Option<f32>, covered: bool, k: &Kit) -> El {
+    // Each place has its own, as it may stand beside another with the same view.
+    let nth = if key.at.nth() > 0 { format!("-{}", key.at.nth()) } else { String::new() };
+    let named = |what: &str| match &key.place {
+        Place::Page(pane, tab) => format!("view-{what}-{}-page-{pane}-{tab}", key.name),
+        _ => format!("view-{what}-{}{nth}", key.name),
+    };
     let sized = |e: El| match height {
         Some(h) => e.w_full().h(h),
         None => e.w_full().h_full(),
     };
     match (s.views.state(key), s.views.slot(key)) {
-        (State::Ready | State::Loading, Some(_)) if covered => sized(el().key(format!("view-frame-{}-{:?}", key.name, key.place)).radius(radius::CARD).fill(agenthail_ui::theme::raised())),
-        (State::Ready | State::Loading, Some(slot)) => sized(el().key(format!("view-frame-{}-{:?}", key.name, key.place)).radius(radius::CARD).fill(agenthail_ui::theme::raised()).native_view(slot)),
+        (State::Ready | State::Loading, Some(_)) if covered => sized(el().key(format!("view-frame-{}-{:?}{nth}", key.name, key.place)).radius(radius::CARD).fill(agenthail_ui::theme::raised())),
+        (State::Ready | State::Loading, Some(slot)) => sized(el().key(format!("view-frame-{}-{:?}{nth}", key.name, key.place)).radius(radius::CARD).fill(agenthail_ui::theme::raised()).native_view(slot)),
         (State::Failed(why), _) => {
             let retry = key.clone();
             sized(
                 col()
-                    .key(format!("view-failed-{}", key.name))
+                    .key(named("failed"))
                     .items_center()
                     .justify_center()
                     .gap(space::S8)
@@ -250,7 +311,7 @@ fn placed(s: &App, key: &Key, height: Option<f32>, covered: bool, k: &Kit) -> El
             let ask = key.clone();
             sized(
                 col()
-                    .key(format!("view-parked-{}", key.name))
+                    .key(named("parked"))
                     .items_center()
                     .justify_center()
                     .radius(radius::CARD)
@@ -258,7 +319,7 @@ fn placed(s: &App, key: &Key, height: Option<f32>, covered: bool, k: &Kit) -> El
                     .child(rune_kit::Button::new("Show the view").variant(rune_kit::ButtonVariant::Ghost).control_size(rune_kit::ControlSize::Small).on_press(move |s: &mut App| s.views.ask(&ask)).build(k)),
             )
         }
-        _ => sized(col().key(format!("view-loading-{}", key.name)).items_center().justify_center().radius(radius::CARD).fill(agenthail_ui::theme::raised()).child(rune_kit::Spinner::new().size(k.text_size(14.0)).build(k))),
+        _ => sized(col().key(named("loading")).items_center().justify_center().radius(radius::CARD).fill(agenthail_ui::theme::raised()).child(rune_kit::Spinner::new().size(k.text_size(14.0)).build(k))),
     }
 }
 
@@ -317,7 +378,7 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> Detail {
     let tabs = row().gap(space::S2).items_center().px(space::S4).children(moving.into_iter().map(|e| (e, true)).map(tab_el));
     let add = rune_kit::IconButton::new(&rune_theme_opencode::icons::PLUS)
         .label("Add a tab")
-        .help("Add an app or a closed view as a tab")
+        .help("Add a tab, or open this one beside the chat")
         .control_size(rune_kit::ControlSize::Small)
         .expanded(s.panel.adding)
         .on_press(|s: &mut App| s.panel.adding = !s.panel.adding)
@@ -346,7 +407,7 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> Detail {
         .children(extra.then_some(rule))
         .children(extra.then_some(strip))
         .child(add);
-    let body = kind(&chosen).map(|kind| (kind.body)(s, x, &chosen, k)).unwrap_or_else(|| super::rail::rail(s, x, k));
+    let body = s.views.for_panel(|| kind(&chosen).map(|kind| (kind.body)(s, x, &chosen, k)).unwrap_or_else(|| super::rail::rail(s, x, k)));
     Detail { head: bar, body: col().key("panel").w_full().h_full().child(col().key(format!("panel-body-{chosen}")).w_full().grow(1.0).min_h(0.0).child(body)) }
 }
 
@@ -358,6 +419,9 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let mut m = Menu::new(ADD).title("Add to the panel").open(true).min_width(220.0).placement(rune_kit::Placement::BottomEnd).on_close(|s: &mut App| s.panel.adding = false);
     let apps: Vec<_> = crate::over::extensions::pages(s).into_iter().filter(|e| !extension_pinned(s, &e.id())).collect();
     let views = super::panel_views::closed(s, x);
+    if let Some(at) = page(s) {
+        m = m.item(MenuItem::new(beside_words(s, &at)).icon(&icons::SPLIT_RIGHT).on_select_tx(open_beside)).separator();
+    }
     m = m.group_label("Apps");
     if apps.is_empty() {
         m = m.item(MenuItem::new(if crate::over::extensions::listing(s) { "Looking for apps…" } else { "No other apps with a page" }).disabled(true));

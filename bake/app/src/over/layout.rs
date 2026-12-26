@@ -59,11 +59,7 @@ fn unsent(s: &App) -> Value {
 }
 
 fn drafts(s: &App) -> feed::composer::Drafts {
-    let mut drafts = s.drafts.clone();
-    for (id, origin) in crate::ui::complete::browse_origins(s) {
-        drafts.set(&id, &origin);
-    }
-    drafts
+    s.drafts.clone()
 }
 
 fn pasted(s: &App, drafts: &feed::composer::Drafts) -> Value {
@@ -79,6 +75,7 @@ pub(crate) fn encode(s: &App) -> String {
         "transcriptFocus": crate::transcript::focused(),
         "sidebarGroups": s.ov.groups.iter().map(|(k, v)| (k.clone(), Value::Bool(*v))).collect::<serde_json::Map<String, Value>>(),
         "looked": { "now": s.ov.looked_now, "projects": s.ov.looked },
+        "newChat": crate::ui::new_session::saved(s),
         "drafts": drafts.to_json(),
         "pasted": pasted(s, &drafts),
         "attachments": crate::ui::attach::saved(s),
@@ -183,6 +180,7 @@ pub fn apply(s: &mut App, v: &Value) {
         s.ov.projects.lead_drafts = m.iter().filter_map(|(k, t)| t.as_str().map(|t| (k.clone(), rune::TextEdit::new(t)))).collect();
     }
     crate::ui::queue::recover(s);
+    crate::ui::new_session::restore(s, &v["newChat"]);
     crate::ui::tabs::load(s, &v["navTabs"], &v["tabs"]);
     crate::ui::window::restore(s, &feed::windows::read(&v["windows"]));
     s.ov.arrange();
@@ -292,7 +290,21 @@ pub fn save_if_touched(s: &App, changed: bool) {
     }
 }
 
+/// What `save_now` says when it stops waiting. What it was saving may still be saved.
+pub const SLOW: &str = "saving took too long";
+
+#[cfg(test)]
+thread_local! {
+    /// How many of the next saves nobody waits out.
+    pub static SLOW_SAVES: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 pub fn save_now(s: &App) -> Result<(), String> {
+    #[cfg(test)]
+    if SLOW_SAVES.get() > 0 {
+        SLOW_SAVES.set(SLOW_SAVES.get() - 1);
+        return Err(SLOW.into());
+    }
     if !s.ov.persist {
         return Ok(());
     }
@@ -306,7 +318,7 @@ pub fn save_now(s: &App) -> Result<(), String> {
     let result = writer()
         .send((now, Some(done)))
         .map_err(|_| "the layout writer stopped".to_string())
-        .and_then(|()| wait.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_| "saving took too long".to_string())?);
+        .and_then(|()| wait.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_| SLOW.to_string())?);
     if let Err(error) = &result {
         *FAILED.lock().expect("layout lock") = Some(error.clone());
     }

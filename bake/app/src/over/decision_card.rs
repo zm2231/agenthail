@@ -6,6 +6,7 @@ use feed::catalog::OpenRequest;
 use feed::decisions::Decision;
 use feed::review::Verdict;
 
+use crate::ui::spot::Spot;
 use crate::App;
 use agenthail_ui::theme::{BODY, META, READ, TITLE};
 use crate::over::{WorkKey, World, inbox, need_acts};
@@ -23,10 +24,17 @@ fn kind<'a>(s: &App, d: &'a Decision) -> Kind<'a> {
     if d.is_review() {
         return Kind::Review;
     }
-    let open: Vec<&OpenRequest> = d.requests.iter().collect();
+    let open: Vec<&OpenRequest> = crate::ui::answers::open_of(s, d);
     match waiting::shown_of(s, &d.session_id, &open).filter(|_| d.answerable) {
         Some(request) => Kind::Question(request, open),
         None => Kind::Turn,
+    }
+}
+
+pub fn asked<'a>(s: &App, d: &'a Decision) -> Option<&'a str> {
+    match kind(s, d) {
+        Kind::Question(request, _) => Some(&request.id),
+        _ => None,
     }
 }
 
@@ -51,8 +59,13 @@ fn shortened(d: &Decision) -> Option<String> {
     feed::derive::stopped::title(&d.reason_text())
 }
 
-pub fn title_of(w: &World, d: &Decision) -> String {
+/// What a decision that was just settled asked, open or not.
+pub fn title_was(w: &World, d: &Decision) -> String {
     heading(w, d, d.requests.first().filter(|_| d.answerable && !d.is_review()))
+}
+
+pub fn title_of(s: &App, d: &Decision) -> String {
+    heading(&s.ov.d, d, crate::ui::answers::open_of(s, d).first().copied().filter(|_| d.answerable && !d.is_review()))
 }
 
 fn asks_only(request: &OpenRequest, title: &str) -> bool {
@@ -95,7 +108,7 @@ fn head(s: &App, d: &Decision, id: &str, switcher: Option<El>, k: &Kit) -> El {
     let host = s.ov.d.shown_host(d);
     let who = feed::derive::on_host(&crate::over::ui::short_title(&who(&s.ov.d, d), 28), &host);
     let (who, project, whole_age) = if agenthail_ui::form::compact() {
-        let here = matches!(s.route(), Some(agenthail_ui::nav::Route::Project { view: agenthail_ui::nav::ProjectView::Decisions, .. }));
+        let here = s.route().and_then(|at| at.view()) == Some(agenthail_ui::nav::ProjectView::Decisions);
         let named = [who, project].into_iter().filter(|p| !p.is_empty()).take(if here { 1 } else { 2 }).collect::<Vec<_>>();
         (named.join(" · "), String::new(), true)
     } else {
@@ -106,14 +119,15 @@ fn head(s: &App, d: &Decision, id: &str, switcher: Option<El>, k: &Kit) -> El {
         let part = text(format!("· {part}")).font(k.text(META)).color(agenthail_ui::theme::ink3());
         facts = facts.child(if whole { part } else { part.truncate().shrink().min_w(0.0) });
     }
-    let menu_key = menu_key(id);
+    let at = Spot::drawn(s);
+    let menu_key = at.key(&menu_key(id));
     let more = IconButton::new(&agenthail_ui::icons::MORE)
         .variant(IconButtonVariant::Ghost)
         .control_size(ControlSize::Small)
         .label("Decision actions")
         .on_press({
             let id = id.to_string();
-            move |s: &mut App| s.ov.inbox.menu = if s.ov.inbox.menu.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) }
+            move |s: &mut App| s.ov.inbox.menu = if std::mem::replace(&mut s.menus.at, at) == at && s.ov.inbox.menu.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) }
         })
         .build(k)
         .key(format!("{menu_key}-trigger"));
@@ -124,7 +138,7 @@ fn work_link(d: &Decision, k: &Kit) -> Option<El> {
     let said = work_line(d)?;
     let key = WorkKey::new(&d.ledger_key, &d.work_item);
     let line = text(said).font(k.text(META)).color(agenthail_ui::theme::ink2()).truncate();
-    Some(if d.ledger_key.is_empty() || d.work_item.is_empty() { line } else { line.on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: key.clone() })) })
+    Some(if d.ledger_key.is_empty() || d.work_item.is_empty() { line } else { line.on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::work(key.clone()))) })
 }
 
 fn covers(d: &Decision, k: &Kit) -> Option<El> {
@@ -149,7 +163,8 @@ fn review_body(s: &App, d: &Decision, tag: &str, k: &Kit) -> El {
         c = c.child(text(proof).font(k.text(META)).color(agenthail_ui::theme::ink2()));
     }
     let actions = row().w_full().flex_wrap().gap(8.0).items_center().justify_end();
-    c.child(crate::over::decisions::shown_review_buttons(&shown, ControlSize::Regular, tag, actions, k, approve, changes))
+    let buttons = crate::over::decisions::shown_review_buttons(&shown, ControlSize::Regular, tag, actions, k, approve, changes);
+    c.child(crate::ui::answers::saying(s, &[&d.id()], shown.note.as_deref().unwrap_or_default(), true, buttons))
 }
 
 fn turn_body(s: &App, d: &Decision, tag: &str, k: &Kit) -> El {
@@ -174,11 +189,18 @@ fn state_lines(s: &App, d: &Decision, k: &Kit) -> Vec<El> {
         out.push(text(d.request_error.clone()).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap());
     }
     let st = &s.ov.inbox;
-    match inbox::note_of(st, d) {
-        Some(note) if note.starts_with("Sent, not confirmed") || note.starts_with("Fixture mode") => out.push(text(note).font(k.text(META)).color(agenthail_ui::theme::ink2()).wrap()),
+    let named = |note: String| if crate::pairing::on() { note.replace("Agenthail isn't reachable", &format!("{} isn't reachable", crate::pairing::here())).replace("Agenthail didn't answer", &format!("{} didn't answer", crate::pairing::here())) } else { note };
+    let said = inbox::note_of(st, d);
+    match said.clone().map(named) {
+        Some(note) if note.starts_with("Sent, not confirmed") || note.starts_with("Comment sent, not confirmed") || note.starts_with("Fixture mode") => out.push(text(note).font(k.text(META)).color(agenthail_ui::theme::ink2()).wrap()),
         Some(note) => out.push(text(note).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap()),
-        None if st.unconfirmed.contains(&d.hold_key()) => out.push(text("Sent, not confirmed".to_string()).font(k.text(META)).color(agenthail_ui::theme::ink2())),
+        None if st.unconfirmed.iter().any(|hold| d.holds(hold)) => out.push(text("Sent, not confirmed".to_string()).font(k.text(META)).color(agenthail_ui::theme::ink2())),
         None => {}
+    }
+    if let Some(said) = said
+        && let Some(line) = out.pop()
+    {
+        out.push(crate::ui::answers::saying(s, &[&d.id(), &d.session_id], &said, true, line));
     }
     out
 }
@@ -246,7 +268,7 @@ fn dismiss_label(d: &Decision, held: &std::collections::HashSet<String>) -> Stri
 }
 
 fn listed<'a>(s: &'a App, id: &str) -> Option<&'a Decision> {
-    s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|d| d.id() == id)
+    s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|d| d.id() == id && !crate::ui::answers::over(s, d))
 }
 
 pub fn menu_open(s: &App) -> bool {
@@ -264,7 +286,7 @@ pub fn forget_gone_menu(s: &mut App) -> bool {
 pub fn menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
     let Some(id) = s.ov.inbox.menu.as_deref() else { return };
     let Some(d) = listed(s, id) else { return };
-    let mut m = Menu::new(menu_key(id)).title("Decision").open(true).min_width(200.0).on_close(|s: &mut App| s.ov.inbox.menu = None);
+    let mut m = Menu::new(s.menus.at.key(&menu_key(id))).title("Decision").open(true).min_width(200.0).on_close(|s: &mut App| s.ov.inbox.menu = None);
     if !d.session_id.is_empty() {
         let session = d.session_id.clone();
         m = m.item(MenuItem::new("Open chat").key("decision-open-session").on_select(move |s: &mut App| {
@@ -276,7 +298,7 @@ pub fn menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
         let key = WorkKey::new(&d.ledger_key, &d.work_item);
         m = m.item(MenuItem::new("Open work item").key("decision-open-work").on_select(move |s: &mut App| {
             s.ov.inbox.menu = None;
-            crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: key.clone() });
+            crate::over::nav::go(s, agenthail_ui::nav::Route::work(key.clone()));
         }));
     }
     if let Some(pr) = d.is_review().then(|| s.ov.d.review_pr(d)).flatten() {
@@ -288,10 +310,9 @@ pub fn menu(s: &App, layer: &mut Vec<El>, k: &Kit) {
         }));
     }
     if !d.is_review() {
-        let st = &s.ov.inbox;
-        let blocked = st.acting.contains(id) || d.open_dismissals(&st.unconfirmed).is_empty();
+        let blocked = !inbox::dismissable(s, d, None);
         let dd = d.clone();
-        m = m.separator().item(MenuItem::new(dismiss_label(d, &st.unconfirmed)).key("decision-dismiss").description("Take it off your list without answering").disabled(blocked).on_select(move |s: &mut App| {
+        m = m.separator().item(MenuItem::new(dismiss_label(d, &crate::ui::answers::undismissable(s, d))).key("decision-dismiss").description("Take it off your list without answering").disabled(blocked).on_select(move |s: &mut App| {
             s.ov.inbox.menu = None;
             inbox::not_now(s, &dd);
         }));

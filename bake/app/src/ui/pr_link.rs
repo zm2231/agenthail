@@ -76,7 +76,7 @@ pub fn start(s: &mut App, id: &str) {
     s.prs.link_seq = 0;
     s.prs.text = TextEdit::new("");
     s.prs.text.focused = true;
-    s.composer.focused = false;
+    s.chat_mut().composer.focused = false;
     s.prs.error = None;
     s.prs.saving = false;
 }

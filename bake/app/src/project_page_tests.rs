@@ -8,13 +8,17 @@ use crate::web::Phase;
 const OPENS: &str = "Pages open in the Mac app.";
 
 fn daemon() -> (feed::catalog::Client, Arc<Mutex<Vec<String>>>) {
+    serving(|port| json!([{"id": "notes", "label": "Notes", "state": "loaded", "page": {"port": port, "entry": "/"}}]))
+}
+
+pub(super) fn serving(apps: impl FnOnce(u16) -> serde_json::Value) -> (feed::catalog::Client, Arc<Mutex<Vec<String>>>) {
     use std::io::{BufRead, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let base = format!("http://127.0.0.1:{port}");
     let asked = Arc::new(Mutex::new(Vec::new()));
     let log = asked.clone();
-    let apps = json!([{"id": "notes", "label": "Notes", "state": "loaded", "page": {"port": port, "entry": "/"}}]);
+    let apps = apps(port);
     std::thread::spawn(move || {
         for stream in listener.incoming().flatten() {
             let (apps, log) = (apps.clone(), log.clone());
@@ -59,7 +63,7 @@ fn daemon() -> (feed::catalog::Client, Arc<Mutex<Vec<String>>>) {
 fn until(rt: &mut Runtime<App>, what: &str, done: impl Fn(&App) -> bool) {
     let started = std::time::Instant::now();
     while !done(&rt.state) {
-        assert!(started.elapsed() < WAIT, "{what}: phase {:?}", rt.state.ov.ext.web.phase());
+        assert!(started.elapsed() < WAIT, "{what}: phase {:?}", rt.state.chat().web.phase());
         rt.frame(DT);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -67,11 +71,11 @@ fn until(rt: &mut Runtime<App>, what: &str, done: impl Fn(&App) -> bool) {
 
 fn opened(s: &App) -> bool {
     let reached = if cfg!(target_vendor = "apple") { Phase::Loading } else { Phase::Failed(OPENS.into()) };
-    s.ov.ext.web.slot().is_some() && s.ov.ext.web.phase() == reached
+    s.chat().web.slot().is_some() && s.chat().web.phase() == reached
 }
 
 fn page_tab(s: &App) -> usize {
-    s.nav.tabs().iter().position(|t| matches!(t, agenthail_ui::nav::State::Showing { route, .. } if route.page().is_some())).expect("the page has a tab")
+    s.chat().nav.tabs().iter().position(|t| matches!(t, agenthail_ui::nav::State::Showing { route, .. } if route.page().is_some())).expect("the page has a tab")
 }
 
 fn opens_from_a_project_link(test: &str, host: &str) {

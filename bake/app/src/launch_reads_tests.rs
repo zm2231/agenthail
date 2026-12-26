@@ -38,7 +38,7 @@ fn renamed_chats_read_their_sent_prompts_only_once_they_are_on_screen() {
     assert_eq!(*asked.lock().unwrap(), ["n5"], "a renamed chat opened later reads its prompts then");
     rt.key(rune::KeyEvent { key: rune::Key::Up, mods: rune::Mods::default() });
     rt.frame(DT);
-    assert_eq!(rt.state.composer.text, "said in n5", "and Up brings back what was sent in it");
+    assert_eq!(rt.state.chat().composer.text, "said in n5", "and Up brings back what was sent in it");
 }
 
 fn chats_and_authors(slow: Arc<std::sync::atomic::AtomicBool>) -> (feed::catalog::Client, Arc<std::sync::atomic::AtomicUsize>, Arc<Mutex<Vec<String>>>, Arc<std::sync::atomic::AtomicUsize>) {
@@ -92,7 +92,7 @@ fn launched(client: &feed::catalog::Client, dir: &Dir) -> Runtime<App> {
     let mut rt = runtime(app, (1200.0, 800.0));
     rt.update(|s, _| {
         s.hosts.connected(client.clone());
-        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::home());
     });
     rt
 }
@@ -120,7 +120,7 @@ fn a_launch_with_200_chats_looks_up_only_the_authors_on_screen() {
     assert!(at_launch.len() <= 1 && at_launch.iter().all(|id| id == "author7"), "only the review on Home needs its author: {at_launch:?}");
 
     let key = w.work.keys().find(|k| k.id == "W42").unwrap().clone();
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: agenthail_ui::nav::WorkKey::new(key.ledger.clone(), key.id.clone()) }));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::work(agenthail_ui::nav::WorkKey::new(key.ledger.clone(), key.id.clone()))));
     until_quiet(&mut rt, &reads);
     until_quiet(&mut rt, &reads);
     let opened = std::mem::take(&mut *looked_up.lock().unwrap());
@@ -133,7 +133,7 @@ fn a_launch_with_200_chats_looks_up_only_the_authors_on_screen() {
 
     slow.store(true, std::sync::atomic::Ordering::SeqCst);
     let crew = agenthail_ui::nav::WorkKey::new(key.ledger.clone(), "W43");
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: crew }));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::work(crew)));
     let deadline = std::time::Instant::now() + WAIT;
     while looked_up.lock().unwrap().is_empty() {
         assert!(std::time::Instant::now() < deadline, "the crew were never looked up");

@@ -277,9 +277,9 @@ fn transitions() {
 
     let key = project.clone();
     let (a1, b1) = (a.clone(), b.clone());
-    let to_now = |s: &mut App| crate::over::nav::go(s, Route::Home);
-    let to_sessions = |s: &mut App| crate::over::nav::go(s, Route::Sessions { filter: Default::default(), project: None });
-    let to_project = move |s: &mut App| crate::over::nav::go(s, Route::Project { key: key.as_str().into(), view: agenthail_ui::nav::ProjectView::Overview });
+    let to_now = |s: &mut App| crate::over::nav::go(s, Route::home());
+    let to_sessions = |s: &mut App| crate::over::nav::go(s, Route::chats());
+    let to_project = move |s: &mut App| crate::over::nav::go(s, Route::project_view(key.as_str(), agenthail_ui::nav::ProjectView::Overview));
     let to_a = move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::session(a1.clone()));
     let to_b = move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::session(b1.clone()));
     let screens: [(&str, &dyn Fn(&mut App)); 5] = [("Now", &to_now), ("Sessions", &to_sessions), ("Project", &to_project), ("Session(200 items)", &to_a), ("Session(40 items)", &to_b)];

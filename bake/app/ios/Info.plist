@@ -43,6 +43,8 @@
 	<string>18.0</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Scan the pairing code shown by Agenthail on your computer, or take a photo to send to an agent.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Talk to your agents. During a call, your voice goes to the realtime service your computer's voice orchestrator uses. The microphone is off outside calls.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
@@ -63,6 +65,8 @@
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>remote-notification</string>
+		<string>audio</string>
+		<string>voip</string>
 	</array>
 	<key>UIDeviceFamily</key>
 	<array>

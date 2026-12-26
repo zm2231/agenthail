@@ -36,7 +36,7 @@ fn voice_window(dark: bool, scene: &str) -> Runtime<Win> {
     let mut rt = app.headless_runtime(VOICE, Env { system_dark: dark, scale: 1.0 });
     let (_, play) = scenes::SCENES.iter().find(|(name, _)| *name == scene).expect("the scene exists");
     rt.update(|w, _| {
-        w.client = None;
+        w.desk.client = None;
         play(w);
     });
     rt
@@ -121,8 +121,7 @@ fn every_call_button_fits_the_default_window_and_the_window_is_one_surface() {
     for dark in [true, false] {
         let mut rt = voice_window(dark, "transferred");
         rt.update(|w, _| {
-            w.route_edit = rune::TextEdit::new("");
-            w.route_typed.clear();
+            w.fill_route("", "");
         });
         rt.frame(DT);
         rt.frame(DT);
@@ -251,8 +250,68 @@ fn the_transfer_button_names_and_routes_to_the_highlighted_session() {
     click(&mut rt, "voice-transfer");
     rt.update(|w, _| {
         assert_eq!(w.call.target, chosen.id, "the call goes where the button said");
-        assert_eq!(w.route_edit.text.trim(), chosen.id);
+        assert_eq!(w.route_edit.text.trim(), chosen.label(), "the field shows the chat's name");
+        assert_eq!(w.typed_route(), chosen.id);
     });
+}
+
+#[test]
+fn undoing_an_edit_to_a_picked_name_keeps_that_chat() {
+    let mut rt = voice_window(true, "ready");
+    rt.update(|w, _| scenes::roster(w));
+    rt.frame(DT);
+    let mut picked = None;
+    rt.update(|w, _| {
+        let pick = w.picks.first().cloned().unwrap();
+        let mut twin = pick.clone();
+        twin.id = "twin".into();
+        w.picks.push(twin);
+        w.route(&pick.id, &pick.label());
+        picked = Some(pick);
+    });
+    let picked = picked.unwrap();
+    rt.frame(DT);
+    click(&mut rt, "voice-route");
+    rt.key(rune::KeyEvent { key: rune::Key::End, mods: rune::Mods::default() });
+    rt.paste("x");
+    rt.frame(DT);
+    rt.update(|w, _| assert!(w.picking.is_some()));
+    rt.key(rune::KeyEvent { key: rune::Key::Backspace, mods: rune::Mods::default() });
+    rt.frame(DT);
+    rt.update(|w, _| {
+        assert_eq!(w.route_edit.text.trim(), picked.label());
+        assert!(super::view::highlighted(w).is_none(), "another chat of that name isn't picked instead");
+        assert_eq!(w.typed_route(), picked.id);
+        assert_eq!((w.call.target.as_str(), w.name.clone()), (picked.id.as_str(), picked.label()));
+    });
+}
+
+#[test]
+fn a_name_picked_before_does_not_come_back_once_the_route_was_cleared_or_changed() {
+    for clear in ["menu", "typing", "leaving"] {
+        let mut rt = voice_window(true, "ready");
+        rt.update(|w, _| w.route("chat-a", "Builder"));
+        rt.frame(DT);
+        let typed = |rt: &mut Runtime<Win>, text: &str| {
+            rt.update(|w, _| {
+                w.route_edit = rune::TextEdit::new(text);
+                w.sync_route();
+            });
+        };
+        match clear {
+            "menu" => rt.update(|w, _| w.route("", "")),
+            "typing" => typed(&mut rt, ""),
+            _ => {
+                typed(&mut rt, "other");
+                rt.update(|w, _| w.finish_typing());
+            }
+        };
+        typed(&mut rt, "Builder");
+        rt.update(|w, _| {
+            assert_eq!(w.typed_route(), "Builder", "{clear}: the computer resolves it");
+            assert_eq!(w.call.target, "Builder", "{clear}");
+        });
+    }
 }
 
 #[test]
@@ -442,12 +501,12 @@ fn call_window_shots() {
 
 #[test]
 fn closing_hides_the_window_while_a_call_runs_and_closes_it_when_idle() {
-    use super::Hidden;
+    use super::window::Hidden;
     use rune::CloseResponse;
     let close = |rt: &mut Runtime<Win>| {
         let mut hid = false;
         let mut answer = CloseResponse::Close;
-        rt.update(|w, _| answer = super::answer_close(w, Some(|| hid = true)));
+        rt.update(|w, _| answer = super::window::answer_close(w, Some(|| hid = true)));
         (answer, hid)
     };
     for scene in ["connected", "transferred", "speaking"] {
@@ -457,36 +516,36 @@ fn closing_hides_the_window_while_a_call_runs_and_closes_it_when_idle() {
         assert!(matches!(answer, CloseResponse::Defer) && hid, "{scene}: closing hides the window and keeps the call");
         rt.update(|w, _| {
             assert!(w.call.has_local_call() && !w.call.closed(), "{scene}: the call is untouched");
-            assert_eq!(super::while_hidden(w), Some(Hidden::Keep), "{scene}: a hidden window with a live call stays");
+            assert_eq!(super::window::while_hidden(w), Some(Hidden::Keep), "{scene}: a hidden window with a live call stays");
             let effects = w.call.hangup();
             w.run(effects);
-            assert_eq!(super::while_hidden(w), Some(Hidden::Keep), "{scene}: it stays while the hangup is unconfirmed by the host");
+            assert_eq!(super::window::while_hidden(w), Some(Hidden::Keep), "{scene}: it stays while the hangup is unconfirmed by the host");
         });
-        super::HIDDEN.set(false);
+        super::window::HIDDEN.set(false);
         let (answer, hid) = close(&mut rt);
         assert!(matches!(answer, CloseResponse::Defer) && hid, "{scene}: closing a reopened window while the hangup is pending hides it again");
-        super::HIDDEN.set(false);
+        super::window::HIDDEN.set(false);
     }
     for scene in ["ready", "host-ended", "denied"] {
         let mut rt = voice_window(true, scene);
         rt.frame(DT);
         let (answer, hid) = close(&mut rt);
         assert!(matches!(answer, CloseResponse::Close) && !hid, "{scene}: with no call the window closes");
-        super::HIDDEN.set(true);
-        rt.update(|w, _| assert_eq!(super::while_hidden(w), Some(Hidden::Close), "{scene}: a hidden window whose call is over goes"));
-        super::HIDDEN.set(false);
+        super::window::HIDDEN.set(true);
+        rt.update(|w, _| assert_eq!(super::window::while_hidden(w), Some(Hidden::Close), "{scene}: a hidden window whose call is over goes"));
+        super::window::HIDDEN.set(false);
     }
     let mut rt = voice_window(true, "unconfirmed");
     rt.frame(DT);
-    super::HIDDEN.set(true);
-    rt.update(|w, _| assert_eq!(super::while_hidden(w), Some(Hidden::Reveal), "a hangup the host didn't confirm brings the window back for Try hangup again"));
-    rt.update(|w, tx| super::seen(w, true, tx));
-    rt.update(|w, _| assert_eq!(super::while_hidden(w), None, "any way the window comes back on screen clears the hidden mark"));
-    rt.update(|w, tx| super::seen(w, false, tx));
-    rt.update(|w, _| assert_eq!(super::while_hidden(w), None, "going off screen some other way is not a hide"));
+    super::window::HIDDEN.set(true);
+    rt.update(|w, _| assert_eq!(super::window::while_hidden(w), Some(Hidden::Reveal), "a hangup the host didn't confirm brings the window back for Hang up again"));
+    rt.update(|w, tx| super::window::seen(w, true, tx));
+    rt.update(|w, _| assert_eq!(super::window::while_hidden(w), None, "any way the window comes back on screen clears the hidden mark"));
+    rt.update(|w, tx| super::window::seen(w, false, tx));
+    rt.update(|w, _| assert_eq!(super::window::while_hidden(w), None, "going off screen some other way is not a hide"));
     let mut rt = voice_window(true, "connected");
     rt.update(|w, _| {
-        let answer = super::answer_close(w, None::<fn()>);
+        let answer = super::window::answer_close(w, None::<fn()>);
         assert!(matches!(answer, CloseResponse::Close), "a window the app can't hide closes as before");
     });
 }

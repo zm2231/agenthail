@@ -135,8 +135,8 @@ fn the_leads_open_ask_is_answered_from_the_project_lead_chat() {
     let next: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "ask-2", "kind": "ask", "questions": [{"question": "Which governor?", "options": [{"id": "o0", "label": "Newsom"}]}]})).unwrap();
     rt.update(|s, _| {
         s.status_line.insert("lead".into(), "Not answered: the daemon refused it".into());
-        s.answer_status.insert("ask-1".into(), "Not answered: the daemon refused it".into());
-        s.settled.remove("ask-1");
+        s.answer_status.insert("lead|ask-1".into(), "Not answered: the daemon refused it".into());
+        s.settled.remove("lead|ask-1");
     });
     let same: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
     send(&rt, Bg::Requests("lead".into(), vec![same.clone()], std::time::Instant::now()));
@@ -214,10 +214,10 @@ fn something_else_answers_the_leads_ask_in_its_own_words() {
     settle(&mut rt);
     open_decisions(&mut rt);
     press(&mut rt, "waiting-reply");
-    assert!(!rt.state.composer.focused, "the reply box below gives up the keyboard");
+    assert!(!rt.state.chat().composer.focused, "the reply box below gives up the keyboard");
     rt.paste("Start with the governor instead");
     settle(&mut rt);
-    assert!(rt.state.composer.text.is_empty(), "the words go into the question, not a message: {:?}", rt.state.composer.text);
+    assert!(rt.state.chat().composer.text.is_empty(), "the words go into the question, not a message: {:?}", rt.state.chat().composer.text);
     press(&mut rt, "pick-submit");
     until(&mut rt, |s| s.answering.is_none() && s.requests.get("lead").is_some_and(|r| r.is_empty()));
     let sent = actions.lock().unwrap().clone();
@@ -249,10 +249,10 @@ fn its_waiting_row_takes_an_answer_to_the_leads_ask() {
     settle(&mut rt);
     next_need(&mut rt);
     assert_eq!(rt.state.selected(), Some("lead"), "the lead chat stays");
-    assert!(!rt.state.composer.focused, "the question takes the keyboard, not the message box");
+    assert!(!rt.state.chat().composer.focused, "the question takes the keyboard, not the message box");
     rt.paste("Start with the governor instead");
     settle(&mut rt);
-    assert!(rt.state.composer.text.is_empty(), "the words go into the question, not a message: {:?}", rt.state.composer.text);
+    assert!(rt.state.chat().composer.text.is_empty(), "the words go into the question, not a message: {:?}", rt.state.chat().composer.text);
     press(&mut rt, "pick-submit");
     until(&mut rt, |s| s.answering.is_none() && s.requests.get("lead").is_some_and(|r| r.is_empty()));
     let sent = actions.lock().unwrap().clone();
@@ -288,7 +288,7 @@ fn its_waiting_row_opens_the_reply_box_of_an_approval() {
     settle(&mut rt);
     assert!(!shown(&rt, "other-ask-1|reply"), "the reply box starts closed");
     next_need(&mut rt);
-    assert!(!rt.state.composer.focused, "the message box gives up the keyboard");
+    assert!(!rt.state.chat().composer.focused, "the message box gives up the keyboard");
     assert!(shown(&rt, "other-ask-1|reply"), "the approval's reply box opens to take it");
 }
 
@@ -321,7 +321,7 @@ fn a_workers_ask_is_answered_from_the_lead_chat_without_opening_the_worker() {
         crate::over::nav::go(s, agenthail_ui::nav::Route::session("other"));
     });
     settle(&mut rt);
-    let tabs = |s: &App| s.nav.tabs().len();
+    let tabs = |s: &App| s.chat().nav.tabs().len();
     let before = tabs(&rt.state);
     let card = format!("ask-card-{}", rt.state.ov.inbox.inbox.as_ref().unwrap().decisions[0].id());
     next_need(&mut rt);
@@ -677,8 +677,8 @@ fn a_newer_card_with_only_a_question_shows_it_over_an_approval_that_has_gone() {
 }
 
 #[test]
-fn a_decision_holding_a_question_and_a_permission_acts_only_while_its_card_holds_both() {
-    if !isolated("lead_ask::a_decision_holding_a_question_and_a_permission_acts_only_while_its_card_holds_both") {
+fn a_decision_holding_a_question_and_a_permission_acts_on_those_its_card_holds() {
+    if !isolated("lead_ask::a_decision_holding_a_question_and_a_permission_acts_on_those_its_card_holds") {
         return;
     }
     let dir = Dir::new("lead-ask-mixed");
@@ -702,13 +702,13 @@ fn a_decision_holding_a_question_and_a_permission_acts_only_while_its_card_holds
     let only: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
     send(&rt, Bg::Requests("lead".into(), vec![only], std::time::Instant::now()));
     settle(&mut rt);
-    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Question, false)), true), "with the permission gone, neither acts on the decision that still holds it");
+    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Question, true)), false), "with the permission gone, both act on what's left of the decision");
 
     let other: feed::catalog::OpenRequest = serde_json::from_value(json!({"id": "perm-2", "kind": "approval", "tool": "Bash", "title": "Run git tag", "actions": [{"id": "allow", "title": "Allow"}]})).unwrap();
     let still: feed::catalog::OpenRequest = serde_json::from_value(ask()).unwrap();
     send(&rt, Bg::Requests("lead".into(), vec![still, other], std::time::Instant::now()));
     settle(&mut rt);
-    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Question, false)), true), "a different permission doesn't bring back the listed one's row");
+    assert_eq!(acts(&rt.state), (Some((crate::over::NeedKind::Question, true)), false), "a different permission doesn't bring back the listed one's row");
     assert_eq!(lead_needs(&rt.state), [(crate::over::NeedKind::Question, "Rubio first?".to_string())]);
 }
 
@@ -1059,7 +1059,7 @@ fn answer_three_and_type_the_third(rt: &mut Runtime<App>, actions: &Actions) {
         rt.key(rune::KeyEvent { key: rune::Key::Text(c.to_string()), mods: rune::Mods::default() });
         rt.frame(DT);
     }
-    assert_eq!(rt.state.typed.get("ask-4|2").map(|t| t.text.as_str()), Some("check gitlab instead"), "the words go into the third question");
+    assert_eq!(rt.state.typed.iter().find(|(key, _)| key.ends_with("|ask-4|2")).map(|(_, t)| t.text.as_str()), Some("check gitlab instead"), "the words go into the third question");
     scroll_questions(rt, -800.0);
     press(rt, "pick-submit");
     calm(rt);

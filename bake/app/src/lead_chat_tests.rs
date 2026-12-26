@@ -50,7 +50,7 @@ fn line_sits_over_the_box(rt: &Runtime<App>, what: &str) {
     assert!(lines[0].path.contains("/composer-dock/"), "{what}: the line rides with the box, outside the transcript: {}", lines[0].path);
     let (line, boxed) = (lines[0].rect, rect(rt, "composer-box").expect("the box"));
     assert!(line[1] + line[3] <= boxed[1] + 0.5, "{what}: the line {line:?} sits right above the box {boxed:?}");
-    let covered = rt.state.cover.composer.expect("the box tells the transcript what it covers");
+    let covered = rt.state.chat().cover.composer.expect("the box tells the transcript what it covers");
     assert!(covered[1] <= line[1] + 0.5, "{what}: the transcript keeps clear of the line {line:?}, not just the box {covered:?}");
 }
 
@@ -126,7 +126,7 @@ fn the_leads_overview_lists_its_crew_and_folds_the_finished_ones() {
     press(&mut rt, "lead-crew-done");
     assert!(rect(&rt, "lead-crew-w3").is_some(), "opening the fold shows it");
     press(&mut rt, "lead-counts");
-    assert_eq!(rt.state.route(), Some(&agenthail_ui::nav::Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work }), "the counts line opens the project's Work");
+    assert_eq!(rt.state.route(), Some(&agenthail_ui::nav::Route::project_view("p1", agenthail_ui::nav::ProjectView::Work)), "the counts line opens the project's Work");
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("lead")));
     for _ in 0..40 {
         rt.frame(DT);

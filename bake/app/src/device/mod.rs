@@ -5,6 +5,8 @@ mod alerts;
 #[cfg(target_os = "ios")]
 mod blank;
 #[cfg(target_os = "ios")]
+pub(crate) mod call;
+#[cfg(target_os = "ios")]
 mod camera;
 #[cfg(target_os = "ios")]
 pub mod coast;

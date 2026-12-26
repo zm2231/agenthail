@@ -24,29 +24,29 @@ fn go(nav: &mut Nav, f: &Facts, route: Route) {
 }
 
 fn work() -> Route {
-    Route::Work { key: WorkKey::new("repo", "W1") }
+    Route::work(WorkKey::new("repo", "W1"))
 }
 
 fn decisions(key: &str) -> Route {
-    Route::Project { key: key.into(), view: ProjectView::Decisions }
+    Route::project_view(key, ProjectView::Decisions)
 }
 
 #[test]
 fn a_project_row_opens_its_overview_from_any_route() {
     let f = facts();
     let froms = [
-        Route::Home,
+        Route::home(),
         Route::project("p1"),
         decisions("p1"),
-        Route::Project { key: "p1".into(), view: ProjectView::Work },
-        Route::Project { key: "p1".into(), view: ProjectView::Page(map()) },
+        Route::project_view("p1", ProjectView::Work),
+        Route::project_view("p1", ProjectView::Page(map())),
         Route::session("lead1"),
         Route::session("s1"),
         work(),
-        Route::Sessions { filter: Filter::default(), project: Some("p1".into()) },
-        Route::Apps,
-        Route::Page { slot: map() },
-        Route::NewSession { project: Some("p1".into()) },
+        Route::chats(),
+        Route::apps(),
+        Route::app_page(map()),
+        Route::new_chat(Some("p1".into())),
         Route::project("p2"),
     ];
     for from in froms {
@@ -61,12 +61,12 @@ fn a_project_row_opens_its_overview_from_any_route() {
 #[test]
 fn clicking_the_project_on_screen_again_changes_nothing() {
     let f = facts();
-    let mut nav = Nav::new(Route::Home);
+    let mut nav = Nav::new(Route::home());
     run(&mut nav, &f, Event::ProjectRow("p1".into()));
     let shown = nav.clone();
     assert_eq!(run(&mut nav, &f, Event::ProjectRow("p1".into())), vec![]);
     assert_eq!(nav, shown, "a second click adds no history entry");
-    assert_eq!(nav.state().back(), &[Route::Home]);
+    assert_eq!(nav.state().back(), &[Route::home()]);
 }
 
 #[test]
@@ -99,21 +99,21 @@ fn the_lead_chat_is_the_leads_session() {
 #[test]
 fn going_somewhere_new_drops_the_forward_routes() {
     let f = facts();
-    let mut nav = Nav::new(Route::Home);
+    let mut nav = Nav::new(Route::home());
     go(&mut nav, &f, Route::project("p1"));
     go(&mut nav, &f, Route::session("s1"));
     run(&mut nav, &f, Event::Back);
     assert_eq!(nav.state().fwd(), &[Route::session("s1")]);
     go(&mut nav, &f, work());
     assert_eq!(nav.state().fwd(), &[] as &[Route]);
-    assert_eq!(nav.state().back(), &[Route::Home, Route::project("p1")]);
+    assert_eq!(nav.state().back(), &[Route::home(), Route::project("p1")]);
 }
 
 #[test]
 fn back_and_forward_skip_routes_whose_subject_is_gone() {
     let mut f = facts();
-    let mut nav = Nav::new(Route::Home);
-    for r in [Route::project("p1"), Route::session("s1"), Route::project("p2"), Route::Page { slot: map() }, work()] {
+    let mut nav = Nav::new(Route::home());
+    for r in [Route::project("p1"), Route::session("s1"), Route::project("p2"), Route::app_page(map()), work()] {
         go(&mut nav, &f, r);
     }
     f.projects.get_mut("p2").unwrap().archived = true;
@@ -128,22 +128,22 @@ fn back_and_forward_skip_routes_whose_subject_is_gone() {
 
     run(&mut nav, &f, Event::Forward);
     assert_eq!(nav.route(), Some(&work()), "forward passes over the same gone routes");
-    assert_eq!(nav.state().back(), &[Route::Home, Route::project("p1"), Route::session("s1"), Route::project("p2"), Route::Page { slot: map() }], "skipped routes keep their places");
+    assert_eq!(nav.state().back(), &[Route::home(), Route::project("p1"), Route::session("s1"), Route::project("p2"), Route::app_page(map())], "skipped routes keep their places");
 
     f.projects.remove("p1");
     run(&mut nav, &f, Event::Back);
-    assert_eq!(nav.route(), Some(&Route::Home), "a project removed from the catalog is passed over too");
+    assert_eq!(nav.route(), Some(&Route::home()), "a project removed from the catalog is passed over too");
     assert!(!nav.state().can_back(&f));
     assert_eq!(run(&mut nav, &f, Event::Back), vec![], "nothing behind: back does nothing");
-    assert_eq!(nav.route(), Some(&Route::Home));
+    assert_eq!(nav.route(), Some(&Route::home()));
 }
 
 #[test]
 fn before_the_catalog_loads_nothing_counts_as_gone() {
     let f = Facts::default();
-    let mut nav = Nav::new(Route::Home);
+    let mut nav = Nav::new(Route::home());
     go(&mut nav, &f, Route::project("unknown"));
-    go(&mut nav, &f, Route::Page { slot: map() });
+    go(&mut nav, &f, Route::app_page(map()));
     run(&mut nav, &f, Event::Back);
     assert_eq!(nav.route(), Some(&Route::project("unknown")));
 }
@@ -151,7 +151,7 @@ fn before_the_catalog_loads_nothing_counts_as_gone() {
 #[test]
 fn a_rekeyed_session_follows_its_new_id_in_every_tab() {
     let f = facts();
-    let mut nav = Nav::new(Route::Home);
+    let mut nav = Nav::new(Route::home());
     go(&mut nav, &f, Route::session("s1"));
     go(&mut nav, &f, Route::project("p1"));
     run(&mut nav, &f, Event::NewTab(Route::session("s1")));
@@ -162,7 +162,7 @@ fn a_rekeyed_session_follows_its_new_id_in_every_tab() {
 
     let fx = run(&mut nav, &f, Event::Rekeyed { from: "s1".into(), to: "s9".into() });
     assert_eq!(fx, vec![Effect::Persist]);
-    assert_eq!(nav.tabs()[0].back(), &[Route::Home, Route::session("s9")]);
+    assert_eq!(nav.tabs()[0].back(), &[Route::home(), Route::session("s9")]);
     assert_eq!(nav.tabs()[1].route(), Some(&Route::session("s9")));
     assert_eq!(nav.tabs()[1].fwd(), &[work()]);
 
@@ -174,18 +174,18 @@ fn a_rekeyed_session_follows_its_new_id_in_every_tab() {
 #[test]
 fn a_work_item_follows_its_project_to_a_new_ledger_in_every_tab_and_its_history() {
     let f = facts();
-    let moved = |id: &str| Route::Work { key: WorkKey::new("shared:p1", id) };
-    let at = |id: &str| Route::Work { key: WorkKey::new("project:p1", id) };
+    let moved = |id: &str| Route::work(WorkKey::new("shared:p1", id));
+    let at = |id: &str| Route::work(WorkKey::new("project:p1", id));
     let mut nav = Nav::new(at("W3"));
     go(&mut nav, &f, at("W1"));
     run(&mut nav, &f, Event::NewTab(at("W2")));
-    run(&mut nav, &f, Event::NewTab(Route::Work { key: WorkKey::new("project:p2", "W1") }));
+    run(&mut nav, &f, Event::NewTab(Route::work(WorkKey::new("project:p2", "W1"))));
 
     let fx = run(&mut nav, &f, Event::LedgerMoved { from: "project:p1".into(), to: "shared:p1".into() });
     assert_eq!(fx, vec![Effect::Persist]);
     assert_eq!((nav.tabs()[0].route(), nav.tabs()[0].back()), (Some(&moved("W1")), &[moved("W3")][..]));
     assert_eq!(nav.tabs()[1].route(), Some(&moved("W2")));
-    assert_eq!(nav.tabs()[2].route(), Some(&Route::Work { key: WorkKey::new("project:p2", "W1") }), "another project's items stay");
+    assert_eq!(nav.tabs()[2].route(), Some(&Route::work(WorkKey::new("project:p2", "W1"))), "another project's items stay");
 }
 
 #[test]
@@ -203,7 +203,7 @@ fn a_rekey_onto_a_neighbouring_route_leaves_no_repeat() {
 #[test]
 fn a_link_to_a_listed_target_lands_at_once() {
     let f = facts();
-    let mut nav = Nav::new(Route::Home);
+    let mut nav = Nav::new(Route::home());
     let fx = run(&mut nav, &f, Event::Link { link: Link::Session { reference: "@helper".into(), panel: Some(Panel::Decisions) }, now: 0.0 });
     assert_eq!(nav.route(), Some(&Route::session("s2")));
     assert_eq!(fx.last(), Some(&Effect::SelectPanel { session: "s2".into(), panel: Panel::Decisions }));
@@ -214,18 +214,18 @@ fn a_link_to_a_listed_target_lands_at_once() {
 #[test]
 fn a_link_before_the_catalog_lists_its_target_resolves_when_it_does() {
     let mut f = Facts::default();
-    let mut nav = Nav::new(Route::Home);
+    let mut nav = Nav::new(Route::home());
     let fx = run(&mut nav, &f, Event::Link { link: Link::Lead("p1".into()), now: 5.0 });
     let State::Resolving { attempt, due, .. } = nav.state().clone() else { panic!("{:?}", nav.state()) };
     assert_eq!(due, 5.0 + LINK_WAIT);
-    assert_eq!(fx, vec![Effect::Leave(Route::Home), Effect::Resolve(Want::Lead { project: "p1".into() }), Effect::WakeAt(due), Effect::Persist]);
+    assert_eq!(fx, vec![Effect::Leave(Route::home()), Effect::Resolve(Want::Lead { project: "p1".into() }), Effect::WakeAt(due), Effect::Persist]);
     assert_eq!(nav.route(), None);
 
     assert_eq!(run(&mut nav, &f, Event::Catalog), vec![], "still unlisted: it keeps waiting");
     f = facts();
     let fx = run(&mut nav, &f, Event::Catalog);
     assert_eq!(nav.route(), Some(&Route::session("lead1")));
-    assert_eq!(nav.state().back(), &[Route::Home]);
+    assert_eq!(nav.state().back(), &[Route::home()]);
     assert_eq!(fx, vec![Effect::SwitchComposer { from: None, to: Some("lead1".into()) }, Effect::Arrive(Route::session("lead1")), Effect::Persist]);
 
     assert_eq!(run(&mut nav, &f, Event::Due { attempt, now: due }), vec![], "the timer of a link that resolved is stale");
@@ -235,22 +235,22 @@ fn a_link_before_the_catalog_lists_its_target_resolves_when_it_does() {
 #[test]
 fn a_link_whose_target_never_appears_times_out() {
     let f = facts();
-    let mut nav = Nav::new(Route::Home);
+    let mut nav = Nav::new(Route::home());
     run(&mut nav, &f, Event::Link { link: Link::Session { reference: "@nobody".into(), panel: None }, now: 1.0 });
     let State::Resolving { attempt, due, .. } = nav.state().clone() else { panic!("{:?}", nav.state()) };
     assert_eq!(run(&mut nav, &f, Event::Due { attempt, now: due - 0.5 }), vec![], "an early wake changes nothing");
     assert!(matches!(nav.state(), State::Resolving { .. }));
     assert_eq!(run(&mut nav, &f, Event::Due { attempt: Attempt(attempt.0 + 7), now: due }), vec![], "another attempt's timer is stale");
     assert_eq!(run(&mut nav, &f, Event::Due { attempt, now: due }), vec![Effect::Persist]);
-    assert_eq!(nav.state(), &State::Gone { route: Route::session("@nobody"), why: GoneWhy::NotFound, back: vec![Route::Home], fwd: vec![] });
+    assert_eq!(nav.state(), &State::Gone { route: Route::session("@nobody"), why: GoneWhy::NotFound, back: vec![Route::home()], fwd: vec![] });
     run(&mut nav, &f, Event::Back);
-    assert_eq!(nav.route(), Some(&Route::Home));
+    assert_eq!(nav.route(), Some(&Route::home()));
 }
 
 #[test]
 fn a_newer_link_replaces_a_waiting_one() {
     let f = Facts::default();
-    let mut nav = Nav::new(Route::Home);
+    let mut nav = Nav::new(Route::home());
     run(&mut nav, &f, Event::Link { link: Link::Lead("p1".into()), now: 0.0 });
     let State::Resolving { attempt: first, .. } = nav.state().clone() else { panic!() };
     run(&mut nav, &f, Event::Link { link: Link::Lead("p2".into()), now: 1.0 });
@@ -258,32 +258,32 @@ fn a_newer_link_replaces_a_waiting_one() {
     assert_eq!(want, Want::Lead { project: "p2".into() });
     assert_ne!(first, second);
     assert_eq!(run(&mut nav, &f, Event::Due { attempt: first, now: 100.0 }), vec![], "the replaced link's timer is stale");
-    assert_eq!(nav.state().back(), &[Route::Home], "waiting adds nothing to history");
+    assert_eq!(nav.state().back(), &[Route::home()], "waiting adds nothing to history");
 }
 
 #[test]
 fn moving_away_from_a_waiting_link_drops_it() {
     let f = Facts::default();
-    let mut nav = Nav::new(Route::Home);
+    let mut nav = Nav::new(Route::home());
     run(&mut nav, &f, Event::Link { link: Link::Lead("p1".into()), now: 0.0 });
     let fx = run(&mut nav, &f, Event::Back);
-    assert_eq!(nav.route(), Some(&Route::Home));
-    assert_eq!(fx, vec![Effect::Arrive(Route::Home), Effect::Persist]);
+    assert_eq!(nav.route(), Some(&Route::home()));
+    assert_eq!(fx, vec![Effect::Arrive(Route::home()), Effect::Persist]);
     assert_eq!(run(&mut nav, &facts(), Event::Catalog), vec![], "the dropped link does not land later");
-    assert_eq!(nav.route(), Some(&Route::Home));
+    assert_eq!(nav.route(), Some(&Route::home()));
 }
 
 #[test]
 fn a_lead_link_to_a_project_without_a_lead_is_gone() {
     let f = facts();
-    let mut nav = Nav::new(Route::Home);
+    let mut nav = Nav::new(Route::home());
     let fx = run(&mut nav, &f, Event::Link { link: Link::Lead("p2".into()), now: 0.0 });
-    assert_eq!(nav.state(), &State::Gone { route: Route::project("p2"), why: GoneWhy::NoLead, back: vec![Route::Home], fwd: vec![] });
-    assert_eq!(fx, vec![Effect::Leave(Route::Home), Effect::Persist]);
+    assert_eq!(nav.state(), &State::Gone { route: Route::project("p2"), why: GoneWhy::NoLead, back: vec![Route::home()], fwd: vec![] });
+    assert_eq!(fx, vec![Effect::Leave(Route::home()), Effect::Persist]);
     run(&mut nav, &f, Event::Link { link: Link::Lead("p404".into()), now: 0.0 });
     assert!(matches!(nav.state(), State::Gone { why: GoneWhy::ProjectMissing, .. }));
 
-    let mut waiting = Nav::new(Route::Home);
+    let mut waiting = Nav::new(Route::home());
     run(&mut waiting, &Facts::default(), Event::Link { link: Link::Lead("p2".into()), now: 0.0 });
     run(&mut waiting, &f, Event::Catalog);
     assert!(matches!(waiting.state(), State::Gone { why: GoneWhy::NoLead, .. }), "a lead link that waited for the catalog is gone once it lists the project without a lead");
@@ -293,13 +293,13 @@ fn a_lead_link_to_a_project_without_a_lead_is_gone() {
 fn an_uninstalled_page_is_gone_and_comes_back_when_reinstalled() {
     let mut f = facts();
     f.slots = Some(Default::default());
-    let mut nav = Nav::new(Route::Home);
-    run(&mut nav, &f, Event::Link { link: Link::Route(Route::Page { slot: map() }), now: 0.0 });
+    let mut nav = Nav::new(Route::home());
+    run(&mut nav, &f, Event::Link { link: Link::Route(Route::app_page(map())), now: 0.0 });
     assert!(matches!(nav.state(), State::Gone { why: GoneWhy::SlotMissing, .. }));
     f.slots.get_or_insert_default().insert(map());
     let fx = run(&mut nav, &f, Event::Catalog);
-    assert_eq!(nav.route(), Some(&Route::Page { slot: map() }));
-    assert_eq!(fx, vec![Effect::MountPage(map()), Effect::Arrive(Route::Page { slot: map() }), Effect::Persist]);
+    assert_eq!(nav.route(), Some(&Route::app_page(map())));
+    assert_eq!(fx, vec![Effect::MountPage(map()), Effect::Arrive(Route::app_page(map())), Effect::Persist]);
 }
 
 #[test]
@@ -318,25 +318,25 @@ fn a_route_whose_subject_vanishes_turns_gone_in_every_tab() {
 #[test]
 fn closing_the_last_tab_leaves_one_on_home() {
     let f = facts();
-    let mut nav = Nav::new(Route::Home);
-    go(&mut nav, &f, Route::Page { slot: map() });
+    let mut nav = Nav::new(Route::home());
+    go(&mut nav, &f, Route::app_page(map()));
     let fx = run(&mut nav, &f, Event::CloseTab(0));
-    assert_eq!(nav.tabs(), &[State::showing(Route::Home)]);
+    assert_eq!(nav.tabs(), &[State::showing(Route::home())]);
     assert_eq!(nav.active(), 0);
-    assert_eq!(fx, vec![Effect::Leave(Route::Page { slot: map() }), Effect::UnmountPage(map()), Effect::Arrive(Route::Home), Effect::Persist]);
+    assert_eq!(fx, vec![Effect::Leave(Route::app_page(map())), Effect::UnmountPage(map()), Effect::Arrive(Route::home()), Effect::Persist]);
 }
 
 #[test]
 fn closing_a_tab_shows_its_neighbour() {
     let f = facts();
-    let mut nav = Nav::new(Route::Home);
+    let mut nav = Nav::new(Route::home());
     run(&mut nav, &f, Event::NewTab(Route::session("s1")));
     run(&mut nav, &f, Event::NewTab(Route::session("s2")));
     run(&mut nav, &f, Event::ActivateTab(1));
     run(&mut nav, &f, Event::CloseTab(1));
     assert_eq!((nav.active(), nav.route()), (1, Some(&Route::session("s2"))), "the tab to the right takes the closed tab's place");
     run(&mut nav, &f, Event::CloseTab(1));
-    assert_eq!((nav.active(), nav.route()), (0, Some(&Route::Home)), "closing the rightmost shows the one to its left");
+    assert_eq!((nav.active(), nav.route()), (0, Some(&Route::home())), "closing the rightmost shows the one to its left");
     run(&mut nav, &f, Event::NewTab(work()));
     let fx = run(&mut nav, &f, Event::CloseTab(0));
     assert_eq!((nav.active(), nav.route()), (0, Some(&work())), "closing a tab behind the active one keeps the same tab active");
@@ -347,13 +347,13 @@ fn closing_a_tab_shows_its_neighbour() {
 #[test]
 fn each_tab_keeps_its_own_history() {
     let f = facts();
-    let mut nav = Nav::new(Route::Home);
+    let mut nav = Nav::new(Route::home());
     go(&mut nav, &f, Route::project("p1"));
     run(&mut nav, &f, Event::NewTab(Route::session("s1")));
     go(&mut nav, &f, work());
     run(&mut nav, &f, Event::ActivateTab(0));
     run(&mut nav, &f, Event::Back);
-    assert_eq!(nav.route(), Some(&Route::Home));
+    assert_eq!(nav.route(), Some(&Route::home()));
     run(&mut nav, &f, Event::ActivateTab(1));
     run(&mut nav, &f, Event::Back);
     assert_eq!(nav.route(), Some(&Route::session("s1")));
@@ -362,7 +362,7 @@ fn each_tab_keeps_its_own_history() {
 #[test]
 fn moving_a_tab_keeps_the_same_tab_active() {
     let f = facts();
-    let mut nav = Nav::new(Route::Home);
+    let mut nav = Nav::new(Route::home());
     run(&mut nav, &f, Event::NewTab(Route::session("s1")));
     run(&mut nav, &f, Event::NewTab(Route::session("s2")));
     run(&mut nav, &f, Event::ActivateTab(1));
@@ -372,19 +372,19 @@ fn moving_a_tab_keeps_the_same_tab_active() {
     assert_eq!((nav.active(), nav.route()), (1, Some(&Route::session("s1"))));
     run(&mut nav, &f, Event::MoveTab(2, 0));
     assert_eq!((nav.active(), nav.route()), (2, Some(&Route::session("s1"))));
-    assert_eq!(nav.tabs().iter().map(|t| t.route().cloned()).collect::<Vec<_>>(), vec![Some(Route::Home), Some(Route::session("s2")), Some(Route::session("s1"))]);
+    assert_eq!(nav.tabs().iter().map(|t| t.route().cloned()).collect::<Vec<_>>(), vec![Some(Route::home()), Some(Route::session("s2")), Some(Route::session("s1"))]);
     assert_eq!(run(&mut nav, &f, Event::MoveTab(0, 3)), vec![]);
 }
 
 #[test]
 fn switching_tabs_leaves_one_route_and_arrives_at_the_other() {
     let f = facts();
-    let mut nav = Nav::new(Route::Project { key: "p1".into(), view: ProjectView::Page(map()) });
+    let mut nav = Nav::new(Route::project_view("p1", ProjectView::Page(map())));
     let fx = run(&mut nav, &f, Event::NewTab(Route::session("s1")));
     assert_eq!(
         fx,
         vec![
-            Effect::Leave(Route::Project { key: "p1".into(), view: ProjectView::Page(map()) }),
+            Effect::Leave(Route::project_view("p1", ProjectView::Page(map()))),
             Effect::UnmountPage(map()),
             Effect::SwitchComposer { from: None, to: Some("s1".into()) },
             Effect::Arrive(Route::session("s1")),
@@ -397,30 +397,30 @@ fn switching_tabs_leaves_one_route_and_arrives_at_the_other() {
 #[test]
 fn a_replaced_route_keeps_the_tabs_history_without_itself() {
     let f = facts();
-    let mut nav = Nav::new(Route::Home);
-    go(&mut nav, &f, Route::NewSession { project: None });
+    let mut nav = Nav::new(Route::home());
+    go(&mut nav, &f, Route::new_chat(None));
     let fx = run(&mut nav, &f, Event::Replace(Route::session("s1")));
-    assert_eq!(fx, vec![Effect::Leave(Route::NewSession { project: None }), Effect::SwitchComposer { from: None, to: Some("s1".into()) }, Effect::Arrive(Route::session("s1")), Effect::Persist]);
-    assert_eq!(nav.state().back(), &[Route::Home]);
+    assert_eq!(fx, vec![Effect::Leave(Route::new_chat(None)), Effect::SwitchComposer { from: None, to: Some("s1".into()) }, Effect::Arrive(Route::session("s1")), Effect::Persist]);
+    assert_eq!(nav.state().back(), &[Route::home()]);
     run(&mut nav, &f, Event::Back);
-    assert_eq!(nav.route(), Some(&Route::Home), "back skips the form the session replaced");
+    assert_eq!(nav.route(), Some(&Route::home()), "back skips the form the session replaced");
 }
 
 #[test]
 fn a_tab_opened_behind_sits_beside_the_active_one_and_leaves_it_on_screen() {
     let f = facts();
-    let mut nav = Nav::new(Route::Home);
+    let mut nav = Nav::new(Route::home());
     run(&mut nav, &f, Event::NewTab(Route::session("s1")));
     run(&mut nav, &f, Event::ActivateTab(0));
     assert_eq!(run(&mut nav, &f, Event::OpenBehind(Route::session("s2"))), vec![Effect::Persist]);
-    assert_eq!((nav.active(), nav.route()), (0, Some(&Route::Home)));
-    assert_eq!(nav.tabs().iter().map(|t| t.route().cloned()).collect::<Vec<_>>(), vec![Some(Route::Home), Some(Route::session("s2")), Some(Route::session("s1"))]);
+    assert_eq!((nav.active(), nav.route()), (0, Some(&Route::home())));
+    assert_eq!(nav.tabs().iter().map(|t| t.route().cloned()).collect::<Vec<_>>(), vec![Some(Route::home()), Some(Route::session("s2")), Some(Route::session("s1"))]);
 }
 
 #[test]
 fn a_tab_keeps_its_id_through_moves_and_closes_and_a_reused_slot_gets_a_new_one() {
     let f = facts();
-    let mut nav = Nav::restore(vec![Route::Home, Route::session("s1"), Route::session("s2")], 1);
+    let mut nav = Nav::restore(vec![Route::home(), Route::session("s1"), Route::session("s2")], 1);
     let s2 = nav.ids()[2];
     run(&mut nav, &f, Event::MoveTab(2, 0));
     run(&mut nav, &f, Event::CloseTab(2));

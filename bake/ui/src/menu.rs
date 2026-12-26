@@ -295,7 +295,8 @@ type Choose = Rc<dyn Fn(String) -> TxHandler>;
 pub struct Select {
     key: String,
     title: Option<String>,
-    options: Vec<String>,
+    /// What each is known by, and what it says.
+    options: Vec<(String, String)>,
     current: Option<String>,
     closed_as: bool,
     open: bool,
@@ -307,7 +308,19 @@ pub struct Select {
 impl Select {
     pub fn new<T: AsRef<str>>(key: impl Into<String>, options: &[T]) -> Select {
         let key = key.into();
-        Select { field: rune_kit::Select::new(key.clone(), options), options: options.iter().map(|o| o.as_ref().to_string()).collect(), key, title: None, current: None, closed_as: false, open: false, close: None, choose: None }
+        let field = rune_kit::Select::new(key.clone(), options);
+        Select::made(key, field, options.iter().map(|o| (o.as_ref().to_string(), o.as_ref().to_string())).collect())
+    }
+
+    /// Options that may say the same. `current` and `on_choose` go by what each is known by, which comes first.
+    pub fn known(key: impl Into<String>, options: Vec<(String, String)>) -> Select {
+        let key = key.into();
+        let field = rune_kit::Select::options(key.clone(), options.iter().map(|(id, label)| rune_kit::SelectOption::new(id.clone(), label.clone())));
+        Select::made(key, field, options)
+    }
+
+    fn made(key: String, field: rune_kit::Select, options: Vec<(String, String)>) -> Select {
+        Select { field, options, key, title: None, current: None, closed_as: false, open: false, close: None, choose: None }
     }
 
     fn field(mut self, change: impl FnOnce(rune_kit::Select) -> rune_kit::Select) -> Select {
@@ -384,9 +397,9 @@ impl Select {
             return reads(field, whole);
         }
         if self.open {
-            let rows = self.options.iter().enumerate().flat_map(|(i, option)| {
-                let mut item = MenuItem::new(option.clone()).checked(self.current.as_ref() == Some(option));
-                item.select = self.choose.as_ref().map(|choose| (choose(option.clone()), Box::new(|item| item) as Wire<rune_kit::MenuItem>));
+            let rows = self.options.iter().enumerate().flat_map(|(i, (id, option))| {
+                let mut item = MenuItem::new(option.clone()).checked(self.current.as_ref() == Some(id));
+                item.select = self.choose.as_ref().map(|choose| (choose(id.clone()), Box::new(|item| item) as Wire<rune_kit::MenuItem>));
                 item.rows(format!("{}-{i}", self.key), 0.0, k)
             });
             let body = col().w_full().children(rows);

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 pub const KEPT_CALLS: usize = 20;
+pub const KEPT_IDS: usize = 500;
 pub const UNFINISHED: &str = "process_terminated_or_unknown";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +50,8 @@ pub struct Attempt {
     pub failed_at: Option<String>,
     #[serde(default)]
     pub owner: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    past: bool,
     #[serde(skip)]
     clock: f64,
 }
@@ -57,6 +60,7 @@ pub struct Attempt {
 pub struct Trail {
     pub attempts: Vec<Attempt>,
     pub changed: bool,
+    past: Vec<Attempt>,
     own: Vec<String>,
     pid: u32,
 }
@@ -68,7 +72,8 @@ impl Trail {
 
     pub fn parse(saved: &str) -> Result<Trail, String> {
         let attempts: Vec<Attempt> = serde_json::from_str(saved).map_err(|e| e.to_string())?;
-        Ok(Trail { attempts, ..Trail::default() })
+        let (past, attempts) = attempts.into_iter().partition(|a| a.past);
+        Ok(Trail { attempts, past, ..Trail::default() })
     }
 
     pub fn load(saved: &str, pid: u32, alive: impl Fn(u32) -> bool) -> Result<Trail, String> {
@@ -97,6 +102,7 @@ impl Trail {
         attempts.extend(self.attempts.drain(..).filter(|a| own.contains(&a.id)));
         attempts.sort_by_key(|a| (a.started_ms, a.owner));
         self.attempts = attempts;
+        self.past.extend(saved.past);
         self.own = own;
         self.close_orphans(&alive);
         self.cap();
@@ -108,19 +114,29 @@ impl Trail {
         self.attempts.retain(|a| {
             let drop = extra > 0 && a.cause.is_some();
             extra -= usize::from(drop);
+            if drop {
+                self.past.push(Attempt { id: a.id.clone(), started_ms: a.started_ms, cause: a.cause.clone(), owner: a.owner, past: true, ..Attempt::default() });
+            }
             !drop
         });
+        self.past.sort_by(|a, b| (a.started_ms, a.owner, &a.id).cmp(&(b.started_ms, b.owner, &b.id)));
+        self.past.dedup_by(|a, b| a.id == b.id);
+        self.past.drain(..self.past.len().saturating_sub(KEPT_IDS));
         let attempts = &self.attempts;
         self.own.retain(|id| attempts.iter().any(|a| a.id == *id));
         self.attempts.len() < before
     }
 
     pub fn save(&self) -> String {
-        serde_json::to_string(&self.attempts).unwrap_or_else(|_| "[]".into())
+        serde_json::to_string(&self.past.iter().chain(&self.attempts).collect::<Vec<_>>()).unwrap_or_else(|_| "[]".into())
     }
 
     pub fn last(&self) -> Option<&Attempt> {
         self.attempts.iter().rev().find(|a| self.own.contains(&a.id)).or(self.attempts.last())
+    }
+
+    pub fn over(&self, id: &str) -> bool {
+        self.attempts.iter().chain(&self.past).any(|a| a.id == id && a.cause.is_some())
     }
 
     pub fn begin(&mut self, id: &str, clock: f64) {

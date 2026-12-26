@@ -259,6 +259,7 @@ for host in claude-host browser-host extension-host; do
 done
 test -f "$STAGE_DIR/claude-host/node_modules/@anthropic-ai/claude-agent-sdk/package.json"
 test -f "$STAGE_DIR/browser-host/node_modules/playwright-core/package.json"
+test -f "$STAGE_DIR/browser-host/node_modules/@zmerchant/browser-tabs/package.json"
 if [ -f "$REPO_DIR/scripts/fetch-node.sh" ]; then
 	"$REPO_DIR/scripts/fetch-node.sh" "$(uname -s | tr "[:upper:]" "[:lower:]")" "$(uname -m | sed "s/x86_64/amd64/;s/aarch64/arm64/")" "$STAGE_DIR"
 elif [ -d "$REPO_DIR/runtime" ]; then

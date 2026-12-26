@@ -41,11 +41,16 @@ pub fn led_by<'a>(s: &'a App, session: &str) -> Option<&'a crate::over::Project>
     s.ov.d.projects.iter().find(|p| p.lead.as_deref() == Some(session))
 }
 
-fn wanted(s: &App) -> Option<String> {
-    let lead = match s.route() {
-        Some(agenthail_ui::nav::Route::Session { id }) => id.clone(),
-        Some(agenthail_ui::nav::Route::Project { key, .. }) => s.ov.d.project(key)?.lead.clone()?,
-        _ => return None,
+fn wanted(s: &App) -> Vec<String> {
+    let mut all: Vec<String> = in_use(s).into_iter().collect();
+    all.extend(super::follow::led(s).into_iter().filter(|key| !all.contains(key)).collect::<Vec<_>>());
+    all
+}
+
+fn in_use(s: &App) -> Option<String> {
+    let lead = match s.route()?.project_key() {
+        Some(key) => s.ov.d.project(key)?.lead.clone()?,
+        None => s.route()?.session_id()?.to_string(),
     };
     led_by(s, &lead).map(|p| p.key.clone())
 }
@@ -96,7 +101,7 @@ pub fn reopened(s: &mut App) {
 fn refresh(s: &mut App, projects: Vec<String>) {
     let shown = wanted(s);
     for project in projects {
-        if shown.as_deref() == Some(project.as_str()) {
+        if shown.contains(&project) {
             read(s, &project);
         } else if let Some(c) = s.readies.counts.get_mut(&project) {
             if c.asked {
@@ -116,7 +121,7 @@ pub fn poll(s: &mut App) -> bool {
             count.asked = false;
             std::mem::take(&mut count.stale)
         };
-        if stale && wanted(s).as_deref() != Some(project.as_str()) {
+        if stale && !wanted(s).contains(&project) {
             s.readies.counts.remove(&project);
             changed = true;
             continue;
@@ -138,13 +143,14 @@ pub fn poll(s: &mut App) -> bool {
             read(s, &project);
         }
     }
-    let Some(project) = wanted(s) else { return changed };
-    let due = match s.readies.counts.get(&project) {
-        None => true,
-        Some(c) => !c.asked && c.retry_at.is_some_and(agenthail_ui::wake::due),
-    };
-    if due {
-        read(s, &project);
+    for project in wanted(s) {
+        let due = match s.readies.counts.get(&project) {
+            None => true,
+            Some(c) => !c.asked && c.retry_at.is_some_and(agenthail_ui::wake::due),
+        };
+        if due {
+            read(s, &project);
+        }
     }
     changed
 }

@@ -1,7 +1,9 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
-use feed::shortcuts::{COMMANDS, Shortcuts, Stored};
+use feed::shortcuts::Stored;
+
+use crate::commands::Shortcuts;
 use rune::{Chord, Shortcut};
 
 struct Bound {
@@ -12,7 +14,7 @@ struct Bound {
 
 impl Bound {
     fn new(saved: Shortcuts, generation: u64) -> Bound {
-        let chords = COMMANDS.iter().filter_map(|c| Some((c.id, saved.spec(c.id)?.parse().ok()?))).collect();
+        let chords = crate::commands::all().iter().filter_map(|c| Some((c.id, saved.spec(c.id)?.parse().ok()?))).collect();
         Bound { saved, chords, generation }
     }
 }
@@ -39,6 +41,15 @@ pub fn any_app() -> Option<Shortcut> {
 
 pub fn generation() -> u64 {
     with_bound(|b| b.generation)
+}
+
+/// Plugins brought commands or took some away.
+pub fn commands_changed() {
+    BOUND.with_borrow_mut(|b| {
+        if let Some(bound) = b.take() {
+            *b = Some(Bound::new(bound.saved, bound.generation + 1));
+        }
+    });
 }
 
 pub fn read<R>(f: impl FnOnce(&Shortcuts) -> R) -> R {
@@ -85,7 +96,9 @@ pub fn keycaps(shortcut: &Shortcut) -> String {
 
 #[cfg(all(target_os = "macos", not(test)))]
 mod store {
-    use feed::shortcuts::{ANY_APP_KEY, DOMAIN, KEY, Shortcuts};
+    use feed::shortcuts::{ANY_APP_KEY, DOMAIN, KEY};
+
+    use crate::commands::Shortcuts;
     use objc2::AllocAnyThread;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
@@ -141,7 +154,9 @@ mod store {
 mod store {
     use std::path::PathBuf;
 
-    use feed::shortcuts::{ANY_APP_ID, Shortcuts};
+    use feed::shortcuts::ANY_APP_ID;
+
+    use crate::commands::Shortcuts;
     use serde_json::{Map, Value};
 
     fn path() -> Option<PathBuf> {
@@ -175,7 +190,7 @@ mod store {
 mod store {
     use std::cell::RefCell;
 
-    use feed::shortcuts::Shortcuts;
+    use crate::commands::Shortcuts;
 
     thread_local! {
         pub static SAVED: RefCell<Shortcuts> = RefCell::new(Shortcuts::default());

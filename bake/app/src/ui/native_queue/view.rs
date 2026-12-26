@@ -10,6 +10,7 @@ use crate::App;
 use agenthail_ui::icons;
 use agenthail_ui::theme::{self, BODY, META, ink, fail, ink3, ink2, hover};
 use crate::ui::rail::rail_section_with;
+use crate::ui::spot::Spot;
 
 fn small(label: &str, key: &str, disabled: bool, on: impl Fn(&mut App) + 'static, k: &Kit) -> El {
     Button::new(label).variant(ButtonVariant::Neutral).control_size(ControlSize::Small).disabled(disabled).on_press(on).build(k).key(key)
@@ -19,7 +20,7 @@ fn menu_key(item: &str) -> String {
     format!("codex-queue-{item}")
 }
 
-fn item_row(session: &str, item: &nq::Submission, can_write: bool, busy: bool, k: &Kit) -> El {
+fn item_row(at: Spot, session: &str, item: &nq::Submission, can_write: bool, busy: bool, k: &Kit) -> El {
     let shown = item.shown_text();
     let mut r = row().key(format!("codex-queue-row-{}", item.id)).w_full().gap(6.0).items_start().child(text(shown.clone()).font(k.text(META)).color(theme::ink()).wrap_anywhere().max_lines(3).grow(1.0).min_w(0.0).help(shown));
     if can_write {
@@ -29,9 +30,9 @@ fn item_row(session: &str, item: &nq::Submission, can_write: bool, busy: bool, k
             .control_size(ControlSize::Small)
             .label("Queue item actions")
             .disabled(busy)
-            .on_press(move |s: &mut App| super::open_row_menu(s, &session, &id))
+            .on_press(move |s: &mut App| super::open_row_menu_at(s, at, &session, &id))
             .build(k)
-            .key(format!("{}-trigger", menu_key(&item.id)));
+            .key(format!("{}-trigger", at.key(&menu_key(&item.id))));
         r = r.child(more);
     }
     r
@@ -67,7 +68,7 @@ pub(crate) fn section(s: &App, x: &Session, k: &Kit) -> Option<El> {
     } else if !q.loaded {
         body = body.child(text(nq::LOADING).font(k.text(META)).color(ink2()));
     }
-    body = body.children(q.items.iter().map(|i| item_row(&x.id, i, can_write, busy, k)));
+    body = body.children(q.items.iter().map(|i| item_row(Spot::drawn(s), &x.id, i, can_write, busy, k)));
     if q.next_cursor.is_some() {
         let load = text("Load more").font(k.text(META)).color(if busy { ink3() } else { ink() }).key("codex-queue-more");
         let id = x.id.clone();
@@ -101,7 +102,7 @@ fn row_menu(s: &App, session: &str, item_id: &str, layer: &mut Vec<El>, k: &Kit)
             act(s, &session, a.clone());
         }
     };
-    let mut m = Menu::new(menu_key(item_id)).title("Queued message").open(true).min_width(180.0).on_close(|s: &mut App| s.native_queue.menu = None);
+    let mut m = Menu::new(s.menus.at.key(&menu_key(item_id))).title("Queued message").open(true).min_width(180.0).on_close(|s: &mut App| s.native_queue.menu = None);
     m = m.item(MenuItem::new("Start now").key("codex-queue-start-now").on_select(run(Act::Start(Some(item.id.clone())))));
     if let Some(original) = item.editable_text() {
         let (session, id) = (session.to_string(), item.id.clone());

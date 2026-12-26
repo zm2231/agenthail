@@ -3,7 +3,7 @@ use feed::basis::{Basis, BasisView};
 use feed::catalog::OpenRequest;
 
 use super::*;
-use crate::views::{Key, Place};
+use crate::views::Key;
 
 fn heading(label: &str, k: &Kit) -> El {
     text(label.to_string()).font(k.text(CAPTION)).color(ink2())
@@ -46,7 +46,7 @@ fn bullets(items: &[String], k: &Kit) -> El {
 }
 
 fn view_el(s: &App, request: &str, view: &BasisView, k: &Kit) -> El {
-    let key = Key::new(&view.session_id, &view.name, Place::Pinned(view.version));
+    let key = Key::on_card(s, &view.session_id, &view.name, view.version, request);
     let height = s.views.height(&key, 360);
     let live = if view.live { " · live" } else { "" };
     let title = view.shown_title().to_string();
@@ -66,8 +66,8 @@ fn view_el(s: &App, request: &str, view: &BasisView, k: &Kit) -> El {
                 s.asks.comment_views.insert(request_id.clone(), pin.clone());
             }
         });
-    let big = view.clone();
-    let enlarged = s.asks.enlarged.as_ref() == Some(view);
+    let big = (view.clone(), key.clone());
+    let enlarged = s.asks.enlarged.as_ref().is_some_and(|(_, shown)| *shown == key);
     let enlarge = row()
         .key(format!("basis-view-enlarge-{}-{}", view.name, view.version))
         .px(6.0)
@@ -78,8 +78,11 @@ fn view_el(s: &App, request: &str, view: &BasisView, k: &Kit) -> El {
         .on_press(move |s: &mut App| s.asks.enlarged = Some(big.clone()));
     let shown = if enlarged {
         placeholder(&key, "Shown enlarged", k)
-    } else if s.views.is_live(&key) {
+    } else if s.views.is_live(&key) || s.views.slot(&key).is_some() && !s.views.is_parked(&key) {
+        // One in a panel that's closing keeps it as it slides away.
         crate::ui::panel::frame(s, &key, Some(height), k)
+    } else if !s.views.is_parked(&key) {
+        placeholder(&key, "Loading the view…", k)
     } else {
         let ask = key.clone();
         placeholder(&key, "Show the view", k).hover(hover()).on_press(move |s: &mut App| s.views.ask(&ask))
@@ -105,9 +108,8 @@ fn placeholder(key: &Key, label: &str, k: &Kit) -> El {
 }
 
 pub(crate) fn enlarged_dialog(s: &App, layer: &mut Vec<El>, k: &Kit) {
-    let Some(view) = &s.asks.enlarged else { return };
-    let key = Key::new(&view.session_id, &view.name, Place::Pinned(view.version));
-    let body = if s.views.is_live(&key) { crate::ui::panel::frame_on_top(s, &key, Some(640.0), k) } else { placeholder(&key, "This decision is no longer open", k) };
+    let Some((view, key)) = &s.asks.enlarged else { return };
+    let body = if s.views.is_live(key) { crate::ui::panel::frame_on_top(s, key, Some(640.0), k) } else { placeholder(key, "This decision is no longer open", k) };
     Dialog::new("basis-view-enlarged", format!("{} · version {}", view.shown_title(), view.version))
         .description("The version this decision rests on.")
         .open(true)
@@ -201,18 +203,20 @@ fn comments_el(basis: &Basis, k: &Kit) -> Option<El> {
 }
 
 fn composer(s: &App, request: &OpenRequest, session: &str, busy: bool, k: &Kit) -> El {
-    let id = request.id.clone();
+    let id = super::answers::key(s, session, &request.id);
     let key = crate::over::inbox::comment_key(&id);
     let quote = s.asks.quotes.get(&id).cloned();
     let on_view = s.asks.comment_views.get(&id).map(|v| v.name.clone());
     let typed = s.typed.get(&key).is_some_and(|t| !t.text.trim().is_empty());
-    let (session_id, request_id) = (session.to_string(), id.clone());
-    let send: Option<super::waiting::Submit> = (!busy).then(|| {
+    let (session_id, request_id) = (session.to_string(), request.id.clone());
+    // One that may be there already isn't sent again unasked, unless that can't post it twice.
+    let again = super::answers::unsettled(s, session, &request.id).filter(|_| !busy);
+    let send: Option<super::waiting::Submit> = (!busy && again != Some(false)).then(|| {
         let (session_id, request_id) = (session_id.clone(), request_id.clone());
         Box::new(move |s: &mut App, _: String| crate::over::inbox::comment(s, &session_id, &request_id)) as super::waiting::Submit
     });
-    let button = Button::new("Comment").variant(ButtonVariant::Neutral).build(k).key("basis-comment");
-    let button = if busy || !typed { button.opacity(0.5) } else { button.on_press(move |s: &mut App| crate::over::inbox::comment(s, &session_id, &request_id)) };
+    let button = Button::new(if again.is_some() { "Send again" } else { "Comment" }).variant(ButtonVariant::Neutral).build(k).key("basis-comment");
+    let button = if busy || !typed { button.opacity(0.5) } else { button.on_press(move |s: &mut App| crate::over::inbox::comment_again(s, &session_id, &request_id)) };
     let mut c = col().w_full().gap(6.0).child(note("Comment on a part above, or write a general comment. An open comment holds the decision until the asker revises it. To dismiss it, write the reason here first.".into(), k));
     if let Some(q) = quote {
         let clear = id.clone();
@@ -223,12 +227,15 @@ fn composer(s: &App, request: &OpenRequest, session: &str, busy: bool, k: &Kit) 
     if let Some(v) = on_view {
         c = c.child(note(format!("On the view {v}"), k));
     }
+    let told = again.map(|once| if once { "This comment was sent, not confirmed. Sending it again can't post it twice." } else { "This comment was sent, not confirmed, so it may be there already. Sending it again can post it twice." });
+    c = c.children(told.map(|t| note(t.into(), k).key("basis-comment-unsettled")));
     c.child(row().w_full().gap(8.0).items_center().child(col().grow(1.0).min_w(0.0).child(super::waiting::own_words(s, key, "Comment, or the reason you dismiss it", send, k))).child(button))
 }
 
 pub(crate) fn basis_el(s: &App, request: &OpenRequest, session: &str, busy: bool, k: &Kit) -> Option<El> {
     let basis = request.basis()?;
-    let id = request.id.as_str();
+    let id = super::answers::key(s, session, &request.id);
+    let id = id.as_str();
     let mut head = col()
         .w_full()
         .gap(4.0)
@@ -249,7 +256,7 @@ pub(crate) fn basis_el(s: &App, request: &OpenRequest, session: &str, busy: bool
         head = head.child(text(format!("This is revision {}; a newer one replaced it.", basis.revision)).font(k.text(META)).color(you()).wrap());
     }
     let body = col()
-        .key(format!("basis-{id}"))
+        .key(format!("basis-{}", request.id))
         .w_full()
         .gap(14.0)
         .child(head)

@@ -73,6 +73,12 @@ pub fn open_url(url: &str) {
     let _ = std::process::Command::new(if cfg!(target_os = "macos") { "open" } else { "xdg-open" }).arg(url).spawn();
 }
 
+pub fn open_settings(url: &str) {
+    if url.starts_with("x-apple.systempreferences:") {
+        let _ = std::process::Command::new("open").arg(url).spawn();
+    }
+}
+
 pub fn mark_downloaded(file: &Path) -> bool {
     let stamp = format!("0081;{:08x};Agenthail;", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or_default());
     std::process::Command::new("/usr/bin/xattr").args(["-w", "com.apple.quarantine", &stamp]).arg(file).status().is_ok_and(|s| s.success())

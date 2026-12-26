@@ -3,6 +3,7 @@ use feed::derive::PHASES;
 use rune_kit::Kit;
 use super::*;
 use super::chat_look as look;
+use super::spot::Spot;
 
 pub(crate) fn rail_section(title: &str, body: El, k: &Kit) -> El {
     rail_section_with(title, Vec::new(), body, k)
@@ -72,7 +73,7 @@ fn on_this_work(s: &App, x: &Session, work: &feed::catalog::HeldWork, yours: boo
         meta = meta.child(link_text(format!("work-pr-{}", p.number), format!("PR #{}", p.number), k).help(p.title.clone()).on_press(move |_: &mut App| open_link(&url)));
     }
     let open = key.clone();
-    meta = meta.child(spacer()).child(link_text("open-work-page".into(), "Open work page".into(), k).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: open.clone() })));
+    meta = meta.child(spacer()).child(link_text("open-work-page".into(), "Open work page".into(), k).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::work(open.clone()))));
     let mut body = col().w_full().gap(space::S12).child(text(work.text.clone()).font(k.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink()).wrap_anywhere().max_lines(3)).child(phase_stepper(phase, &state, &steps, &crate::over::ui::Step { yours, working: x.state(s.ov.d.shown) == State::Working, shipped: state == "done" }, k)).child(meta);
     if let Some(i) = item.filter(|i| !i.acceptance.is_empty()) {
         body = body.child(note("Expected", i.acceptance.clone(), k));
@@ -84,7 +85,7 @@ fn on_this_work(s: &App, x: &Session, work: &feed::catalog::HeldWork, yours: boo
     let others: Vec<_> = x.held_work.iter().filter(|w| w.key() != key).collect();
     if !others.is_empty() {
         let rows = col().w_full().gap(space::S2).children(others.into_iter().take(6).map(|w| {
-            let item = w.key();
+            let (chat, item) = (x.id.clone(), w.key());
             row()
                 .key(format!("held-{}-{}", w.project_key, w.item_id))
                 .gap(space::S8)
@@ -94,7 +95,7 @@ fn on_this_work(s: &App, x: &Session, work: &feed::catalog::HeldWork, yours: boo
                 .mx(-space::S8)
                 .radius(radius::CONTROL)
                 .hover(agenthail_ui::theme::hover())
-                .on_press(move |s: &mut App| pick_work(s, &item))
+                .on_press(move |s: &mut App| pick_work(s, &chat, &item))
                 .child(text(feed::derive::text::short_id(&w.item_id)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()))
                 .child(text(w.text.clone()).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink()).truncate().grow(1.0).min_w(0.0))
                 .child(text(feed::derive::phase::state_name(&w.state)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()))
@@ -127,12 +128,14 @@ fn changes(s: &App, x: &Session, k: &Kit) -> Option<El> {
     }
     let total_add: usize = files.iter().map(|f| f.added).sum();
     let total_del: usize = files.iter().map(|f| f.removed).sum();
+    let chat = x.id.clone();
     let count = |n: String| text(n).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2());
     let list = col()
         .w_full()
         .gap(space::S2)
         .child(row().w_full().pb(space::S4).gap(space::S8).items_center().child(text(format!("{} files", files.len())).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink())).child(spacer()).child(count(format!("+{total_add}"))).child(count(format!("−{total_del}"))))
         .children(files.iter().take(8).map(|f| {
+            let chat = chat.clone();
             let name = f.path.rsplit('/').next().unwrap_or(&f.path).to_string();
             row()
                 .key(format!("file-{}", f.path))
@@ -143,7 +146,7 @@ fn changes(s: &App, x: &Session, k: &Kit) -> Option<El> {
                 .mx(-space::S8)
                 .radius(radius::CONTROL)
                 .hover(agenthail_ui::theme::hover())
-                .on_press(show_changes)
+                .on_press(move |s: &mut App| if s.selected().is_some() { show_changes(s) } else { crate::over::nav::go(s, agenthail_ui::nav::Route::changes(chat.clone())) })
                 .child(col().grow(1.0).min_w(0.0).child(text(name).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink()).truncate()).child(text(f.path.clone()).font(k.text(agenthail_ui::theme::CAPTION)).color(agenthail_ui::theme::ink3()).truncate()))
                 .children((f.edits > 1).then(|| text(format!("×{}", f.edits)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3())))
                 .child(count(format!("+{}", f.added)))
@@ -162,6 +165,7 @@ fn session_facts(s: &App, x: &Session, k: &Kit) -> El {
         let role = if super::role::writing(s, &x.id) { "Changing…".to_string() } else { role.to_string() };
         facts.insert(0, ("Role", role, source));
     }
+    let at = Spot::drawn(s);
     let rows = col().w_full().gap(space::S4).children(super::chips::rows(s, x, k)).children(facts.into_iter().map(|(name, v, why)| {
         let picks = name == "Role";
         let fact = row()
@@ -178,16 +182,16 @@ fn session_facts(s: &App, x: &Session, k: &Kit) -> El {
             return fact;
         }
         let id = x.id.clone();
-        let fact = fact.key(format!("{}-trigger", super::role::MENU)).px(space::S8).mx(-space::S8).radius(radius::CONTROL).role("button").label("Change role");
-        if super::role::busy(s) { fact.opacity(0.6) } else { fact.hover(agenthail_ui::theme::hover()).on_press(move |s: &mut App| super::role::open_menu(s, &id)) }
+        let fact = fact.key(format!("{}-trigger", at.key(super::role::MENU))).px(space::S8).mx(-space::S8).radius(radius::CONTROL).role("button").label("Change role");
+        if super::role::busy(s) { fact.opacity(0.6) } else { fact.hover(agenthail_ui::theme::hover()).on_press(move |s: &mut App| super::role::open_menu_at(s, at, &id)) }
     }));
     rail_section("Chat", rows, k)
 }
 
 pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
-    let mut parts: Vec<El> = Vec::new();
-    parts.extend(super::ready::led_by(s, &x.id).and_then(|p| super::ready::link(s, &p.key, k)).map(|link| row().w_full().pt(space::S16).gap(space::S8).items_center().child(look::lead_pill(k)).child(spacer()).child(link)));
-    parts.push(session_facts(s, x, k));
+    let led = super::ready::led_by(s, &x.id).and_then(|p| super::ready::link(s, &p.key, k)).map(|link| row().w_full().pt(space::S16).gap(space::S8).items_center().child(look::lead_pill(k)).child(spacer()).child(link));
+    let list = Spot::drawn(s).key("rail");
+    let mut parts = vec![crate::shell::beside::head(&list, 0.0, col().w_full().children(led).child(session_facts(s, x, k)))];
     parts.extend(super::lead_rail::sections(s, x, k));
     if let Some(work) = x.primary_work(s.work_pick.get(&x.id)) {
         let yours = x.state(s.ov.d.shown) == State::NeedsYou;
@@ -224,5 +228,6 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
     parts.extend(super::subagents::section(s, x, k));
     parts.extend(super::inspect::below(s, x, k));
     parts.extend(super::delivery::section(s, x, k));
-    crate::shell::beside::scrolls("rail", col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(col().w_full().px(space::S16).pb(space::S24).children(parts))
+    let scroller = crate::shell::beside::scrolls_headed(&list, col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }), 0.0);
+    Spot::drawn(s).column(s, "rail", &x.id, scroller, col().w_full().px(space::S16).pb(space::S24).children(parts))
 }
