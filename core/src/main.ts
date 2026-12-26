@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 import { NeedsYou, Requests, Sessions } from "./api/index.ts";
 import { startKernel } from "./kernel.ts";
 
+// What agents ask is for this person alone.
+process.umask(0o077);
 const home = process.env.AGENTHAIL_CORE_HOME ?? join(homedir(), ".agenthail", "core");
 await mkdir(home, { recursive: true, mode: 0o700 });
 process.env.AGENTHAIL_CORE_HOME = home;
