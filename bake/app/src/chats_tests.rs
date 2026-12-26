@@ -226,7 +226,12 @@ fn pick(rt: &mut Runtime<App>, was: &str, option: &str) {
 }
 
 fn type_in(rt: &mut Runtime<App>, words: &str) {
-    for c in words.chars() {
+    // However long the letters take here, the search is for the whole of them.
+    let pause = listing::PAUSE.replace(std::time::Duration::from_secs(600));
+    for (i, c) in words.char_indices() {
+        if i + c.len_utf8() == words.len() {
+            listing::PAUSE.set(pause);
+        }
         rt.key(KeyEvent { key: Key::Text(c.into()), mods: Mods::default() });
         rt.frame(DT);
     }

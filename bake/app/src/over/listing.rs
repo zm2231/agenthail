@@ -12,6 +12,19 @@ use agenthail_ui::wake::channel;
 
 const SETTLE: Duration = Duration::from_millis(300);
 const TYPING: Duration = Duration::from_millis(250);
+
+/// How long after a letter the search waits for another. Tests can say.
+fn typing_pause() -> Duration {
+    #[cfg(test)]
+    return PAUSE.get();
+    #[cfg(not(test))]
+    TYPING
+}
+
+#[cfg(test)]
+thread_local! {
+    pub static PAUSE: std::cell::Cell<Duration> = const { std::cell::Cell::new(TYPING) };
+}
 const SOONEST: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, PartialEq)]
@@ -372,8 +385,8 @@ pub fn poll(s: &mut App) -> bool {
     if current != Some(&want) {
         let typing = current.is_some_and(|c| Request { query: want.query.clone(), ..c.clone() } == want);
         if typing && state(s).typed.as_ref().is_none_or(|t| t.0 != want) {
-            state_mut(s).typed = Some((want, Instant::now() + TYPING));
-            agenthail_ui::wake::due(Instant::now() + TYPING);
+            state_mut(s).typed = Some((want, Instant::now() + typing_pause()));
+            agenthail_ui::wake::due(Instant::now() + typing_pause());
             return changed;
         }
         if typing && state(s).typed.as_ref().is_some_and(|t| !agenthail_ui::wake::due(t.1)) {
