@@ -41,6 +41,7 @@ async function start() {
 			}
 			if (url.pathname === "/api/v1/requests") {
 				const own = service.own[url.searchParams.get("sessionId")!];
+				if (own === 400) return Response.json({ error: { code: "invalid_request" } }, { status: 400 });
 				return own ? Response.json(own) : Response.json({ error: { code: "not_found", message: "session not found" } }, { status: 404 });
 			}
 			service.acts.push({ ...((await request.json()) as Row), key: request.headers.get("idempotency-key") });
@@ -155,6 +156,9 @@ test("a prompt only its terminal can answer is shown, and says so", async () => 
 	expect((await requests.answer({ key: card.key, answer: answerWith({ offer: "allow" }) }, kernel.context)).words).toContain("where the chat runs");
 	await sessions([row]);
 	await settle(["a question"]);
+	await sessions([{ ...row, id: "b", waitingOn: { kind: "approval", id: "w2", since: "" } }]);
+	service.own.b = 400;
+	await settle(["a question", "b approval"]);
 });
 
 test("a slow computer holds up no other", async () => {
@@ -172,4 +176,14 @@ test("a chat that is asking something nobody can read is said to be", async () =
 	while (!requests.sources.value.some(({ name, problem }) => name === "forge" && problem?.includes("Codex"))) await Bun.sleep(5);
 	service.own["forge::a"] = { requests: [{ id: "9", kind: "approval", tool: "Bash", createdAt: "" }] };
 	await settle(["forge::a approval"]);
+});
+
+test("a chat list that can't be read isn't taken for nothing waiting", async () => {
+	const { requests, sessions } = await start();
+	const problem = () => requests.sources.value[0]?.problem;
+	while (problem() !== null) await Bun.sleep(5);
+	await sessions(null as never);
+	while (problem() !== "The list of chats couldn't be read.") await Bun.sleep(5);
+	await sessions([]);
+	while (problem() !== null) await Bun.sleep(5);
 });

@@ -91,7 +91,7 @@ const elsewhere = ({ chat, kind, since, open }: Wait): Request => ({
 });
 
 /** What a chat stopped on, as the service tells one stop from the next: a turn has its own key, the rest reuse theirs. */
-const stopId = ({ key, kind, reason, since }: Decision) => (kind === "turn" ? key : JSON.stringify([key, reason, since ?? ""]));
+const stopId = ({ key, kind, reason, since }: Decision) => (kind === "turn" ? key : Bun.hash(JSON.stringify([key, reason, since ?? ""])).toString(36));
 
 /** A chat that stopped and waits for the person, or work parked on them. */
 export function toStop(place: string, item: Decision): Request {
@@ -111,7 +111,9 @@ export function toStop(place: string, item: Decision): Request {
 
 export function toDecision(request: Request, { offer, answers, values, note }: Answer): object {
 	if (request.kind === "approval" && offer === "deny" && note !== "") return { choices: ["reply"], message: note };
-	if (offer !== null) return { choices: [offer], ...(note && { message: note }), ...(offer === "allow" && request.fields.length > 0 && { content: Object.fromEntries(values.map(({ field, value }) => [field, value])) }) };
+	// A box left empty is left out, unless "" is one of its choices.
+	const filled = values.filter(({ field, value }) => value !== "" || request.fields.some(({ name, options }) => name === field && options.some(({ id }) => id === "")));
+	if (offer !== null) return { choices: [offer], ...(note && { message: note }), ...(offer === "allow" && request.fields.length > 0 && { content: Object.fromEntries(filled.map(({ field, value }) => [field, value])) }) };
 	const typed = answers.filter(({ words }) => words.trim() !== "").map(({ question, words }) => [question, words]);
 	return { choices: answers.flatMap(({ picks }) => picks), answers: Object.fromEntries(typed), ...(note && { message: note }) };
 }
@@ -243,12 +245,15 @@ export async function readPlace(place: string, known: readonly Request[], waits:
 	for (const chat of missing) {
 		const own = await service().get(`/api/v1/requests?sessionId=${encodeURIComponent(chat)}`, signal).catch(() => null);
 		const body = (own?.body ?? {}) as { requests?: GoRequest[] | null; providerError?: string; error?: { code?: string; message?: string } };
+		const only = waits.filter((wait) => wait.chat === chat && !wait.answerable).map(elsewhere);
 		if (own?.status === 200) {
 			if (body.providerError) problems.push(body.providerError);
-			const only = waits.filter((wait) => wait.chat === chat && !wait.answerable).map(elsewhere);
 			await tell({ place, covers: body.providerError ? "nothing" : "chat", chat, requests: [...(body.requests ?? []).map((one) => toRequest(chat, one)), ...only] });
 		} else if (own?.status === 404 && body.error?.code === "not_found") {
 			await tell({ place, covers: "chat", chat, requests: [] });
+		} else if (own?.status === 400 && only.length > 0) {
+			// The service answers nothing for this chat, which its card says already.
+			await tell({ place, covers: "chat", chat, requests: only });
 		} else {
 			problems.push(body.error?.message ?? "A chat's own questions couldn't be read.");
 		}

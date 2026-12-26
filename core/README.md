@@ -21,7 +21,9 @@ reporting what its agent asks; each `Request` lists what it can be answered with
 
 - Every change has a number (`seq`). A reader asks for `changes(after)` and gets what it missed, or everything.
 - Only a whole read closes a request it leaves out, and a read never undoes anything newer than its start.
-- An answer that may have arrived stays marked `unsure`. The answer itself is never stored.
+- An answer that may have arrived stays marked `unsure`. The answer itself is never stored, and a closed card
+  drops what was asked (the database may keep the old text until it next tidies its file).
+- Once this is installed anywhere, changing a stored shape needs a new `version` and a `migrate`.
 
 - Each paired computer is read at its own pace, and one that can't be read says so. A chat that moves keeps its cards.
 

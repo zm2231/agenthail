@@ -262,6 +262,7 @@ test("a form takes only what its fields take, and can be left blank", () => {
 	expect([fill("port", 80), fill("env", "dev"), fill("env", "")]).toEqual([null, null, null]);
 	expect([fill("port", "80"), fill("env", "prod"), fill("other", "x")].every((problem) => problem !== null)).toBe(true);
 	expect(toDecision(form, ALLOW)).toEqual({ choices: ["allow"], content: {} });
+	expect(toDecision(form, answerWith({ offer: "allow", values: [{ field: "env", value: "" }] }))).toEqual({ choices: ["allow"], content: {} });
 	const link = toRequest("a", go({ kind: "input", elicitation: { mode: "url", url: "https://x.test" } }));
 	expect(toDecision(link, ALLOW)).toEqual({ choices: ["allow"] });
 });

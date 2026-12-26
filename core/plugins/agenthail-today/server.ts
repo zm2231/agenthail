@@ -11,6 +11,8 @@ const Questions = local("agenthail.today.questions", { version: 1, params: {}, m
 
 /** What today's list says chats wait on. */
 let waits: readonly Wait[] = [];
+/** Why today's list couldn't be read: a prompt only a terminal can answer may then be missing. */
+let unlisted: string | null = "The list of chats hasn't been read yet.";
 
 export default defineFacet((host) => {
 	host.serve(Bridge, (_params, self) => {
@@ -23,9 +25,11 @@ export default defineFacet((host) => {
 					const now = await readToday(ctx.abortSignal);
 					sessions.set(now.sessions);
 					waits = now.waits;
+					unlisted = null;
 					problem.set("");
 				} catch (error) {
 					// The last list stays: a daemon restarting is no reason to lose it.
+					unlisted = "The list of chats couldn't be read.";
 					problem.set(error instanceof Error ? error.message : String(error));
 				}
 				await sleep(EVERY_MS, ctx);
@@ -43,7 +47,7 @@ export default defineFacet((host) => {
 			const problems = new Map<string, string>();
 			const reading = new Set<string>();
 			const say = () =>
-				requests.setSources({ agent: AGENT, sources: places.map((one) => ({ agent: AGENT, ...one, problem: one.problem ?? problems.get(one.place) ?? null })) }, ctx);
+				requests.setSources({ agent: AGENT, sources: places.map((one) => ({ agent: AGENT, ...one, problem: one.problem ?? problems.get(one.place) ?? (one.place === "" ? unlisted : null) })) }, ctx);
 			const mine = (place: string) => requests.open.value.filter((card) => card.agent === AGENT && card.request.place === place).map((card) => card.request);
 
 			/** Each computer goes at its own pace, so a slow one holds up no other. */
