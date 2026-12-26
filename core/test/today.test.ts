@@ -120,7 +120,7 @@ test("a chat that moves to another computer keeps its cards, and answers go to w
 test("setting a stopped chat aside never sets aside something newer", async () => {
 	const { service, kernel, requests, settle } = await start();
 	const aside = answerWith({ offer: "dismiss" });
-	service.lists[""] = [stop("a", "t1"), { ...stop("b", ""), key: "parked:repo:x/y:W12", kind: "parked" }];
+	service.lists[""] = [stop("a", "t1"), { ...stop("b", ""), key: "parked:repo:x/y:W12", kind: "parked", workItem: "W12" }];
 	await settle(["a stop", "b stop"]);
 	const [a, b] = ["a", "b"].map((chat) => requests.open.value.find(({ request }) => request.chat === chat)!.key);
 	service.lists[""] = [stop("a", "t2"), service.lists[""]![1]!];
@@ -128,6 +128,33 @@ test("setting a stopped chat aside never sets aside something newer", async () =
 	expect(service.acts).toEqual([]);
 	expect((await requests.answer({ key: b!, answer: aside }, kernel.context)).kind).toBe("taken");
 	expect(service.acts).toMatchObject([{ action: "dismiss-decision", workItem: "W12", host: "" }]);
+});
+
+test("a chat that stops again under the same key is another stop", async () => {
+	const { service, kernel, requests, settle } = await start();
+	const failed = (since: string) => ({ ...stop("a", ""), key: "stopped:a", kind: "stopped", reason: "It failed", since });
+	service.lists[""] = [failed("2026-12-26T09:00:00Z")];
+	await settle(["a stop"]);
+	const { key } = requests.open.value[0]!;
+	service.lists[""] = [failed("2026-12-26T09:30:00Z")];
+	expect((await requests.answer({ key, answer: answerWith({ offer: "dismiss" }) }, kernel.context)).kind).toBe("gone");
+	expect(service.acts).toEqual([]);
+	while (requests.open.value[0]?.key === key || !requests.open.value[0]) await Bun.sleep(5);
+	await settle(["a stop"]);
+});
+
+test("a prompt only its terminal can answer is shown, and says so", async () => {
+	const { service, kernel, requests, settle, sessions } = await start();
+	service.lists[""] = [ask("a", "1")];
+	service.own.a = { requests: (ask("a", "1") as { requests: unknown[] }).requests };
+	await settle(["a question"]);
+	const row = { id: "a", surface: "claude", status: "busy", lastActive: "" };
+	await sessions([{ ...row, waitingOn: { kind: "approval", id: "w1", since: "2026-12-26T11:00:00Z" } }]);
+	await settle(["a approval", "a question"]);
+	const card = requests.open.value.find(({ request }) => request.kind === "approval")!;
+	expect((await requests.answer({ key: card.key, answer: answerWith({ offer: "allow" }) }, kernel.context)).words).toContain("where the chat runs");
+	await sessions([row]);
+	await settle(["a question"]);
 });
 
 test("a slow computer holds up no other", async () => {

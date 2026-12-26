@@ -71,7 +71,7 @@ export function toRequest(chat: string, from: GoRequest): Request {
 		link: form?.url || null,
 		offers: offers(from),
 		reason: kind !== "form" && from.kind !== "ask" && !from.noReason,
-		// Only an ask of Agenthail's own reaches the agent as a message; a provider's question takes its answers alone.
+		// An ask is answered by a message, which has room for a note; a prompt the agent holds open takes its answers alone.
 		note: from.kind === "ask" && !from.optionsOnly,
 		blocked: later && later.some(({ secret }) => secret) ? "Codex would show this secret in the chat. Answer it in Codex." : "",
 		typed: !from.optionsOnly,
@@ -80,12 +80,25 @@ export function toRequest(chat: string, from: GoRequest): Request {
 	};
 }
 
+/** What the list of chats says one waits on. */
+export type Wait = { readonly chat: string; readonly kind: string; readonly since: string; readonly open: readonly string[]; readonly answerable: boolean };
+
+/** A prompt only the terminal it's in can answer: shown, so nobody waits on it unseen. */
+const elsewhere = ({ chat, kind, since, open }: Wait): Request => ({
+	...toRequest(chat, { id: open[0] ?? "waiting", kind: kind === "question" || kind === "input" ? kind : "approval", createdAt: since, title: "Waiting for you where it runs" }),
+	offers: [],
+	blocked: "Answer this where the chat runs.",
+});
+
+/** What a chat stopped on, as the service tells one stop from the next: a turn has its own key, the rest reuse theirs. */
+const stopId = ({ key, kind, reason, since }: Decision) => (kind === "turn" ? key : JSON.stringify([key, reason, since ?? ""]));
+
 /** A chat that stopped and waits for the person, or work parked on them. */
 export function toStop(place: string, item: Decision): Request {
 	return {
 		...address(item.sessionId ?? ""),
 		place,
-		id: item.key,
+		id: stopId(item),
 		kind: "stop",
 		title: item.workTitle || item.sessionAlias || item.sessionName || "",
 		detail: item.reason,
@@ -115,14 +128,16 @@ export function toOutcome(status: number, body: Reply): Told {
 	const words = body.error?.message ?? `The service replied ${status}.`;
 	if (status >= 200 && status < 300) {
 		if (body.status === "submitted") return { kind: "unsure", words: "The service took it but hasn't confirmed it." };
-		// Its own message by now, which it follows up itself.
-		return { kind: "taken", words: body.result?.receipt?.status === "submitted" ? "It was sent, but the agent hasn't confirmed it yet." : "" };
+		// The service has settled the question; what's left is a message it follows up itself.
+		const sent = body.result?.receipt?.status;
+		if (sent === "submitted" || sent === "unknown") return { kind: "taken", words: "Agenthail has it, but can't tell yet whether the chat got it." };
+		return { kind: "taken", words: sent === "failed" ? "Agenthail has it, but couldn't get it to the chat." : "" };
 	}
 	if (status === 409 && code === "stale") return { kind: "gone", words };
 	// The agent may have had it before this went wrong. The service keeps this reply for the attempt, and a question it
 	// or the agent already took is `stale` to the next one.
-	if (status === 502) return { kind: "unsure", words, spent: true };
-	return { kind: status === 504 || (status === 409 && code === "action_outcome_unknown") ? "unsure" : "refused", words };
+	if (status === 502 || (status === 409 && code === "action_outcome_unknown")) return { kind: "unsure", words, spent: true };
+	return { kind: status === 504 ? "unsure" : "refused", words };
 }
 
 const NOT_SENT = new Set(["ConnectionRefused", "ECONNREFUSED", "ENOTFOUND", "FailedToOpenSocket"]);
@@ -160,7 +175,7 @@ export function service() {
 
 export type Decision = {
 	readonly key: string; readonly group: string; readonly kind: string; readonly reason: string; readonly sessionId?: string;
-	readonly sessionAlias?: string; readonly sessionName?: string; readonly workTitle?: string; readonly since?: string;
+	readonly sessionAlias?: string; readonly sessionName?: string; readonly workItem?: string; readonly workTitle?: string; readonly since?: string;
 	readonly requests?: readonly GoRequest[] | null; readonly requestError?: string;
 };
 
@@ -177,8 +192,9 @@ async function dismiss({ chat, place, id }: Request, attempt: string, signal: Ab
 	// Setting a chat aside names the chat, not what it stopped on, so make sure it is still this.
 	const now = await listDecisions(place, signal).catch(() => null);
 	if (now === null) return { kind: "refused", words: "The chat couldn't be checked, so nothing was changed." };
-	if (!now.some(({ key }) => key === id)) return { kind: "gone", words: "This already changed." };
-	const target = id.startsWith("parked:") ? { workItem: id.slice(id.lastIndexOf(":") + 1), host: place } : { sessionId: chat };
+	const item = now.find((one) => stopId(one) === id);
+	if (!item) return { kind: "gone", words: "This already changed." };
+	const target = item.kind === "parked" ? { workItem: item.workItem, host: place } : { sessionId: chat };
 	return service().act({ action: "dismiss-decision", ...target }, attempt, signal);
 }
 
@@ -210,9 +226,9 @@ type Reading = Pick<Report, "place" | "covers" | "chat" | "requests">;
 /**
  * Reads what one computer's chats ask, telling `tell` as it goes. The list across chats leaves questions out without
  * saying so, so it never closes one: a chat whose question it no longer lists is read by itself, and so is one
- * `asking` something it doesn't show, which also hears why.
+ * that waits on something it doesn't show, which also hears why.
  */
-export async function readPlace(place: string, known: readonly Request[], asking: readonly string[], signal: AbortSignal, tell: (reading: Reading) => Promise<unknown>): Promise<string | null> {
+export async function readPlace(place: string, known: readonly Request[], waits: readonly Wait[], signal: AbortSignal, tell: (reading: Reading) => Promise<unknown>): Promise<string | null> {
 	const listed = await listDecisions(place, signal);
 	const problems = listed.flatMap(({ requestError }) => requestError || []);
 	const asked = listed.flatMap(({ sessionId, requests }) => (sessionId ? (requests ?? []).map((one) => toRequest(sessionId, one)) : []));
@@ -220,17 +236,17 @@ export async function readPlace(place: string, known: readonly Request[], asking
 	await tell({ place, covers: "stops", chat: "", requests: [...asked, ...stops.map((one) => toStop(place, one))] });
 
 	const found = new Set(asked.map(({ chat, id }) => `${chat} ${id}`));
-	const shown = new Set(asked.map(({ chat }) => chat));
 	const missing = new Set([
 		...known.filter(({ kind, chat, id }) => kind !== "stop" && !found.has(`${chat} ${id}`)).map(({ chat }) => chat),
-		...asking.filter((chat) => address(chat).place === place && !shown.has(chat)),
+		...waits.filter(({ chat, open }) => address(chat).place === place && (open.length === 0 || open.some((id) => !found.has(`${chat} ${id}`)))).map(({ chat }) => chat),
 	]);
 	for (const chat of missing) {
 		const own = await service().get(`/api/v1/requests?sessionId=${encodeURIComponent(chat)}`, signal).catch(() => null);
 		const body = (own?.body ?? {}) as { requests?: GoRequest[] | null; providerError?: string; error?: { code?: string; message?: string } };
 		if (own?.status === 200) {
 			if (body.providerError) problems.push(body.providerError);
-			await tell({ place, covers: body.providerError ? "nothing" : "chat", chat, requests: (body.requests ?? []).map((one) => toRequest(chat, one)) });
+			const only = waits.filter((wait) => wait.chat === chat && !wait.answerable).map(elsewhere);
+			await tell({ place, covers: body.providerError ? "nothing" : "chat", chat, requests: [...(body.requests ?? []).map((one) => toRequest(chat, one)), ...only] });
 		} else if (own?.status === 404 && body.error?.code === "not_found") {
 			await tell({ place, covers: "chat", chat, requests: [] });
 		} else {

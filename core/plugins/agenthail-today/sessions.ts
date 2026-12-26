@@ -1,5 +1,6 @@
 // Today's `agenthail list --json`, read as sessions.
 import type { Session } from "@agenthail/api";
+import type { Wait } from "./requests.ts";
 
 type Row = {
 	readonly id: string;
@@ -10,6 +11,7 @@ type Row = {
 	readonly lastActive: string;
 	readonly project?: { readonly displayName: string };
 	readonly attention?: { readonly kind?: string; readonly reason: string };
+	readonly waitingOn?: { readonly kind: string; readonly id: string; readonly since: string; readonly answerable?: boolean; readonly open?: readonly string[] };
 	readonly ask?: { readonly title: string };
 };
 
@@ -28,7 +30,7 @@ export function toSession(row: Row): Session {
 }
 
 /** Reads the running Agenthail. It only lists: nothing here can change a session. */
-export async function readToday(signal: AbortSignal | undefined): Promise<{ sessions: Session[]; asking: string[] }> {
+export async function readToday(signal: AbortSignal | undefined): Promise<{ sessions: Session[]; waits: Wait[] }> {
 	const command = process.env.AGENTHAIL_BIN ?? "agenthail";
 	const child = Bun.spawn([command, "list", "--json"], { stdout: "pipe", stderr: "pipe", ...(signal && { signal }) });
 	const [text, problem, code] = await Promise.all([
@@ -38,6 +40,10 @@ export async function readToday(signal: AbortSignal | undefined): Promise<{ sess
 	]);
 	if (code !== 0) throw new Error(`agenthail list exited ${code}: ${problem.trim()}`);
 	const rows = (JSON.parse(text) as { sessions: Row[] }).sessions;
-	const asking = rows.filter(({ attention }) => attention?.kind === "ask" || attention?.kind === "request").map(({ id }) => id);
-	return { sessions: rows.map(toSession), asking };
+	const waits = rows.flatMap(({ id, waitingOn: on, attention }): Wait[] => {
+		if (on) return [{ chat: id, kind: on.kind, since: on.since, open: on.open ?? [on.id], answerable: on.answerable === true }];
+		if (attention?.kind !== "ask" && attention?.kind !== "request") return [];
+		return [{ chat: id, kind: attention.kind, since: "", open: [], answerable: true }];
+	});
+	return { sessions: rows.map(toSession), waits };
 }

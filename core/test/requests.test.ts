@@ -123,7 +123,7 @@ test("a reader that was away gets what it missed, or everything", async () => {
 	expect([seen.whole, seen.cards.length]).toEqual([true, 2]);
 	await say(seen.cards[0]!.key);
 	const next = await requests.changes({ book: seen.book, after: seen.seq }, kernel.context);
-	expect([next.whole, next.cards.map(({ state }) => state)]).toEqual([false, ["closed"]]);
+	expect([next.whole, next.cards.map(({ state, request }) => [state, request.title])]).toEqual([false, [["closed", ""]]]);
 	expect((await requests.changes({ book: "another", after: next.seq }, kernel.context)).whole).toBe(true);
 });
 
@@ -259,7 +259,7 @@ test("the app hears of a change at once, answers over the same door, and nobody 
 test("a form takes only what its fields take, and can be left blank", () => {
 	const form = toRequest("a", go({ kind: "input", elicitation: { mode: "form", message: "Setup", fields: [{ name: "port", type: "integer" }, { name: "env", type: "string", options: [{ value: "dev", label: "Dev" }] }] } }));
 	const fill = (field: string, value: string | number) => answerProblem(form, answerWith({ offer: "allow", values: [{ field, value }] }));
-	expect([fill("port", 80), fill("env", "dev")]).toEqual([null, null]);
+	expect([fill("port", 80), fill("env", "dev"), fill("env", "")]).toEqual([null, null, null]);
 	expect([fill("port", "80"), fill("env", "prod"), fill("other", "x")].every((problem) => problem !== null)).toBe(true);
 	expect(toDecision(form, ALLOW)).toEqual({ choices: ["allow"], content: {} });
 	const link = toRequest("a", go({ kind: "input", elicitation: { mode: "url", url: "https://x.test" } }));

@@ -2,7 +2,7 @@
 import {
 	Answer, answerProblem, arr, Card, compile, type Ctx, defineFacet, int, obj, type Outcome, plugin, type Told, type Report, RequestHandlers, Requests, type Source, Routes, sleep, str,
 } from "@agenthail/api";
-import { type Book, changes, prune, report, touch } from "./model.ts";
+import { type Book, changes, close, prune, report, touch } from "./model.ts";
 
 const Stored = plugin("agenthail.requests").document("book", {
 	version: 1,
@@ -91,7 +91,7 @@ export default defineFacet((host) => {
 				const draft: Book = await tx.draft(book);
 				const mine = draft.cards.find((one) => one.key === key);
 				if (mine?.state !== "sending") return;
-				if (outcome.kind === "taken" || outcome.kind === "gone") touch(draft, mine, { state: "closed" });
+				if (outcome.kind === "taken" || outcome.kind === "gone") close(draft, mine);
 				// Refusing this one says nothing about an earlier one that may have arrived.
 				else touch(draft, mine, { state: outcome.kind === "unsure" || doubted ? "unsure" : "open", problem: outcome.kind === "unsure" || doubted ? UNSURE : NOT_SENT });
 				prune(draft);

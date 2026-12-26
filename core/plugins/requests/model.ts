@@ -8,6 +8,13 @@ const KEPT = 200;
 
 const same = (a: Request, b: Request) => JSON.stringify(a) === JSON.stringify(b);
 
+/** Nothing of what was asked is kept once it's over; a request that comes back is told in full again. */
+export function close(book: Book, card: Card): void {
+	const { chat, thread, id, place, kind, since } = card.request;
+	const blank = { title: "", detail: "", tool: null, input: null, questions: [], fields: [], link: null, offers: [], reason: false, note: false, blocked: "", typed: false, partial: false };
+	touch(book, card, { state: "closed", problem: "", request: { chat, thread, id, place, kind, since, ...blank } });
+}
+
 export function touch(book: Book, card: Card, change: Partial<Pick<Card, "state" | "problem" | "request">>): void {
 	book.seq += 1;
 	Object.assign(card, change, { seq: book.seq });
@@ -39,7 +46,7 @@ export function report(book: Book, { agent, place, chat, covers, from, requests 
 	for (const card of known.values())
 		// One being sent waits for its own result.
 		if (covered(card.request) && !listed.has(name(card.request)) && card.seq <= from && (card.state === "open" || card.state === "unsure"))
-			touch(book, card, { state: "closed", problem: "" });
+			close(book, card);
 	prune(book);
 }
 

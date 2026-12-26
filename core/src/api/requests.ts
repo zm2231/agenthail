@@ -191,7 +191,9 @@ export function answerProblem(request: Request, answer: Answer): string | null {
 		if (answering) return "Fill in the form instead.";
 		const given = new Map(values.map(({ field, value }) => [field, value]));
 		if (given.size !== values.length || values.some(({ field }) => !request.fields.some(({ name }) => name === field))) return "This form has changed.";
-		const missing = request.fields.find(({ name, required }) => required && (given.get(name) ?? "") === "");
+		// An empty box is no answer, unless "" is one of the choices.
+		for (const { name, options } of request.fields) if (given.get(name) === "" && !options.some(({ id }) => id === "")) given.delete(name);
+		const missing = request.fields.find(({ name, required }) => required && !given.has(name));
 		if (missing) return `"${missing.title || missing.name}" is needed.`;
 		const wrong = request.fields.find((field) => given.has(field.name) && !fits(field, given.get(field.name)!));
 		return wrong ? `"${wrong.title || wrong.name}" doesn't take that.` : null;

@@ -1,6 +1,6 @@
 // The bridge to the Agenthail you run now, until its agents are plugins of their own.
 import { local, defineFacet, type Session, RequestHandlers, Requests, SessionSources, sleep, str } from "@agenthail/api";
-import { AGENT, handler, type Place, readPlace, readPlaces } from "./requests.ts";
+import { AGENT, handler, type Place, readPlace, readPlaces, type Wait } from "./requests.ts";
 import { readToday } from "./sessions.ts";
 
 const EVERY_MS = Number(process.env.AGENTHAIL_READ_EVERY_MS ?? 5_000);
@@ -9,8 +9,8 @@ const Bridge = local("agenthail.today", { version: 1, params: {}, members: { pro
 
 const Questions = local("agenthail.today.questions", { version: 1, params: {}, members: {} });
 
-/** The chats today's list says are asking something. */
-let asking: readonly string[] = [];
+/** What today's list says chats wait on. */
+let waits: readonly Wait[] = [];
 
 export default defineFacet((host) => {
 	host.serve(Bridge, (_params, self) => {
@@ -22,7 +22,7 @@ export default defineFacet((host) => {
 				try {
 					const now = await readToday(ctx.abortSignal);
 					sessions.set(now.sessions);
-					asking = now.asking;
+					waits = now.waits;
 					problem.set("");
 				} catch (error) {
 					// The last list stays: a daemon restarting is no reason to lose it.
@@ -52,7 +52,7 @@ export default defineFacet((host) => {
 				reading.add(place);
 				try {
 					const from = requests.seq.value;
-					const problem = await readPlace(place, mine(place), asking, signal(), (news) => requests.report({ agent: AGENT, from, ...news }, ctx));
+					const problem = await readPlace(place, mine(place), waits, signal(), (news) => requests.report({ agent: AGENT, from, ...news }, ctx));
 					problem ? problems.set(place, problem) : problems.delete(place);
 				} catch (error) {
 					problems.set(place, words(error));
