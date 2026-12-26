@@ -64,6 +64,11 @@ impl Key {
     }
 
     #[cfg(test)]
+    pub fn is_on_card(&self) -> bool {
+        !self.at.card.is_empty()
+    }
+
+    #[cfg(test)]
     pub fn is_in(&self, pane: crate::ui::chat_pane::Id) -> bool {
         self.at.page.is_some_and(|(at, _)| at == pane)
     }
@@ -74,13 +79,17 @@ impl Key {
         self
     }
 
-    /// The version a question rests on, as its card is being drawn here.
+    /// The version a question rests on, as its card is being drawn here. A panel is drawn while it's closed too, and for each
+    /// pane, and what nobody sees takes no room.
     pub fn on_card(s: &App, session: &str, name: &str, version: u64, card: &str) -> Key {
         let in_panel = s.route().is_some_and(|at| at.session_id().is_some());
         let nav = &s.chat().nav;
         let page = (!in_panel).then(|| (s.chat().id, nav.ids()[nav.active()]));
         let window = s.windows.current();
         let mut key = Key { at: At { window, page, card: card.to_string(), nth: 0 }, ..Key::new(session, name, Place::Pinned(version)) };
+        if in_panel && !(s.ov.inspector.is_open() && s.chat().id == s.chats.active()) {
+            return key;
+        }
         let mut drawn = s.views.drawn.borrow_mut();
         let here = drawn.entry(window).or_default();
         while here.contains(&key) {
@@ -324,7 +333,9 @@ pub fn wanted(s: &App) -> Vec<(Key, u64)> {
     }
     // Where it's in several places, the one in use comes first and the others when there's room for them.
     let (first, more) = on_cards(s);
-    let elsewhere = |all: Lists| -> Lists { all.into_iter().map(|views| views.into_iter().filter(|(k, _)| !first.iter().any(|(f, _)| f.same_pinned(k))).collect()).collect() };
+    // A card that isn't on screen any more, as in a closed panel, has what it showed until the room is needed.
+    let has = |k: &Key| first.iter().any(|(f, _)| f.same_pinned(k)) || s.views.pages.iter().any(|(card, p)| !card.at.card.is_empty() && card.same_pinned(k) && p.loaded.is_some());
+    let elsewhere = |all: Lists| -> Lists { all.into_iter().map(|views| views.into_iter().filter(|(k, _)| !has(k)).collect()).collect() };
     let (shown, rest) = decision_views(s);
     let (shown, rest) = (elsewhere(shown), elsewhere(rest));
     out.extend(first);
@@ -453,9 +464,10 @@ fn known<'a>(s: &'a App, session: &str) -> &'a [feed::item::ViewRef] {
 
 pub fn pump(s: &mut App) -> bool {
     let mut changed = false;
-    if s.views.asked.iter().any(|k| !k.stands(s)) {
-        let asked = std::mem::take(&mut s.views.asked);
-        s.views.asked = asked.into_iter().filter(|k| k.stands(s)).collect();
+    // One on a card goes with the card.
+    let there = |k: &Key| k.stands(s) && (k.at.card.is_empty() || s.views.drawn.borrow().values().any(|keys| keys.contains(k)));
+    if s.views.asked.iter().any(|k| !there(k)) {
+        s.views.asked = s.views.asked.iter().filter(|k| there(k)).cloned().collect();
     }
     let wanted = wanted(s);
     for (key, version) in &wanted {
@@ -468,6 +480,8 @@ pub fn pump(s: &mut App) -> bool {
         });
         page.wanted = page.wanted.max(*version);
     }
+    // Before any go to make room, as those may be the ones that were read.
+    changed |= share(&mut s.views);
     // One whose tab was closed stops with it, whatever it was doing.
     let over: Vec<Key> = s.views.pages.keys().filter(|k| !k.stands(s)).cloned().collect();
     for key in over {

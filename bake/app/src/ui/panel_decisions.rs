@@ -42,20 +42,36 @@ pub fn entries(s: &App, x: &Session) -> Vec<Entry> {
     vec![Entry { id: DECISIONS.to_string(), title: if n == 0 { "Decisions".to_string() } else { format!("Decisions · {n}") }, closes: false }]
 }
 
+/// What an empty list says: that nothing waits only where that was read and still holds.
+fn nothing(s: &App, x: &Session, k: &Kit) -> El {
+    use super::answers::{Checked, check_again, checked};
+    let checked = checked(s, &x.id);
+    let (words, detail) = match (feed::gone::away(x), &checked) {
+        (Some(away), _) => away,
+        (None, Checked::Fine) => ("Nothing waiting on you".into(), "Questions from this chat land here and stay until you answer them.".into()),
+        (None, Checked::Reading) => ("Checking what this chat waits on…".into(), String::new()),
+        (None, Checked::Failed(why)) => ("Couldn't check what this chat waits on".into(), why.clone()),
+    };
+    let id = x.id.clone();
+    let again = matches!((feed::gone::away(x), checked), (None, Checked::Failed(_))).then(|| rune_kit::Button::new("Try again").variant(rune_kit::ButtonVariant::Neutral).on_press(move |s: &mut App| check_again(s, &id)).build(k).key("decisions-again"));
+    col()
+        .key("panel-decisions")
+        .w_full()
+        .grow(1.0)
+        .items_center()
+        .justify_center()
+        .gap(space::S8)
+        .padding(space::S24)
+        .child(text(words).font(k.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink2()).wrap().max_w(320.0))
+        .children((!detail.is_empty()).then(|| text(detail).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).wrap().max_w(260.0)))
+        .children(again)
+}
+
 pub fn body(s: &App, x: &Session, _: &str, k: &Kit) -> El {
     let (listed, mine) = shown(s, x);
     let mine = mine.then(|| col().w_full().pb(space::S12).child(col().key("own-asks").w_full().radius(radius::CARD).fill(agenthail_ui::theme::you_wash()).child(super::waiting::waiting_card(s, x, super::waiting::question, false, k))));
     if listed.is_empty() && mine.is_none() {
-        return col()
-            .key("panel-decisions")
-            .w_full()
-            .grow(1.0)
-            .items_center()
-            .justify_center()
-            .gap(space::S8)
-            .padding(space::S24)
-            .child(text("Nothing waiting on you").font(k.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink2()))
-            .child(text("Questions from this chat land here and stay until you answer them.").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink3()).wrap().max_w(260.0));
+        return nothing(s, x, k);
     }
     let name = super::spot::Spot::drawn(s).key("panel-decisions");
     let list = col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false });

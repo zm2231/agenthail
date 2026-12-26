@@ -92,8 +92,7 @@ impl Gone {
     pub fn note(&self) -> String {
         match &self.why {
             Why::Archived => "This chat was archived. You're reading what it last had.".into(),
-            Why::Offline(host) if host.is_empty() => "This chat is offline because its computer isn't reachable.".into(),
-            Why::Offline(host) => format!("This chat is offline because {host} isn't reachable."),
+            Why::Offline(host) => offline(host),
             Why::Stopped => "This chat isn't running. You're reading what it last had.".into(),
             Why::Unlisted => "Agenthail no longer lists this chat. You're reading what it last had.".into(),
             Why::Unchecked(e) => format!("Agenthail no longer lists this chat, and couldn't check whether it was archived: {e}"),
@@ -184,6 +183,21 @@ pub fn sender(origin: &str, sender: &str) -> String {
 
 fn reachable(x: &Session) -> bool {
     matches!(x.host.state.as_str(), "" | "local" | "connected") && x.unavailable_reason.as_deref().is_none_or(str::is_empty)
+}
+
+/// Why a chat that's listed can't be reached: in short, and what its computer says of it.
+pub fn away(x: &Session) -> Option<(String, String)> {
+    if reachable(x) {
+        return None;
+    }
+    let said = x.unavailable_reason.clone().unwrap_or_default();
+    let connected = matches!(x.host.state.as_str(), "" | "local" | "connected");
+    Some(if connected { (said, String::new()) } else { (offline(&x.host.name), said) })
+}
+
+fn offline(host: &str) -> String {
+    let host = if host.is_empty() { "its computer" } else { host };
+    format!("This chat is offline because {host} isn't reachable.")
 }
 
 #[derive(Clone, Debug, PartialEq)]

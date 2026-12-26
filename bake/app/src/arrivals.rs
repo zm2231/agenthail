@@ -99,11 +99,12 @@ pub(crate) fn take(s: &mut App, message: Bg, tx: &mut Tx, arrived: &mut bool) ->
         Bg::LeadReplacements(list) => ui::notice::take_replacements(s, list),
         Bg::Requests(id, requests, fetched_at) => {
             let id = feed::composer::current(&s.rekeyed, &id).to_string();
-            take_requests(s, id, requests, true, fetched_at)
+            ui::answers::tried(s, &id, fetched_at, None) | take_requests(s, id, requests, true, fetched_at)
         }
+        Bg::RequestsUnread(id, why, at) => ui::answers::tried(s, &id, at, Some(why)),
         Bg::RequestsInPart(id, requests, fetched_at) => {
             let id = feed::composer::current(&s.rekeyed, &id).to_string();
-            take_requests(s, id, requests, false, fetched_at)
+            ui::answers::tried(s, &id, fetched_at, Some("Its agent didn't say in time.".into())) | take_requests(s, id, requests, false, fetched_at)
         }
         Bg::Queue(id, asked, result) => ui::queue::take(s, id, asked, result),
         Bg::Crew(done) => ui::subagents::done(s, done),

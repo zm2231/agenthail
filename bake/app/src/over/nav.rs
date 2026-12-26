@@ -220,6 +220,7 @@ fn left_overlays(s: &mut App) {
 pub fn leave(s: &mut App, route: &Route) {
     crate::plugins::left(s);
     left_overlays(s);
+    crate::ui::session_menu::left_page(s);
     kinds::of(route).leave(s, route);
 }
 

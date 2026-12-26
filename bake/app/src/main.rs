@@ -84,6 +84,7 @@ pub enum Bg {
     Stopped(String, Result<feed::composer::Stop, feed::catalog::RespondError>),
     Requests(String, Vec<OpenRequest>, std::time::Instant),
     RequestsInPart(String, Vec<OpenRequest>, std::time::Instant),
+    RequestsUnread(String, String, std::time::Instant),
     Answered(String, String, Result<(), feed::catalog::RespondError>),
     NewSession(ui::new_session::Loaded),
     Looked(String, u64, Result<feed::gone::Gone, feed::gone::Lost>),

@@ -244,6 +244,23 @@ fn fetch_models(s: &mut App, id: &str) {
 }
 
 #[cfg(test)]
+/// Another page is coming in this pane, of the same chat or another: the menus opened on the one that was go with it.
+pub fn left_page(s: &mut App) {
+    s.chat_mut().holder_menu = None;
+    if s.menus.at == super::spot::Spot::here(s) {
+        close_at(s);
+    }
+}
+
+/// Closes the menus that were opened on a page. Whether any were.
+fn close_at(s: &mut App) -> bool {
+    s.menus.at = super::spot::Spot::Panel;
+    let open = s.menus.chip.take().is_some() | super::role::menu_open(s) | super::native_queue::menu_open(s) | s.ov.inbox.menu.take().is_some();
+    super::role::close_menu(s);
+    super::native_queue::close_menu(s);
+    open
+}
+
 pub fn refreshed_a_while_ago(s: &mut App, id: &str) {
     s.menus.refreshed.insert(id.to_string(), Instant::now().checked_sub(RETRY).unwrap());
 }
@@ -701,10 +718,7 @@ pub fn drain(s: &mut App) -> bool {
     super::chat_pane::each(s, |s| changed |= super::holders::let_go(s));
     // A page's menu goes with the page.
     if s.menus.at != super::spot::Spot::Panel && s.menus.at.chat(s).is_none() {
-        s.menus.at = super::spot::Spot::Panel;
-        changed |= s.menus.chip.take().is_some() | super::role::menu_open(s) | super::native_queue::menu_open(s) | s.ov.inbox.menu.take().is_some();
-        super::role::close_menu(s);
-        super::native_queue::close_menu(s);
+        changed |= close_at(s);
     }
     if let Some((id, key)) = s.menus.chip.clone()
         && !chips_for(s, &id).iter().any(|c| c.key == key && c.changeable)

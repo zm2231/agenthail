@@ -341,6 +341,9 @@ pub fn rekey(s: &mut App, old: &str, new: &str) {
             }
         }
         newer.passed.extend(older.passed);
+        if newer.tried.as_ref().map(|t| t.0) < older.tried.as_ref().map(|t| t.0) {
+            newer.tried = older.tried;
+        }
         for (request, was) in older.sighted {
             if newer.sighted.get(&request).is_none_or(|now| now.at < was.at) {
                 newer.sighted.insert(request, was);
@@ -362,6 +365,8 @@ pub struct Known {
     /// From when to when something was passed on for a question that may not have got there. The daemon leaves a question out
     /// meanwhile, so a read that began then and lacks it proves nothing, however late it comes.
     passed: Vec<(String, Instant, Instant)>,
+    /// When its own questions were last read, and why that didn't tell.
+    tried: Option<(Instant, Option<String>)>,
     /// For each question, when lists had it and when they left it out.
     sighted: HashMap<String, Sighted>,
 }
@@ -419,6 +424,59 @@ pub fn in_sight(s: &App, key: &str) -> bool {
 /// Whether it's known not to be secret, if it was ever listed here.
 pub fn ordinary(s: &App, key: &str) -> Option<bool> {
     sight(s, key).map(|q| q.ordinary)
+}
+
+/// Whether it's known what a chat waits on.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Checked {
+    Reading,
+    /// It couldn't be read, or not all of it, and why.
+    Failed(String),
+    Fine,
+}
+
+/// A read of the chat's own questions that began at `started` came to this.
+pub fn tried(s: &mut App, chat: &str, started: Instant, failed: Option<String>) -> bool {
+    let chat = feed::composer::current(&s.rekeyed, chat).to_string();
+    let known = s.ov.inbox.known.entry(chat).or_default();
+    if known.tried.as_ref().is_some_and(|(newest, _)| *newest > started) {
+        return false;
+    }
+    let same = known.tried.as_ref().is_some_and(|(_, was)| *was == failed);
+    known.tried = Some((started, failed));
+    !same
+}
+
+pub fn checked(s: &App, chat: &str) -> Checked {
+    if s.fixtures.is_some() {
+        return Checked::Fine;
+    }
+    if let Some(problem) = s.link.problem.as_ref().filter(|p| p.unreached()) {
+        return Checked::Failed(problem.detail());
+    }
+    // A lead's crew's questions come from everyone's list.
+    if crate::over::lead::project_led_by(s, chat).is_some() {
+        match s.ov.own() {
+            feed::decisions::Own::Looking => return Checked::Reading,
+            feed::decisions::Own::Failed => return Checked::Failed("What everyone waits on couldn't be read.".into()),
+            feed::decisions::Own::Heard => {}
+        }
+    }
+    match s.ov.inbox.known.get(feed::composer::current(&s.rekeyed, chat)).and_then(|k| k.tried.as_ref()) {
+        None => Checked::Reading,
+        Some((_, Some(why))) => Checked::Failed(why.clone()),
+        Some((_, None)) => Checked::Fine,
+    }
+}
+
+/// Reads it again, as someone asked.
+pub fn check_again(s: &mut App, chat: &str) {
+    if let Some(known) = s.ov.inbox.known.get_mut(feed::composer::current(&s.rekeyed, chat)) {
+        known.tried = None;
+    }
+    let chat = feed::composer::current(&s.rekeyed, chat).to_string();
+    crate::fetch_requests(s, &chat);
+    crate::over::inbox::changed(s);
 }
 
 /// A read that began at `started` lists these questions of the chat. A `whole` one says there are no others.

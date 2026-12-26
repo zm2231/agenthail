@@ -66,14 +66,23 @@ impl About {
         g.note().replace(" You're reading what it last had.", "")
     }
 
+    fn under(&self, words: String, body: El, k: &Ui) -> El {
+        let note = col().w_full().px(space::S16).pt(space::S12).child(text(words).font(k.text(BODY_STRONG)).color(ink2()).wrap());
+        col().w_full().h_full().child(note).child(col().w_full().grow(1.0).min_h(0.0).child(body))
+    }
+
     fn shown(&self, s: &App, id: &str, k: &Ui) -> El {
         if let Some(x) = crate::session(s, id).filter(|x| !x.archived) {
-            return (self.body)(s, x, k);
+            // An empty list of what it waits on says so itself.
+            let away = feed::gone::away(x).filter(|_| self.follows == Follows::Facts || crate::ui::panel_decisions::count(s, x) > 0);
+            return match away {
+                Some((words, _)) => self.under(words, (self.body)(s, x, k), k),
+                None => (self.body)(s, x, k),
+            };
         }
         match s.missing.get(id).map(|m| &m.look) {
             Some(Look::Found(g)) if self.follows == Follows::Facts => {
-                let note = col().w_full().px(space::S16).pt(space::S12).child(text(self.why(g)).font(k.text(BODY_STRONG)).color(ink2()).wrap());
-                col().w_full().h_full().child(note).child(col().w_full().grow(1.0).min_h(0.0).child((self.body)(s, &g.row, k)))
+                self.under(self.why(g), (self.body)(s, &g.row, k), k)
             }
             Some(Look::Found(g)) => said(&self.why(g), k),
             Some(Look::Deleted(_)) => said("This chat has been removed", k),

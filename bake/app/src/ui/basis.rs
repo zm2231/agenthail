@@ -78,7 +78,8 @@ fn view_el(s: &App, request: &str, view: &BasisView, k: &Kit) -> El {
         .on_press(move |s: &mut App| s.asks.enlarged = Some(big.clone()));
     let shown = if enlarged {
         placeholder(&key, "Shown enlarged", k)
-    } else if s.views.is_live(&key) {
+    } else if s.views.is_live(&key) || s.views.slot(&key).is_some() && !s.views.is_parked(&key) {
+        // One in a panel that's closing keeps it as it slides away.
         crate::ui::panel::frame(s, &key, Some(height), k)
     } else if !s.views.is_parked(&key) {
         placeholder(&key, "Loading the view…", k)
