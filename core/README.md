@@ -20,7 +20,9 @@ bun start   # prints your live sessions, read from the Agenthail you run now
 reporting what its agent asks; each `Request` lists what it can be answered with, so nothing checks which agent it is.
 
 - Every change has a number (`seq`). A reader asks for `changes(after)` and gets what it missed, or everything.
-- Only a whole read of a chat closes a request it leaves out, and a read never undoes anything newer than its start.
+- Only a whole read closes a request it leaves out, and a read never undoes anything newer than its start.
 - An answer that may have arrived stays marked `unsure`. The answer itself is never stored.
 
-Not there yet: following a chat whose id changes, parked turns, permission modes, and a connection for the app.
+- Each paired computer is read at its own pace, and one that can't be read says so. A chat that moves keeps its cards.
+
+Not there yet: work waiting for review, and permission modes.

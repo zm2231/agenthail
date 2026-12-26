@@ -102,9 +102,9 @@ export default defineFacet((host) => {
 				await self.tx(async (tx) => report(await tx.draft(book), news, () => crypto.randomUUID()), ctx);
 				return null;
 			},
-			source: async (one: Source) => {
-				const now = sources.value.find(({ agent }) => agent === one.agent);
-				if (now?.problem !== one.problem || !now) sources.set([...sources.value.filter(({ agent }) => agent !== one.agent), one]);
+			setSources: async ({ agent, sources: now }: { agent: string; sources: Source[] }) => {
+				const next = [...sources.value.filter((one) => one.agent !== agent), ...now];
+				if (JSON.stringify(next) !== JSON.stringify(sources.value)) sources.set(next);
 				return null;
 			},
 		};

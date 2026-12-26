@@ -6,7 +6,7 @@ import { plugin } from "./plugin.ts";
 
 const requests = plugin("agenthail.requests");
 
-export const Offer = oneOf(["allow", "always", "deny", "never", "stop"]);
+export const Offer = oneOf(["allow", "always", "deny", "never", "stop", "dismiss"]);
 export type Offer = Static<typeof Offer>;
 
 const Option = obj({ id: str(), label: str(), detail: str() });
@@ -34,10 +34,16 @@ export const Field = obj({
 });
 
 export const Request = obj({
-	/** The chat and the agent's own id for it, together, name a request. */
+	/** Where the chat is now: what a message to it is sent to. Changes when the chat moves to another computer. */
 	chat: str(),
+	/** The chat itself, wherever it is. With `id` it names the request. */
+	thread: str(),
+	/** The agent's own id for it. */
 	id: str(),
-	kind: oneOf(["approval", "question", "form"]),
+	/** The computer it was read from; "" is this one. */
+	place: str(),
+	/** `stop`: the chat stopped and waits for the person. A message to the chat answers it; "dismiss" sets it aside. */
+	kind: oneOf(["approval", "question", "form", "stop"]),
 	title: str(),
 	detail: str(),
 	tool: nullable(str()),
@@ -94,7 +100,8 @@ export type RequestHandler = {
 };
 export const RequestHandlers = requests.registry<RequestHandler, ReadonlyMap<string, RequestHandler>>("handlers", { version: 1 });
 
-export const Source = obj({ agent: str(), problem: nullable(str()) });
+/** One computer an agent's chats are on, and why it could not be read. */
+export const Source = obj({ agent: str(), place: str(), name: str(), problem: nullable(str()) });
 export type Source = Static<typeof Source>;
 
 export const Changes = obj({
@@ -107,9 +114,13 @@ export const Changes = obj({
 
 const Report = obj({
 	agent: str(),
+	place: str(),
+	/**
+	 * What this read is everything of; only that closes what it leaves out. `chat`: what `chat` asks. `stops`: the
+	 * stopped chats of `place`.
+	 */
+	covers: oneOf(["nothing", "chat", "stops"]),
 	chat: str(),
-	/** Everything the chat asks. Only this closes a request it leaves out. */
-	whole: bool(),
 	/** `seq` as it was when the read began: older news never undoes newer. */
 	from: int(),
 	requests: arr(Request),
@@ -123,14 +134,14 @@ export const Requests = requests.local("all", {
 		seq: int(),
 		/** Everything not closed, oldest first. */
 		open: arr(Card),
-		/** Every agent read so far; one with a problem may be asking something not shown. */
+		/** Everywhere read so far; one with a problem may be asking something not shown. */
 		sources: arr(Source),
 		/** What changed after `seq`. */
 		changes: method(int(), Changes),
 		answer: method(obj({ key: str(), answer: Answer }), Outcome),
 		report: method(Report),
-		/** Whether an agent could be read, and why not. */
-		source: method(Source),
+		/** Everywhere an agent's chats are, replacing what it said before. */
+		setSources: method(obj({ agent: str(), sources: arr(Source) })),
 	},
 });
 
@@ -143,6 +154,7 @@ export function answerProblem(request: Request, answer: Answer): string | null {
 	if (offer !== null && !request.offers.includes(offer)) return `This can't be answered with "${offer}".`;
 	const answering = answers.some(({ picks, words }) => picks.length > 0 || words.trim() !== "");
 	if (offer !== null && offer !== "allow" && (answering || values.length > 0)) return "Answer it or turn it down, not both.";
+	if (request.kind === "stop") return offer === null ? "Send the chat a message instead." : null;
 	if (request.kind === "approval") {
 		if (offer === null) return "Choose allow or deny.";
 		if (answering) return "This asks for a decision, not an answer.";

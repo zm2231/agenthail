@@ -2,7 +2,7 @@
 // one form there, so this is one handler for all three until each is a plugin of its own.
 import { homedir } from "node:os";
 import { join } from "node:path";
-import type { Answer, Offer, Outcome, Question, Request, RequestHandler } from "@agenthail/api";
+import type { Answer, Offer, Outcome, Question, Report, Request, RequestHandler } from "@agenthail/api";
 
 export const AGENT = "agenthail";
 
@@ -35,11 +35,17 @@ function offers(from: GoRequest): Offer[] {
 	return all.filter(([, offered]) => offered).map(([offer]) => offer);
 }
 
+/** A chat on another computer is listed as `<computer>::<chat>`; the second half stays when it moves. */
+const address = (chat: string) => {
+	const at = chat.indexOf("::");
+	return { chat, thread: at < 0 ? chat : chat.slice(at + 2), place: at < 0 ? "" : chat.slice(0, at) };
+};
+
 export function toRequest(chat: string, from: GoRequest): Request {
 	const form = from.elicitation;
 	const kind = from.kind === "input" ? "form" : from.kind === "question" || from.kind === "ask" ? "question" : "approval";
 	return {
-		chat,
+		...address(chat),
 		id: from.id,
 		kind,
 		title: from.title || from.prompt || form?.message || from.tool || "",
@@ -66,6 +72,22 @@ export function toRequest(chat: string, from: GoRequest): Request {
 		typed: !from.optionsOnly,
 		partial: from.kind === "ask",
 		since: from.createdAt,
+	};
+}
+
+/** A chat that stopped and waits for the person, or work parked on them. */
+export function toStop(place: string, item: Decision): Request {
+	return {
+		...address(item.sessionId ?? ""),
+		place,
+		id: item.key,
+		kind: "stop",
+		title: item.workTitle || item.sessionAlias || item.sessionName || "",
+		detail: item.reason,
+		tool: null, input: null, questions: [], fields: [], link: null,
+		offers: ["dismiss"],
+		reason: false, typed: false, partial: false,
+		since: item.since ?? "",
 	};
 }
 
@@ -121,48 +143,79 @@ export function service() {
 	};
 }
 
+export type Decision = {
+	readonly key: string; readonly group: string; readonly kind: string; readonly reason: string; readonly sessionId?: string;
+	readonly sessionAlias?: string; readonly sessionName?: string; readonly workTitle?: string; readonly since?: string;
+	readonly requests?: readonly GoRequest[] | null; readonly requestError?: string;
+};
+
+const decisionsPath = (place: string) => `/api/v1/decisions${place && `?host=${encodeURIComponent(place)}`}`;
+
+async function listDecisions(place: string, signal: AbortSignal): Promise<readonly Decision[]> {
+	const { status, body } = await service().get(decisionsPath(place), signal);
+	const { decisions, error } = body as { decisions?: Decision[]; error?: { message?: string } };
+	if (status !== 200 || !Array.isArray(decisions)) throw new Error(error?.message ?? `the service replied ${status}`);
+	return decisions;
+}
+
+async function dismiss({ chat, place, id }: Request, attempt: string, signal: AbortSignal): Promise<Outcome> {
+	// Setting a chat aside names the chat, not what it stopped on, so make sure it is still this.
+	const now = await listDecisions(place, signal).catch(() => null);
+	if (now === null) return { kind: "refused", words: "The chat couldn't be checked, so nothing was changed." };
+	if (!now.some(({ key }) => key === id)) return { kind: "gone", words: "This already changed." };
+	const target = id.startsWith("parked:") ? { workItem: id.slice(id.lastIndexOf(":") + 1), host: place } : { sessionId: chat };
+	return service().act({ action: "dismiss-decision", ...target }, attempt, signal);
+}
+
 export const handler: RequestHandler = {
 	agent: AGENT,
 	answer: (request, answer, attempt, signal) =>
-		service().act({ action: "respond", sessionId: request.chat, requestId: request.id, decision: toDecision(request, answer) }, attempt, signal),
+		request.kind === "stop"
+			? dismiss(request, attempt, signal)
+			: service().act({ action: "respond", sessionId: request.chat, requestId: request.id, decision: toDecision(request, answer) }, attempt, signal),
 };
 
-type Reading = { readonly chat: string; readonly whole: boolean; readonly requests: Request[] };
+export type Place = { readonly place: string; readonly name: string; readonly problem: string | null };
+
+/** This computer and those paired with it. */
+export async function readPlaces(signal: AbortSignal): Promise<Place[]> {
+	const { status, body } = await service().get("/api/v1/hosts", signal);
+	const { host, hosts } = body as { host?: { name: string }; hosts?: { id: string; name: string; state: string }[] | null };
+	if (status !== 200 || !host) throw new Error(`the service replied ${status} to its list of computers`);
+	return [
+		{ place: "", name: host.name, problem: null },
+		...(hosts ?? []).map(({ id, name, state }) => ({
+			place: id, name, problem: state === "connected" ? null : state === "incompatible" ? "It runs another version of Agenthail." : "It can't be reached.",
+		})),
+	];
+}
+
+type Reading = Pick<Report, "place" | "covers" | "chat" | "requests">;
 
 /**
- * Reads what is asked now. The list across chats leaves things out without saying so, so it only adds; a chat with a
- * question it no longer lists is read by itself, and only that can close one.
+ * Reads what one computer's chats ask, telling `tell` as it goes. The list across chats leaves questions out without
+ * saying so, so it never closes one: a chat whose question it no longer lists is read by itself.
  */
-export async function readRequests(known: ReadonlyMap<string, ReadonlySet<string>>, signal: AbortSignal): Promise<{ readings: Reading[]; problem: string | null }> {
-	const { get } = service();
-	const listed = await get("/api/v1/decisions", signal);
-	if (listed.status !== 200) throw new Error(`the service replied ${listed.status} to its list of questions`);
-	const { decisions } = listed.body as { decisions: { sessionId: string; requests?: GoRequest[]; requestError?: string }[] };
-	const problems: string[] = [];
-	const byChat = new Map<string, Request[]>();
-	for (const { sessionId, requests, requestError } of decisions) {
-		if (requestError) problems.push(requestError);
-		byChat.set(sessionId, [...(byChat.get(sessionId) ?? []), ...(requests ?? []).map((one) => toRequest(sessionId, one))]);
-	}
-	const readings: Reading[] = [];
-	for (const chat of new Set([...byChat.keys(), ...known.keys()])) {
-		const found = byChat.get(chat) ?? [];
-		const ids = new Set(found.map(({ id }) => id));
-		if ([...(known.get(chat) ?? [])].every((id) => ids.has(id))) {
-			if (found.length > 0) readings.push({ chat, whole: false, requests: found });
-			continue;
-		}
-		const own = await get(`/api/v1/requests?sessionId=${encodeURIComponent(chat)}`, signal).catch(() => null);
+export async function readPlace(place: string, known: readonly Request[], signal: AbortSignal, tell: (reading: Reading) => Promise<unknown>): Promise<string | null> {
+	const listed = await listDecisions(place, signal);
+	const problems = listed.flatMap(({ requestError }) => requestError || []);
+	const asked = listed.flatMap(({ sessionId, requests }) => (sessionId ? (requests ?? []).map((one) => toRequest(sessionId, one)) : []));
+	const stops = listed.filter((one) => !one.requests?.length && !one.requestError && one.kind !== "review" && one.group !== "review");
+	await tell({ place, covers: "stops", chat: "", requests: [...asked, ...stops.map((one) => toStop(place, one))] });
+
+	const found = new Set(asked.map(({ chat, id }) => `${chat} ${id}`));
+	const missing = new Set(known.filter(({ kind, chat, id }) => kind !== "stop" && !found.has(`${chat} ${id}`)).map(({ chat }) => chat));
+	for (const chat of missing) {
+		const own = await service().get(`/api/v1/requests?sessionId=${encodeURIComponent(chat)}`, signal).catch(() => null);
 		const body = (own?.body ?? {}) as { requests?: GoRequest[] | null; providerError?: string; error?: { code?: string; message?: string } };
 		if (own?.status === 200) {
 			if (body.providerError) problems.push(body.providerError);
-			readings.push({ chat, whole: !body.providerError, requests: (body.requests ?? []).map((one) => toRequest(chat, one)) });
+			await tell({ place, covers: body.providerError ? "nothing" : "chat", chat, requests: (body.requests ?? []).map((one) => toRequest(chat, one)) });
 		} else if (own?.status === 404 && body.error?.code === "not_found") {
-			readings.push({ chat, whole: true, requests: [] });
+			await tell({ place, covers: "chat", chat, requests: [] });
 		} else {
-			problems.push(body.error?.message ?? "a chat's own questions couldn't be read");
-			readings.push({ chat, whole: false, requests: found });
+			problems.push(body.error?.message ?? "A chat's own questions couldn't be read.");
 		}
 	}
-	return { readings, problem: problems[0] ?? null };
+	return problems[0] ?? null;
 }

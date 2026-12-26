@@ -49,7 +49,7 @@ export default defineFacet((_host, self) => self.contribute(RequestHandlers, { a
 	cleanups.push(close);
 	const requests = await kernel.host.get(Requests, {}, kernel.context);
 	const tell = (chat: string, ids: string[], whole = true, from = requests.seq.value) =>
-		requests.report({ agent: "test", chat, whole, from, requests: ids.map((id) => approval(chat, id)) }, kernel.context);
+		requests.report({ agent: "test", place: "", covers: whole ? "chat" : "nothing", chat, from, requests: ids.map((id) => approval(chat, id)) }, kernel.context);
 	const say = (key: string, one: Answer = ALLOW) => requests.answer({ key, answer: one }, kernel.context);
 	return { kernel, requests, tell, say, close, dir, problems };
 }
@@ -146,7 +146,7 @@ test("in any order, nothing is lost, revived or shown twice, and readers agree",
 		};
 		const read = (chat: string, whole: boolean) => {
 			const ids = [...real.get(chat)!].filter(() => whole || roll(3) > 0);
-			return { agent: "test", chat, whole, from: book.seq, requests: ids.map((id) => approval(chat, id)) };
+			return { agent: "test", place: "", covers: whole ? ("chat" as const) : ("nothing" as const), chat, from: book.seq, requests: ids.map((id) => approval(chat, id)) };
 		};
 		for (let step = 0; step < 120; step++) {
 			const chat = roll(2) ? "a" : "b";

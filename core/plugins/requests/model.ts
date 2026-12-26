@@ -13,19 +13,19 @@ export function touch(book: Book, card: Card, change: Partial<Pick<Card, "state"
 	Object.assign(card, change, { seq: book.seq });
 }
 
-export function report(book: Book, { agent, chat, whole, from, requests }: Report, newKey: () => string): void {
+export function report(book: Book, { agent, place, chat, covers, from, requests }: Report, newKey: () => string): void {
 	// A read from before the book was started again knows nothing about its order.
 	if (from > book.seq) return;
-	const listed = new Set(requests.map(({ id }) => id));
-	const known = new Map(book.cards.filter((card) => card.request.chat === chat && card.agent === agent).map((card) => [card.request.id, card]));
+	const name = ({ thread, id }: Request) => JSON.stringify([thread, id]);
+	const listed = new Set(requests.map(name));
+	const known = new Map(book.cards.filter((card) => card.agent === agent).map((card) => [name(card.request), card]));
 	for (const request of requests) {
-		if (request.chat !== chat) continue;
-		const card = known.get(request.id);
+		const card = known.get(name(request));
 		if (!card) {
 			book.seq += 1;
 			const made: Card = { key: newKey(), agent, seq: book.seq, state: "open", problem: "", request };
 			book.cards.push(made);
-			known.set(request.id, made);
+			known.set(name(request), made);
 		} else if (card.seq > from) {
 			// The read began before this card's last change.
 		} else if (card.state === "closed") {
@@ -34,11 +34,12 @@ export function report(book: Book, { agent, chat, whole, from, requests }: Repor
 			touch(book, card, { request });
 		}
 	}
-	if (whole)
-		for (const card of known.values())
-			// One being sent waits for its own result.
-			if (!listed.has(card.request.id) && card.seq <= from && (card.state === "open" || card.state === "unsure"))
-				touch(book, card, { state: "closed", problem: "" });
+	const covered = ({ kind, chat: at, place: on }: Request) =>
+		covers === "chat" ? kind !== "stop" && at === chat : covers === "stops" && kind === "stop" && on === place;
+	for (const card of known.values())
+		// One being sent waits for its own result.
+		if (covered(card.request) && !listed.has(name(card.request)) && card.seq <= from && (card.state === "open" || card.state === "unsure"))
+			touch(book, card, { state: "closed", problem: "" });
 	prune(book);
 }
 

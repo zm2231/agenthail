@@ -1,9 +1,9 @@
 // The bridge to the Agenthail you run now, until its agents are plugins of their own.
 import { local, defineFacet, type Session, RequestHandlers, Requests, SessionSources, sleep, str } from "@agenthail/api";
-import { AGENT, handler, readRequests } from "./requests.ts";
+import { AGENT, handler, type Place, readPlace, readPlaces } from "./requests.ts";
 import { readToday } from "./sessions.ts";
 
-const EVERY_MS = 5_000;
+const EVERY_MS = Number(process.env.AGENTHAIL_READ_EVERY_MS ?? 5_000);
 const READ_MS = 60_000;
 const Bridge = local("agenthail.today", { version: 1, params: {}, members: { problem: str() } });
 
@@ -32,18 +32,43 @@ export default defineFacet((host) => {
 		const requests = self.get(Requests, {});
 		self.contribute(RequestHandlers, handler);
 		self.onLive(async (ctx) => {
+			const signal = () => AbortSignal.any([AbortSignal.timeout(READ_MS), ...(ctx.abortSignal ? [ctx.abortSignal] : [])]);
+			const words = (error: unknown) => (error instanceof Error ? error.message : String(error));
+			let places: Place[] = [{ place: "", name: "", problem: null }];
+			const problems = new Map<string, string>();
+			const reading = new Set<string>();
+			const say = () =>
+				requests.setSources({ agent: AGENT, sources: places.map((one) => ({ agent: AGENT, ...one, problem: one.problem ?? problems.get(one.place) ?? null })) }, ctx);
+			const mine = (place: string) => requests.open.value.filter((card) => card.agent === AGENT && card.request.place === place).map((card) => card.request);
+
+			/** Each computer goes at its own pace, so a slow one holds up no other. */
+			const read = async (place: string) => {
+				if (reading.has(place)) return;
+				reading.add(place);
+				try {
+					const from = requests.seq.value;
+					const problem = await readPlace(place, mine(place), signal(), (news) => requests.report({ agent: AGENT, from, ...news }, ctx));
+					problem ? problems.set(place, problem) : problems.delete(place);
+				} catch (error) {
+					problems.set(place, words(error));
+				} finally {
+					reading.delete(place);
+				}
+				if (!ctx.abortSignal?.aborted) await say();
+			};
 			for (;;) {
 				try {
 					const from = requests.seq.value;
-					const known = new Map<string, Set<string>>();
-					for (const { agent, request } of requests.open.value)
-						if (agent === AGENT) known.set(request.chat, (known.get(request.chat) ?? new Set()).add(request.id));
-					const { readings, problem } = await readRequests(known, AbortSignal.timeout(READ_MS));
-					for (const reading of readings) await requests.report({ agent: AGENT, from, ...reading }, ctx);
-					await requests.source({ agent: AGENT, problem }, ctx);
+					places = await readPlaces(signal());
+					const paired = new Set(places.map(({ place }) => place));
+					for (const { place, chat } of requests.open.value.filter(({ agent }) => agent === AGENT).map(({ request }) => request))
+						if (!paired.has(place))
+							for (const covers of ["stops", "chat"] as const) await requests.report({ agent: AGENT, from, place, covers, chat, requests: [] }, ctx);
 				} catch (error) {
-					await requests.source({ agent: AGENT, problem: error instanceof Error ? error.message : String(error) }, ctx);
+					problems.set("", words(error));
 				}
+				await say();
+				for (const { place, problem } of places) if (problem === null) void read(place).catch(() => {});
 				await sleep(EVERY_MS, ctx);
 			}
 		});
