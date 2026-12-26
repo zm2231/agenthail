@@ -22,6 +22,7 @@ pub mod catalog;
 pub mod complete;
 pub mod computers;
 pub mod connect;
+pub mod core;
 pub mod create;
 pub mod decisions;
 pub mod delivery;

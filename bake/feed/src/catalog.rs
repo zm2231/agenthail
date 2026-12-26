@@ -889,13 +889,15 @@ pub struct Client {
     pub(crate) agent: ureq::Agent,
     picks: Option<std::collections::HashMap<String, crate::holders::Pin>>,
     until: Option<Instant>,
+    /// Where the core beside this app says it is.
+    pub(crate) door: Option<std::path::PathBuf>,
 }
 
 // A copy keeps the terminal picks of its moment, so work handed to a thread goes where the person pointed.
 impl Clone for Client {
     fn clone(&self) -> Self {
         let picks = self.picks.clone().unwrap_or_else(|| crate::holders::pins().all());
-        Client { base: self.base.clone(), token: self.token.clone(), agent: self.agent.clone(), picks: Some(picks), until: self.until }
+        Client { base: self.base.clone(), token: self.token.clone(), agent: self.agent.clone(), picks: Some(picks), until: self.until, door: self.door.clone() }
     }
 }
 
@@ -908,7 +910,19 @@ pub const STREAM_GAP: &str = "the chat stream no longer holds that position";
 impl Client {
     pub fn new(base: &str, token: &str) -> Self {
         let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).timeout(Duration::from_secs(30)).build();
-        Self { base: base.trim_end_matches('/').into(), token: token.into(), agent, picks: None, until: None }
+        Self { base: base.trim_end_matches('/').into(), token: token.into(), agent, picks: None, until: None, door: None }
+    }
+
+    /// Whether the person picked one of several terminals for this chat.
+    pub(crate) fn picked(&self, session: &str) -> bool {
+        match &self.picks {
+            Some(picks) => picks.contains_key(session),
+            None => crate::holders::pins().all().contains_key(session),
+        }
+    }
+
+    pub fn by_way_of(self, door: Option<std::path::PathBuf>) -> Self {
+        Self { door, ..self }
     }
 
     pub fn base(&self) -> &str {
@@ -921,7 +935,7 @@ impl Client {
 
     pub fn timed(&self, timeout: Duration) -> Client {
         let agent = ureq::AgentBuilder::new().timeout_connect(timeout.min(Duration::from_secs(5))).timeout(timeout).build();
-        Client { base: self.base.clone(), token: self.token.clone(), agent, picks: self.picks.clone(), until: None }
+        Client { base: self.base.clone(), token: self.token.clone(), agent, picks: self.picks.clone(), until: None, door: self.door.clone() }
     }
 
     pub fn until(&self, end: Instant) -> Client {

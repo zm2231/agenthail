@@ -18,7 +18,7 @@ fn the_default_endpoint_is_this_machines_daemon_and_its_dashboard_token_file() {
 #[test]
 fn the_environment_points_the_local_endpoint_elsewhere() {
     let endpoint = Endpoint::local_from(env(&[("AGENTHAIL_API_URL", "http://127.0.0.1:9000/"), ("AGENTHAIL_API_TOKEN", "k")])).unwrap();
-    assert_eq!(endpoint, Endpoint { base: "http://127.0.0.1:9000".into(), token: TokenSource::Given("k".into()) });
+    assert_eq!(endpoint, Endpoint { base: "http://127.0.0.1:9000".into(), token: TokenSource::Given("k".into()), door: None });
 }
 
 #[test]

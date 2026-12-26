@@ -323,6 +323,11 @@ impl crate::decisions::Decision {
 
 impl Client {
     pub fn answer(&self, session: &str, request: &str, response: &Response) -> Result<(), RespondError> {
+        // The core knows nothing of which terminal the person picked.
+        let door = self.door.as_deref().filter(|_| !self.picked(session));
+        if let Some(came) = door.and_then(|door| crate::core::answer(door, session, request, response)) {
+            return came;
+        }
         self.action("respond", json!({"sessionId": session, "requestId": request, "decision": response.body()})).and_then(confirmed).map(drop)
     }
 

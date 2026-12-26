@@ -25,7 +25,17 @@ const show = () => {
 };
 const watch = await sessions.all.watch(kernel.context);
 watch.start(async () => show());
-process.on("SIGINT", async () => {
+let stopping = false;
+const stop = async () => {
+	if (stopping) return;
+	stopping = true;
+	// Whatever is still open, it doesn't outlive the app for long.
+	setTimeout(() => process.exit(1), 5_000);
 	await kernel.close();
 	process.exit(0);
-});
+};
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, stop);
+// Started by the app, it goes when the app does, which closes its input.
+if (process.env.AGENTHAIL_CORE_FOLLOW) {
+	process.stdin.on("end", stop).on("close", stop).resume();
+}

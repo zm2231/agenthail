@@ -36,3 +36,9 @@ Not there yet: work waiting for review, and permission modes.
 
 - `GET /requests?book=&after=&sources=` answers as soon as there is something newer than the caller has, or after 25 s.
 - `POST /requests/answer` takes `{ key, answer }` and says what became of it: `taken`, `refused`, `gone` or `unsure`.
+
+## With the app
+
+The Mac app runs `~/.agenthail/core/start` for as long as it is open, if there is one. While the core has a question, the
+app's answer to it goes through the core; otherwise straight to the service. An answer for a chat whose terminal you
+picked always goes straight there. A phone, or an app pointed at another computer, doesn't use this core.
