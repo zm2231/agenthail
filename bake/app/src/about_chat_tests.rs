@@ -1259,3 +1259,50 @@ fn shot() {
     calm(&mut rt);
     super::text_scale::render(&mut rt, (1440.0, 900.0), &out.join(format!("{which}.png")));
 }
+
+#[test]
+fn a_lead_isnt_said_to_wait_for_nothing_when_its_crews_list_couldnt_be_read() {
+    if !isolated("about_chat::a_lead_isnt_said_to_wait_for_nothing_when_its_crews_list_couldnt_be_read") { return; }
+    let dir = Dir::new("review-r3-unread-crew");
+    let (mut rt, _) = opened(&dir);
+    let mut raw = recorded(2, vec![chat("a"), chat("b")]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name":"lead","sessionId":"b","surface":"claude"}])).unwrap();
+    send(&rt, Bg::Overview(Box::new(fetched(raw))));
+    calm(&mut rt);
+    let mut inbox_wake = None;
+    rt.update(|s, _| {
+        inbox_wake = Some(crate::over::inbox::asking(s));
+        crate::over::inbox::read_for_test(s, std::time::Instant::now(), vec![]);
+        crate::over::nav::go(s, Route::decisions("b"));
+    });
+    calm(&mut rt);
+    assert!(crate::over::lead::project_led_by(&rt.state, "b").is_some());
+    assert!(says(&rt, "Nothing waiting on you"));
+    rt.update(|s, _| crate::over::inbox::failed_for_test(s, std::time::Instant::now()));
+    calm(&mut rt);
+    assert!(!rt.state.ov.inbox.inbox.as_ref().unwrap().read.contains(&String::new()));
+    assert!(!says(&rt, "Nothing waiting on you"), "the latest crew read failed; a successful read of the lead's own empty list should not vouch for the crew");
+    drop(inbox_wake);
+}
+
+#[test]
+fn a_crew_card_in_a_leads_conversation_has_its_evidence_with_the_panel_closed() {
+    if !isolated("about_chat::a_crew_card_in_a_leads_conversation_has_its_evidence_with_the_panel_closed") { return; }
+    let dir = Dir::new("review-r3-crew-card-view");
+    let (mut rt, asked) = opened(&dir);
+    let worker = session("b", 2, json!({"attention":{"kind":"ask","reason":"Which region?"},"ask":{"id":"ask-1","routedTo":"person","askedAt":"2026-11-27T08:58:00Z"}}));
+    let lead = session("a", 0, json!({"display":{"kind":"waiting","label":"Waiting on b"}}));
+    let mut raw = recorded(2, vec![lead, worker]);
+    raw.projects[0].coordinators = serde_json::from_value(json!([{"name":"lead","sessionId":"a","surface":"claude"}])).unwrap();
+    send(&rt, Bg::Overview(Box::new(fetched(raw))));
+    calm(&mut rt);
+    let d: feed::decisions::Decision = serde_json::from_value(json!({"group":"waiting","key":"ask:ask-1","sessionId":"b","projectId":"p1","kind":"ask","reason":"Which region?","since":"2026-11-27T08:58:00Z","answerable":true,"requests":[with_views(1)]})).unwrap();
+    rt.update(|s, _| {
+        crate::over::inbox::read_for_test(s, std::time::Instant::now(), vec![d]);
+        s.ov.inspector.set_open(false);
+    });
+    calm(&mut rt);
+    assert!(rt.elements().iter().any(|e| !e.exiting && e.path.contains("crew-asks") && e.text.as_deref() == Some("Plan 0 · version 2")), "the user really sees the question with evidence");
+    assert!(asked.of("b").iter().any(|p| p.contains("session-view?")), "the cached HTML was fetched");
+    assert!(crate::views::wanted(&rt.state).iter().any(|(k, _)| k.is_on_card() && k.name == "plan-0"), "the visible crew evidence is still Loading: {}", says(&rt, "Loading the view…"));
+}

@@ -243,7 +243,6 @@ fn fetch_models(s: &mut App, id: &str) {
     spawn(s, Duration::ZERO, move |c| Some(Done::Models(id.clone(), seq, c.session_models(&surface, &id).map_err(|e| e.to_string()))));
 }
 
-#[cfg(test)]
 /// Another page is coming in this pane, of the same chat or another: the menus opened on the one that was go with it.
 pub fn left_page(s: &mut App) {
     s.chat_mut().holder_menu = None;
@@ -261,6 +260,7 @@ fn close_at(s: &mut App) -> bool {
     open
 }
 
+#[cfg(test)]
 pub fn refreshed_a_while_ago(s: &mut App, id: &str) {
     s.menus.refreshed.insert(id.to_string(), Instant::now().checked_sub(RETRY).unwrap());
 }

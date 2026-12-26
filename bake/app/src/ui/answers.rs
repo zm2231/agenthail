@@ -461,6 +461,13 @@ pub fn checked(s: &App, chat: &str) -> Checked {
             feed::decisions::Own::Failed => return Checked::Failed("What everyone waits on couldn't be read.".into()),
             feed::decisions::Own::Heard => {}
         }
+        // One that was read and then couldn't be goes on showing what it had, which may not be all by now.
+        let host = request_hold(feed::composer::current(&s.rekeyed, chat), "");
+        let host = feed::decisions::hold_host(&host);
+        let missed = |p: &feed::decisions::Part| (p.host.is_empty() || p.host == host) && p.unread.is_some_and(|why| why != feed::decisions::Unread::Older);
+        if s.ov.inbox.inbox.as_ref().is_some_and(|i| i.parts.iter().any(missed)) {
+            return Checked::Failed("What everyone waits on couldn't be read this time.".into());
+        }
     }
     match s.ov.inbox.known.get(feed::composer::current(&s.rekeyed, chat)).and_then(|k| k.tried.as_ref()) {
         None => Checked::Reading,

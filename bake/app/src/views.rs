@@ -82,7 +82,8 @@ impl Key {
     /// The version a question rests on, as its card is being drawn here. A panel is drawn while it's closed too, and for each
     /// pane, and what nobody sees takes no room.
     pub fn on_card(s: &App, session: &str, name: &str, version: u64, card: &str) -> Key {
-        let in_panel = s.route().is_some_and(|at| at.session_id().is_some());
+        // A lead's chat has its crew's cards in the conversation too.
+        let in_panel = s.views.in_panel.get();
         let nav = &s.chat().nav;
         let page = (!in_panel).then(|| (s.chat().id, nav.ids()[nav.active()]));
         let window = s.windows.current();
@@ -192,6 +193,8 @@ pub struct Views {
     pages: HashMap<Key, Page>,
     recent: Vec<Key>,
     live: HashSet<Key>,
+    /// Whether what's being drawn now is in the panel.
+    in_panel: std::cell::Cell<bool>,
     /// What the cards each window drew last show.
     drawn: RefCell<HashMap<crate::ui::window::Id, Vec<Key>>>,
     /// Those there was no room for.
@@ -205,7 +208,7 @@ pub struct Views {
 
 impl Default for Views {
     fn default() -> Views {
-        Views { pages: HashMap::new(), recent: Vec::new(), live: HashSet::new(), drawn: RefCell::default(), parked: HashSet::new(), done: agenthail_ui::wake::channel(), saves: HashMap::new(), issued: 0, asked: Vec::new(), rev: 0 }
+        Views { pages: HashMap::new(), recent: Vec::new(), live: HashSet::new(), in_panel: Default::default(), drawn: RefCell::default(), parked: HashSet::new(), done: agenthail_ui::wake::channel(), saves: HashMap::new(), issued: 0, asked: Vec::new(), rev: 0 }
     }
 }
 
@@ -247,6 +250,14 @@ impl Views {
             Done::Reply(key, generation, id, result) => self.pages.get(&key).is_some_and(|p| p.generation == generation).then_some((key, id, result)),
             Done::Saved(..) => None,
         }
+    }
+
+    /// Draws what's in the panel.
+    pub fn for_panel<T>(&self, draw: impl FnOnce() -> T) -> T {
+        let was = self.in_panel.replace(true);
+        let out = draw();
+        self.in_panel.set(was);
+        out
     }
 
     /// A window is being drawn again, and its cards say anew what they show.

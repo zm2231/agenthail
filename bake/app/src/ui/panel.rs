@@ -407,7 +407,7 @@ pub fn panel(s: &App, x: &Session, k: &Kit) -> Detail {
         .children(extra.then_some(rule))
         .children(extra.then_some(strip))
         .child(add);
-    let body = kind(&chosen).map(|kind| (kind.body)(s, x, &chosen, k)).unwrap_or_else(|| super::rail::rail(s, x, k));
+    let body = s.views.for_panel(|| kind(&chosen).map(|kind| (kind.body)(s, x, &chosen, k)).unwrap_or_else(|| super::rail::rail(s, x, k)));
     Detail { head: bar, body: col().key("panel").w_full().h_full().child(col().key(format!("panel-body-{chosen}")).w_full().grow(1.0).min_h(0.0).child(body)) }
 }
 
