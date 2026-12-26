@@ -1,8 +1,9 @@
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
-use agenthail_ui::nav::{Nav, Route};
+use agenthail_ui::nav::{Nav, Route, TabId};
 use feed::composer::Cover;
 use rune::{KeyEvent, TextEdit, Tx};
 use rune_kit::shell::{DockEdge, DockLayout, DockNode};
@@ -40,10 +41,13 @@ pub struct ChatPane {
     pub web: crate::web::Webs,
     pub popup: super::complete::Popup,
     pub attach_menu: Option<super::attach::Open>,
-    pub holder_menu: Option<String>,
+    /// The chat whose terminals are offered, and where that was asked.
+    pub holder_menu: Option<(String, super::spot::Spot)>,
     pub dropping: bool,
     /// What the pages in this pane keep, by type.
     pages: HashMap<TypeId, Box<dyn Any>>,
+    /// How far down each of its tabs' lists is, for the chat it was of.
+    places: RefCell<HashMap<(TabId, &'static str), (String, Rc<Cell<f32>>)>>,
     /// Sizes the last frame gave this pane's elements, for the next one to fit in.
     pub sizes: HashMap<String, f32>,
 }
@@ -67,6 +71,7 @@ impl ChatPane {
             holder_menu: None,
             dropping: false,
             pages: crate::kinds::all().iter().filter_map(|k| k.state()).map(|x| ((*x).type_id(), x)).collect(),
+            places: RefCell::default(),
             sizes: HashMap::new(),
         }
     }
@@ -78,6 +83,18 @@ impl ChatPane {
 
     pub fn page_mut<T: 'static>(&mut self) -> &mut T {
         self.pages.get_mut(&TypeId::of::<T>()).and_then(|x| x.downcast_mut()).expect("a kind makes this state")
+    }
+
+    /// How far down a tab's list is. It starts at the top when the tab goes to another chat, and is let go with the tab.
+    pub fn place(&self, tab: TabId, list: &'static str, chat: &str, rekeyed: &HashMap<String, String>) -> Rc<Cell<f32>> {
+        let mut places = self.places.borrow_mut();
+        places.retain(|(tab, _), _| self.nav.ids().contains(tab));
+        let kept = places.entry((tab, list)).or_default();
+        if feed::composer::current(rekeyed, &kept.0) != chat {
+            kept.1 = Rc::default();
+        }
+        kept.0 = chat.to_string();
+        kept.1.clone()
     }
 
     /// The name of one of this pane's elements. The first pane's names stay bare.

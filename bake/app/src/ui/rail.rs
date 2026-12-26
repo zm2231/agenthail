@@ -229,5 +229,5 @@ pub(crate) fn rail(s: &App, x: &Session, k: &Kit) -> El {
     parts.extend(super::inspect::below(s, x, k));
     parts.extend(super::delivery::section(s, x, k));
     let scroller = crate::shell::beside::scrolls_headed(&list, col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }), 0.0);
-    Spot::drawn(s).column(scroller, col().w_full().px(space::S16).pb(space::S24).children(parts))
+    Spot::drawn(s).column(s, "rail", &x.id, scroller, col().w_full().px(space::S16).pb(space::S24).children(parts))
 }

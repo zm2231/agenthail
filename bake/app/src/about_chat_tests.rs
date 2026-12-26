@@ -36,15 +36,20 @@ impl Asked {
                     let _ = std::io::Read::read_exact(&mut reader, &mut vec![0; length]);
                     let path = line.split_whitespace().nth(1).unwrap_or_default().to_string();
                     asked.lock().unwrap().push(path.clone());
-                    let status = if fails.lock().unwrap().is_some_and(|what| path.contains(what)) { if path.contains("actions") { 400 } else { 500 } } else { 200 };
-                    let reply = if status == 400 {
+                    let failing = fails.lock().unwrap().is_some_and(|what| path.contains(what));
+                    let status = if !failing { 200 } else if path.contains("actions") { 400 } else if path.contains("%3A%3A") { 503 } else { 500 };
+                    let reply = if status == 503 {
+                        json!({"error": {"code": "host_unreachable", "message": "It's asleep"}})
+                    } else if path.starts_with("/api/v1/session-view?") && !failing {
+                        json!({"version": 2, "title": "The plan", "html": "<h1>Evidence</h1>"})
+                    } else if status == 400 {
                         json!({"error": {"code": "invalid_request", "message": "pick another"}})
                     } else if path.starts_with("/api/v1/requests") && path.contains("=b") {
                         json!({"requests": *open.lock().unwrap()})
                     } else if path.starts_with("/api/v1/requests") {
                         json!({"requests": []})
                     } else { json!({"items": [], "entries": [], "queue": [], "rows": [], "models": [{"id": "opus"}, {"id": "haiku"}], "surface": "claude", "runtimeKind": "claude_host", "model": {"value": "opus"}}) }.to_string();
-                    let _ = write!(stream, "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+                    let _ = write!(stream, "HTTP/1.1 {status} X\r\nX-Agenthail-View-Version: 2\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
                 });
             }
         });
@@ -623,6 +628,224 @@ fn a_decisions_page_loads_the_views_its_question_shows() {
     question["ask"] = json!({"decision": {"ledgerKey": "p1", "questionId": "Q1", "revision": 1, "current": true, "views": [{"sessionId": "b", "name": "plan", "version": 2, "title": "The plan"}]}});
     let (rt, _, _) = asking(&dir, question);
     assert!(crate::views::wanted(&rt.state).iter().any(|(key, version)| key.name == "plan" && *version == 2), "{:?}", crate::views::wanted(&rt.state).len());
+}
+
+/// A second tab with the same page, in the same pane.
+fn twice(rt: &mut Runtime<App>, page: chat_pane::Id, at: Route) {
+    let other = beside(rt, at);
+    rt.update(|s, _| {
+        let tab = s.chats.get(other).unwrap().nav.ids()[0];
+        splits::move_tab(s, other, tab, page, rune_kit::shell::DockEdge::Center);
+    });
+    calm(rt);
+    assert_eq!(rt.state.chat().nav.tabs().len(), 2);
+}
+
+fn turn_to(rt: &mut Runtime<App>, tab: usize) {
+    rt.update(|s, _| crate::over::nav::send(s, agenthail_ui::nav::Event::ActivateTab(tab)));
+    calm(rt);
+}
+
+fn labelled(rt: &Runtime<App>, label: &str) -> Vec<[f32; 4]> {
+    rt.elements().into_iter().filter(|e| !e.exiting && e.label.as_deref() == Some(label)).map(|e| e.rect).collect()
+}
+
+fn secret(parts: &[&str]) -> serde_json::Value {
+    json!({"id": "ask-1", "kind": "question", "tool": "request_user_input", "title": "Deploy", "questions": parts.iter().map(|q| json!({"question": q, "options": [], "secret": true})).collect::<Vec<_>>()})
+}
+
+/// Looks through a window of its own, and then gives the app back.
+fn in_window(rt: &mut Runtime<App>, id: crate::ui::window::Id, look: impl FnOnce(&mut Runtime<App>)) {
+    let spec = AppSpec::<App> { poll: Some(crate::ui::window::poll), ..AppSpec::new("Session", (900.0, 820.0), crate::placeholder, crate::ui::session_window) };
+    let mut win = rune::App::new(spec).headless_runtime((900.0, 820.0), Env { system_dark: true, scale: 1.0 });
+    std::mem::swap(&mut rt.state, &mut win.state);
+    crate::ui::window::on_enter(&mut win.state, Some(&format!("session-{id}")));
+    calm(&mut win);
+    look(&mut win);
+    crate::ui::window::on_leave(&mut win.state, None);
+    std::mem::swap(&mut rt.state, &mut win.state);
+}
+
+#[test]
+fn a_secret_answer_shown_on_a_page_stays_hidden_in_another_tab_and_window() {
+    if !isolated("about_chat::a_secret_answer_shown_on_a_page_stays_hidden_in_another_tab_and_window") {
+        return;
+    }
+    // Also where both are the panel, beside the chat itself.
+    for (in_tab, at) in [(true, Route::decisions("b")), (false, Route::decisions("b")), (false, Route::session("b"))] {
+        let dir = Dir::new("about-secret-elsewhere");
+        let (mut rt, asked) = opened(&dir);
+        asked.2.lock().unwrap().push(secret(&["What is the token?"]));
+        let mut window = 0;
+        rt.update(|s, _| {
+            window = crate::ui::window::open(s, "b");
+            crate::ui::window::within(s, window, crate::over::nav::show_decisions);
+            // In the first pane, which every window has.
+            crate::over::nav::go(s, at.clone());
+            if at == Route::session("b") {
+                crate::over::nav::show_decisions(s);
+            }
+        });
+        calm(&mut rt);
+        if in_tab {
+            twice(&mut rt, FIRST, Route::decisions("b"));
+        }
+        rt.update(|s, tx| assert!(crate::ui::secret::paste_into(s, "b", "fake-value", tx)));
+        calm(&mut rt);
+        let eye = labelled(&rt, "Show answer")[0];
+        press_at(&mut rt, eye);
+        assert_eq!(labelled(&rt, "Hide answer").len(), 1);
+        if in_tab {
+            let tab = 1 - rt.state.chat().nav.active();
+            turn_to(&mut rt, tab);
+            assert_eq!((labelled(&rt, "Show answer").len(), labelled(&rt, "Hide answer").len()), (1, 0));
+        } else {
+            in_window(&mut rt, window, |win| {
+                assert_eq!((labelled(win, "Show answer").len(), labelled(win, "Hide answer").len()), (1, 0), "it was shown in the main window only");
+                // Shown here instead, it stays so while the main window looks after itself.
+                let eye = labelled(win, "Show answer")[0];
+                press_at(win, eye);
+                crate::ui::window::enter(&mut win.state, crate::ui::window::MAIN);
+                crate::ui::secret::follow(&mut win.state);
+                crate::ui::window::enter(&mut win.state, window);
+                win.update(|_, _| ());
+                calm(win);
+                assert_eq!(labelled(win, "Hide answer").len(), 1);
+            });
+            calm(&mut rt);
+            assert_eq!((labelled(&rt, "Show answer").len(), labelled(&rt, "Hide answer").len()), (1, 0));
+        }
+    }
+    // One part at a time, and hiding the second leaves none shown.
+    let dir = Dir::new("about-secret-parts");
+    let (mut rt, _, _) = asking(&dir, secret(&["First token?", "Second token?"]));
+    for _ in 0..2 {
+        let eye = *labelled(&rt, "Show answer").last().unwrap();
+        press_at(&mut rt, eye);
+        assert_eq!(labelled(&rt, "Hide answer").len(), 1);
+        let eye = labelled(&rt, "Show answer")[0];
+        press_at(&mut rt, eye);
+        assert_eq!(labelled(&rt, "Hide answer").len(), 1);
+        let eye = labelled(&rt, "Hide answer")[0];
+        press_at(&mut rt, eye);
+        assert!(!rt.state.secrets.showing());
+    }
+}
+
+/// A question that rests on this many views.
+fn with_views(views: usize) -> serde_json::Value {
+    let mut question = region();
+    question["kind"] = json!("ask");
+    question["ask"] = json!({"decision": {"ledgerKey": "p1", "questionId": "Q1", "revision": 1, "current": true, "views": (0..views).map(|n| json!({"sessionId": "b", "name": format!("plan-{n}"), "version": 2, "title": format!("Plan {n}")})).collect::<Vec<_>>()}});
+    question
+}
+
+#[test]
+fn a_page_is_where_it_was_left_when_its_tab_is_turned_to_again() {
+    if !isolated("about_chat::a_page_is_where_it_was_left_when_its_tab_is_turned_to_again") {
+        return;
+    }
+    let long = || {
+        let prs: Vec<_> = (1..=45).map(|n| json!({"number": n, "title": format!("PR {n}"), "url": format!("https://example.test/pr/{n}")})).collect();
+        session("b", 0, json!({"surface": "claude", "name": "b", "prs": prs, "attention": {"kind": "question", "reason": "Which region?"}}))
+    };
+    for (at, list) in [(Route::overview("b"), "rail"), (Route::decisions("b"), "panel-decisions")] {
+        let dir = Dir::new("about-place");
+        let (mut rt, asked) = opened(&dir);
+        asked.2.lock().unwrap().push(with_views(5));
+        rt.update(|s, _| {
+            s.sessions = vec![chat("a"), long()].into();
+            crate::over::nav::go(s, at.clone());
+        });
+        calm(&mut rt);
+        twice(&mut rt, FIRST, at.clone());
+        rt.update(|s, _| crate::over::nav::send(s, agenthail_ui::nav::Event::OpenBehind(Route::apps())));
+        turn_to(&mut rt, 0);
+        let ids = rt.state.chat().nav.ids().to_vec();
+        let same = (1..3).find(|i| rt.state.chat().nav.tabs()[*i].route() == Some(&at)).unwrap();
+        let name = |tab: usize| format!("{list}-page-{FIRST}-{}", ids[tab]);
+        let at = |rt: &Runtime<App>, tab| rt.scroll_max_f64(&name(tab)).map(|_| rt.scroll_offset_f64(&name(tab)).map_or(0.0, |o| o.1));
+        assert!(rt.scroll_max_f64(&name(0)).unwrap().1 > 200.0, "{list}");
+        rt.update(|_, tx| tx.scroll_to_y(name(0), 200.0));
+        calm(&mut rt);
+        turn_to(&mut rt, same);
+        assert_eq!(at(&rt, same), Some(0.0), "{list}: each tab has its own place");
+        turn_to(&mut rt, 3 - same);
+        turn_to(&mut rt, 0);
+        assert_eq!(at(&rt, 0), Some(200.0), "{list}");
+        // Another chat in the same tab starts at the top.
+        rt.update(|s, _| {
+            s.sessions = vec![{ let mut x = long(); x.id = "a".into(); x }, long()].into();
+            crate::over::nav::go(s, Route::overview("a"));
+        });
+        calm(&mut rt);
+        let now = format!("rail-page-{FIRST}-{}", ids[0]);
+        assert!(rt.scroll_max_f64(&now).unwrap().1 > 200.0 && rt.scroll_offset_f64(&now).is_none_or(|o| o.1 == 0.0), "{list}");
+    }
+}
+
+#[test]
+fn a_page_in_view_isnt_read_again_when_the_dashboard_is() {
+    if !isolated("about_chat::a_page_in_view_isnt_read_again_when_the_dashboard_is") {
+        return;
+    }
+    for at in [Route::overview("b"), Route::decisions("b")] {
+        let dir = Dir::new("about-dashboard");
+        let (mut rt, asked) = opened(&dir);
+        beside(&mut rt, at.clone());
+        assert!(!asked.of("b").is_empty());
+        asked.clear();
+        for n in 2..4 {
+            send(&rt, Bg::Overview(Box::new(fetched(recorded(n, vec![chat("a"), chat("b")])))));
+            calm(&mut rt);
+        }
+        assert_eq!(asked.of("b"), Vec::<String>::new(), "{at:?}");
+        // It is when the app was away.
+        rt.update(|s, _| crate::reopened(s));
+        calm(&mut rt);
+        assert!(!asked.of("b").is_empty(), "{at:?}");
+    }
+}
+
+#[test]
+fn a_page_of_a_chat_out_of_reach_says_so() {
+    if !isolated("about_chat::a_page_of_a_chat_out_of_reach_says_so") {
+        return;
+    }
+    for at in [Route::overview("remote::b"), Route::decisions("remote::b")] {
+        let dir = Dir::new("about-out-of-reach");
+        let (mut rt, asked) = opened(&dir);
+        asked.fail(Some("remote%3A%3Ab"));
+        rt.update(|s, _| crate::over::nav::go(s, at.clone()));
+        calm(&mut rt);
+        assert!(says(&rt, "This chat is offline because its computer isn't reachable."), "{at:?}");
+        assert!(!says(&rt, "archived") && !says(&rt, "You're reading"), "{at:?}");
+    }
+}
+
+#[test]
+fn the_terminals_offered_go_with_the_page_they_were_opened_on() {
+    if !isolated("about_chat::the_terminals_offered_go_with_the_page_they_were_opened_on") {
+        return;
+    }
+    let dir = Dir::new("about-terminals");
+    let (mut rt, _) = opened(&dir);
+    rt.update(|s, _| {
+        s.sessions = vec![chat("a"), session("b", 0, json!({"surface": "claude", "name": "b", "holders": [{"pid": 41, "tty": "ttys003", "status": "busy"}, {"pid": 42, "status": "idle"}]}))].into();
+    });
+    let page = beside(&mut rt, Route::overview("b"));
+    twice(&mut rt, page, Route::overview("b"));
+    let trigger = drawn(&rt, "overview", "holder-picker").unwrap();
+    press_at(&mut rt, trigger);
+    assert!(says(&rt, "pid 42, idle"));
+    let here = rt.state.chat().nav.active();
+    for tab in [1 - here, here] {
+        turn_to(&mut rt, tab);
+        assert!(!says(&rt, "pid 42, idle"), "it neither moves to the other tab nor comes back");
+    }
+    let trigger = drawn(&rt, "overview", "holder-picker").unwrap();
+    press_at(&mut rt, trigger);
+    assert!(says(&rt, "pid 42, idle"), "one press opens it again");
 }
 
 #[test]

@@ -59,5 +59,5 @@ pub fn body(s: &App, x: &Session, _: &str, k: &Kit) -> El {
     }
     let name = super::spot::Spot::drawn(s).key("panel-decisions");
     let list = col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false });
-    super::spot::Spot::drawn(s).column(crate::shell::beside::scrolls(&name, list, 0.0), col().w_full().px(super::panel::INSET).gap(space::S12).pt(space::S4).pb(space::S48).children(mine).children(listed.into_iter().map(|d| crate::over::decision_card::card(s, d, None, k, k))))
+    super::spot::Spot::drawn(s).column(s, "panel-decisions", &x.id, crate::shell::beside::scrolls(&name, list, 0.0), col().w_full().px(super::panel::INSET).gap(space::S12).pt(space::S4).pb(space::S48).children(mine).children(listed.into_iter().map(|d| crate::over::decision_card::card(s, d, None, k, k))))
 }

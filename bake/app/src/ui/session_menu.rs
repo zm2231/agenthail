@@ -698,6 +698,7 @@ pub fn drain(s: &mut App) -> bool {
     if let Some(at) = s.ov.live.next_expiry() {
         agenthail_ui::wake::by(at);
     }
+    super::chat_pane::each(s, |s| changed |= super::holders::let_go(s));
     // A page's menu goes with the page.
     if s.menus.at != super::spot::Spot::Panel && s.menus.at.chat(s).is_none() {
         s.menus.at = super::spot::Spot::Panel;

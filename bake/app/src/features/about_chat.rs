@@ -1,10 +1,11 @@
 use super::Feature;
 use crate::kinds::*;
-use crate::ui::follow::{self, Follows};
+use crate::ui::follow::Follows;
 use crate::ui::gone::{self, Look};
 use crate::ui::spot::Spot;
 use agenthail_ui::theme::{BODY_STRONG, META, ink2, ink3, space};
 use feed::catalog::Session;
+use feed::gone::{Gone, Why};
 use rune::{col, text};
 use rune_kit::Kit as Ui;
 
@@ -56,16 +57,25 @@ fn said(words: &str, k: &Ui) -> El {
 }
 
 impl About {
+    /// Why its chat isn't among those there are.
+    fn why(&self, g: &Gone) -> String {
+        if g.row.archived || g.why == Why::Archived {
+            return self.archived.to_string();
+        }
+        // What the chat last had is on its own page, not here.
+        g.note().replace(" You're reading what it last had.", "")
+    }
+
     fn shown(&self, s: &App, id: &str, k: &Ui) -> El {
         if let Some(x) = crate::session(s, id).filter(|x| !x.archived) {
             return (self.body)(s, x, k);
         }
         match s.missing.get(id).map(|m| &m.look) {
             Some(Look::Found(g)) if self.follows == Follows::Facts => {
-                let note = col().w_full().px(space::S16).pt(space::S12).child(text(self.archived).font(k.text(BODY_STRONG)).color(ink2()).wrap());
+                let note = col().w_full().px(space::S16).pt(space::S12).child(text(self.why(g)).font(k.text(BODY_STRONG)).color(ink2()).wrap());
                 col().w_full().h_full().child(note).child(col().w_full().grow(1.0).min_h(0.0).child((self.body)(s, &g.row, k)))
             }
-            Some(Look::Found(_)) => said(self.archived, k),
+            Some(Look::Found(g)) => said(&self.why(g), k),
             Some(Look::Deleted(_)) => said("This chat has been removed", k),
             Some(Look::Failed(why)) => {
                 let id = id.to_string();
@@ -115,7 +125,6 @@ impl Kind for About {
         if !covered(s) {
             self.arrive(s, at);
         }
-        follow::again(s);
     }
 
     fn poll(&self, s: &mut App) -> bool {

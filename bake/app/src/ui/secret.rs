@@ -19,7 +19,25 @@ pub struct Secrets {
     unlisted: HashMap<String, f64>,
     shown_at: Option<Place>,
     /// The one field "Show answer" was pressed in.
-    revealed_in: String,
+    revealed_in: Option<Field>,
+}
+
+/// One drawing of an answer's field. Every window has a first pane, and a pane's tabs can show the same chat.
+#[derive(Clone, PartialEq)]
+struct Field {
+    window: super::window::Id,
+    pane: super::chat_pane::Id,
+    tab: agenthail_ui::nav::TabId,
+    /// Or the panel beside it.
+    page: bool,
+    key: String,
+}
+
+impl Field {
+    fn drawn(s: &App, key: &str) -> Field {
+        let nav = &s.chat().nav;
+        Field { window: s.windows.current(), pane: s.chat().id, tab: nav.ids()[nav.active()], page: super::spot::Spot::drawn(s) != super::spot::Spot::Panel, key: key.to_string() }
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -211,10 +229,16 @@ fn here(s: &App) -> Place {
 }
 
 pub(crate) fn follow(s: &mut App) {
-    let place = Some(here(s));
-    if s.secrets.shown_at != place {
-        s.secrets.shown_at = place;
-        s.secrets.conceal(None);
+    if s.secrets.showing() {
+        // As the window it's shown in has it.
+        let window = s.secrets.revealed_in.as_ref().map(|field| field.window).filter(|w| super::window::alive(s, *w));
+        let mut place = None;
+        if let Some(window) = window {
+            super::window::within(s, window, |s| place = Some(here(s)));
+        }
+        if place.is_none() || s.secrets.shown_at != place {
+            s.secrets.conceal(None);
+        }
     }
     keep(s);
     // A secret answer doesn't outlast its question: it goes once that's closed, or when no list has had it for a while.
@@ -272,7 +296,7 @@ pub(crate) fn answer_box(s: &App, asked: &str, qi: usize, q: &RequestQuestion, p
     let empty = blank();
     let secret = s.secrets.typed.get(&key).unwrap_or(&empty);
     let field = s.chat().key(&format!("other-{}", on_screen(&key)));
-    let shown = secret.is_revealed() && s.secrets.revealed_in == field;
+    let shown = secret.is_revealed() && s.secrets.revealed_in.as_ref() == Some(&Field::drawn(s, &key));
     let (lens, eye) = (key.clone(), key.clone());
     let input = secret_input(secret, k.text(theme::BODY))
         .key(field.clone())
@@ -312,6 +336,7 @@ pub(crate) fn answer_box(s: &App, asked: &str, qi: usize, q: &RequestQuestion, p
         }
         None => col().grow(1.0).min_w(0.0).clip_soft(0.0).child(input),
     };
+    let at = Field::drawn(s, &eye);
     let size = agenthail_ui::form::target(k.text_size(28.0));
     let toggle = col()
         .key(format!("reveal-{}", on_screen(&eye)))
@@ -327,8 +352,10 @@ pub(crate) fn answer_box(s: &App, asked: &str, qi: usize, q: &RequestQuestion, p
         .child(icon(if shown { &glyphs::EYE_OFF } else { &glyphs::EYE }, k.text_size(16.0)).color(theme::ink2()))
         .press_on_return()
         .on_press(super::chat_pane::act(s.chat().id, move |s: &mut App, _: &mut Tx| {
+            // One at a time, so none stays shown somewhere else.
+            s.secrets.conceal(None);
             s.secrets.typed.entry(eye.clone()).or_insert_with(blank).set_revealed(!shown);
-            s.secrets.revealed_in = field.clone();
+            s.secrets.revealed_in = Some(at.clone());
             // The press may have come from another pane, and going to one hides answers.
             s.secrets.shown_at = Some(here(s));
         }));

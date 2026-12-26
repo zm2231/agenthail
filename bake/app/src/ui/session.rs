@@ -399,8 +399,6 @@ pub struct Edits {
 pub struct OnPage {
     pub diff: rune_kit::diff::DiffState,
     shown: Shown,
-    /// How far down it's scrolled.
-    at: Rc<std::cell::Cell<f32>>,
     /// New edits kept back while it's scrolled down, so what's being read stays where it is.
     pub waiting: usize,
     looked: Option<(u64, u64, bool, u64, u64)>,
@@ -465,8 +463,9 @@ pub(crate) fn drop_closed(s: &mut App) {
 pub(crate) fn follow_edits(s: &mut App, id: &str) -> bool {
     let place = Spot::here(s);
     let now = s.panes.get(id).map(|p| (p.generation, p.transcript.revision, whole(p), s.laid.takes.get(), s.built_at.to_bits()));
+    let down = down(s, place, id);
     let Some(page) = place.page_mut(s) else { return false };
-    if page.looked == now && !(page.waiting > 0 && page.at.get() < 1.0) {
+    if page.looked == now && !(page.waiting > 0 && !down) {
         return false;
     }
     page.looked = now;
@@ -475,7 +474,7 @@ pub(crate) fn follow_edits(s: &mut App, id: &str) -> bool {
 
 pub(crate) fn show_edits_in(s: &mut App, place: Spot, id: &str) -> bool {
     let laid = laid(s, id);
-    let down = place.page(s).is_some_and(|p| p.at.get() >= 1.0);
+    let down = down(s, place, id);
     let (_, shown) = place.of(s);
     let same = feed::composer::current(&s.rekeyed, &shown.chat) == id;
     if same && laid.is_none() && !shown.files.is_empty() {
@@ -489,9 +488,6 @@ pub(crate) fn show_edits_in(s: &mut App, place: Spot, id: &str) -> bool {
     let mut changed = shown.chat != id;
     if let Some(page) = place.page_mut(s) {
         changed |= std::mem::replace(&mut page.waiting, waiting) != waiting;
-        if !same {
-            page.at.set(0.0);
-        }
     }
     let diffs = laid.as_ref().map_or_else(Default::default, |l| l.after(waiting));
     let (diff, shown) = place.of_mut(s);
@@ -506,6 +502,11 @@ pub(crate) fn show_edits_in(s: &mut App, place: Spot, id: &str) -> bool {
     shown.chat = id.to_string();
     shown.laid = laid;
     changed
+}
+
+/// Whether a page of these edits is scrolled down.
+fn down(s: &App, place: Spot, id: &str) -> bool {
+    place.place(s, "diff", id).is_some_and(|at| at.get() >= 1.0)
 }
 
 /// Lays out these files, folded where the same ones were.
@@ -666,7 +667,7 @@ pub(crate) fn changes_in(s: &App, place: Spot, id: &str, k: &Kit) -> El {
     let (solid, look) = crate::look::diff(k, crate::look::Surface::Pane);
     let look = look.border(rune::Color::TRANSPARENT).header(agenthail_ui::theme::ground()).hover(agenthail_ui::theme::hover());
     let diff = rune_kit::diff::DiffView::new(move |s: &App| place.of(s).0, move |s: &mut App| place.of_mut(s).0).key(place.key("diff")).on_scroll_offset({
-        let (under, at) = (beside::remember(&diff_scroll(place)), place.page(s).map(|p| p.at.clone()));
+        let (under, at) = (beside::remember(&diff_scroll(place)), place.place(s, "diff", id));
         move |pos| {
             if let Some(at) = &at {
                 at.set(pos.offset[1]);
@@ -679,18 +680,16 @@ pub(crate) fn changes_in(s: &App, place: Spot, id: &str, k: &Kit) -> El {
     });
     let mut body = col().w_full().grow(1.0).min_h(0.0).px(super::panel::INSET - space::S8).pb(space::S8).child(diff.build(s, &solid));
     if let Some(page) = place.page(s) {
-        // A tab that's turned to again is where it was left.
-        body = body.on_mount(move |s: &mut App, tx| {
-            if let Some(at) = place.page(s).map(|p| p.at.get()).filter(|at| *at > 0.0) {
-                tx.scroll_to_y(diff_scroll(place), at);
-            }
-        });
+        let at = place.place(s, "diff", id);
+        if let Some(at) = &at {
+            body = super::spot::returns(body, diff_scroll(place), at.clone());
+        }
         body = body.children(further_back(s, place, id, k));
         if page.waiting > 0 {
             let words = if page.waiting == 1 { "1 new edit".to_string() } else { format!("{} new edits", page.waiting) };
-            let up = rune_kit::Button::new(words).control_size(rune_kit::ControlSize::Small).on_press(move |s: &mut App, tx: &mut Tx| {
-                if let Some(page) = place.page_mut(s) {
-                    page.at.set(0.0);
+            let up = rune_kit::Button::new(words).control_size(rune_kit::ControlSize::Small).on_press(move |_: &mut App, tx: &mut Tx| {
+                if let Some(at) = &at {
+                    at.set(0.0);
                 }
                 tx.scroll_to_y(diff_scroll(place), 0.0);
             });
