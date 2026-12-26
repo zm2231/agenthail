@@ -1422,7 +1422,9 @@ fn saved(s: &mut App, id: &str, pending: Unsent, resent: bool, result: Result<()
     }
     // One that has never gone out goes to its chat's id as it is now, and is saved so first.
     let moved = !resent && feed::composer::current(&s.rekeyed, &pending.session) != pending.session;
-    match s.hosts.client().cloned().filter(|_| !moved) {
+    // Nor does one go to a chat that stopped taking messages meanwhile: it waits for the chat.
+    let held = moved || closed(s, &id);
+    match s.hosts.client().cloned().filter(|_| !held) {
         Some(client) => launch(s, client, id, pending, resent, tx),
         None => {
             settle(s, &id, &pending.key);
