@@ -230,7 +230,7 @@ test("a reply is only a refusal when nothing can have arrived", () => {
 		["gone", "unsure", "unsure", "refused", "unsure", "refused"]);
 	const lost = (message: string) => kind(502, "bad_gateway", message);
 	expect(["delivery outcome is unknown: the Claude host did not answer: EOF", "delivery outcome is unknown: the ACP host did not confirm respond: EOF"].map(lost)).toEqual(["unsure", "unsure"]);
-	expect(["the Claude host running session a did not answer: the Claude host did not answer: context deadline exceeded", "thread/read: context deadline exceeded"].map(lost)).toEqual(["refused", "refused"]);
+	expect(["the Claude host running session a did not answer: the Claude host did not answer: context deadline exceeded", "thread/read: context deadline exceeded", "context deadline exceeded"].map(lost)).toEqual(["refused", "refused", "refused"]);
 });
 
 test("the app hears of a change at once, answers over the same door, and nobody else gets in", async () => {
