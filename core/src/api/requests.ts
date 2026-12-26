@@ -1,0 +1,179 @@
+// What an agent asks a person: one shape for every agent. A handler turns its agent's own prompts into `Request`s and
+// an `Answer` back into what that agent takes; each request says what it can be answered with.
+import { arr, bool, int, method, num, obj, str } from "@earendil-works/chord";
+import { nullable, oneOf, type Static, union } from "@earendil-works/pi-schema";
+import { plugin } from "./plugin.ts";
+
+const requests = plugin("agenthail.requests");
+
+export const Offer = oneOf(["allow", "always", "deny", "never", "stop"]);
+export type Offer = Static<typeof Offer>;
+
+const Option = obj({ id: str(), label: str(), detail: str() });
+
+export const Question = obj({
+	/** Unique within its request. */
+	id: str(),
+	text: str(),
+	detail: str(),
+	many: bool(),
+	/** What is typed is shown nowhere and stored nowhere. */
+	secret: bool(),
+	options: arr(Option),
+});
+export type Question = Static<typeof Question>;
+
+export const Field = obj({
+	name: str(),
+	title: str(),
+	detail: str(),
+	type: oneOf(["string", "number", "integer", "boolean"]),
+	required: bool(),
+	many: bool(),
+	options: arr(Option),
+});
+
+export const Request = obj({
+	/** The chat and the agent's own id for it, together, name a request. */
+	chat: str(),
+	id: str(),
+	kind: oneOf(["approval", "question", "form"]),
+	title: str(),
+	detail: str(),
+	tool: nullable(str()),
+	/** The tool's own input as JSON text, for a card that draws it. */
+	input: nullable(str()),
+	questions: arr(Question),
+	fields: arr(Field),
+	link: nullable(str()),
+	/** The decisions this agent takes on this request. */
+	offers: arr(Offer),
+	/** Whether "deny" may carry a reason. */
+	reason: bool(),
+	/** Whether a question takes typed words, or only its options. */
+	typed: bool(),
+	/** Whether some questions may be left out. */
+	partial: bool(),
+	since: str(),
+});
+export type Request = Static<typeof Request>;
+
+export const Answer = obj({
+	offer: nullable(Offer),
+	/** Per question, the ids of the options picked or the words typed. */
+	answers: arr(obj({ question: str(), picks: arr(str()), words: str() })),
+	/** A form's values. */
+	values: arr(obj({ field: str(), value: union([str(), num(), bool(), arr(str())]) })),
+	/** A reason for "deny", or a note with an answer. */
+	note: str(),
+});
+export type Answer = Static<typeof Answer>;
+
+export const Card = obj({
+	/** Permanent: the same for as long as the request is known, and never used again. */
+	key: str(),
+	agent: str(),
+	/** The change that last touched this card; a higher one is newer. */
+	seq: int(),
+	/** `unsure`: an answer may have arrived. */
+	state: oneOf(["open", "sending", "unsure", "closed"]),
+	/** Why the last answer did not simply work. */
+	problem: str(),
+	request: Request,
+});
+export type Card = Static<typeof Card>;
+
+/** What became of an answer. Only `refused` promises that nothing was sent. */
+export const Outcome = obj({ kind: oneOf(["taken", "refused", "gone", "unsure"]), words: str() });
+export type Outcome = Static<typeof Outcome>;
+
+/** One agent's side. `attempt` is the same for a repeat of the same answer, so a repeat cannot count twice. */
+export type RequestHandler = {
+	readonly agent: string;
+	answer(request: Request, answer: Answer, attempt: string, signal: AbortSignal): Promise<Outcome>;
+};
+export const RequestHandlers = requests.registry<RequestHandler, ReadonlyMap<string, RequestHandler>>("handlers", { version: 1 });
+
+export const Source = obj({ agent: str(), problem: nullable(str()) });
+export type Source = Static<typeof Source>;
+
+export const Changes = obj({
+	seq: int(),
+	/** The cards are all there are; drop any not listed. Otherwise they are only what changed. */
+	whole: bool(),
+	cards: arr(Card),
+	sources: arr(Source),
+});
+
+const Report = obj({
+	agent: str(),
+	chat: str(),
+	/** Everything the chat asks. Only this closes a request it leaves out. */
+	whole: bool(),
+	/** `seq` as it was when the read began: older news never undoes newer. */
+	from: int(),
+	requests: arr(Request),
+});
+export type Report = Static<typeof Report>;
+
+export const Requests = requests.local("all", {
+	version: 1,
+	params: {},
+	members: {
+		seq: int(),
+		/** Everything not closed, oldest first. */
+		open: arr(Card),
+		/** Every agent read so far; one with a problem may be asking something not shown. */
+		sources: arr(Source),
+		/** What changed after `seq`. */
+		changes: method(int(), Changes),
+		answer: method(obj({ key: str(), answer: Answer }), Outcome),
+		report: method(Report),
+		/** Whether an agent could be read, and why not. */
+		source: method(Source),
+	},
+});
+
+/** An answer with nothing in it, to fill in. */
+export const answerWith = (part: Partial<Answer>): Answer => ({ offer: null, answers: [], values: [], note: "", ...part });
+
+/** Why `answer` cannot answer `request`, or null. The same for every agent. */
+export function answerProblem(request: Request, answer: Answer): string | null {
+	const { offer, answers, values, note } = answer;
+	if (offer !== null && !request.offers.includes(offer)) return `This can't be answered with "${offer}".`;
+	const answering = answers.some(({ picks, words }) => picks.length > 0 || words.trim() !== "");
+	if (offer !== null && offer !== "allow" && (answering || values.length > 0)) return "Answer it or turn it down, not both.";
+	if (request.kind === "approval") {
+		if (offer === null) return "Choose allow or deny.";
+		if (answering) return "This asks for a decision, not an answer.";
+		if (note !== "" && !(offer === "deny" && request.reason)) return "A reason can't be sent with this.";
+		return null;
+	}
+	if (note !== "" && !request.reason) return "A note can't be sent with this.";
+	if (request.kind === "form") {
+		if (offer === null) return "Accept or decline.";
+		if (offer !== "allow") return null;
+		if (answering) return "Fill in the form instead.";
+		const given = new Map(values.map(({ field, value }) => [field, value]));
+		if (given.size !== values.length || values.some(({ field }) => !request.fields.some(({ name }) => name === field))) return "This form has changed.";
+		const missing = request.fields.find(({ name, required }) => required && (given.get(name) ?? "") === "");
+		return missing ? `"${missing.title || missing.name}" is needed.` : null;
+	}
+	if (offer !== null) return null;
+	const given = new Set<string>();
+	for (const { question: id, picks, words } of answers) {
+		const question = request.questions.find((one) => one.id === id);
+		if (!question || given.has(id)) return "That question is no longer asked.";
+		if (picks.some((pick) => !question.options.some((option) => option.id === pick))) return "That choice is no longer offered.";
+		if (!question.many && picks.length > 1) return `Pick one for "${question.text}".`;
+		const typed = words.trim() !== "";
+		if (typed && !request.typed) return "This takes only the choices shown.";
+		// Some agents would keep one and drop the other without a word.
+		if (typed && picks.length > 0) return `Pick or write for "${question.text}", not both.`;
+		if (typed || picks.length > 0) given.add(id);
+	}
+	const left = request.questions.find(({ id }) => !given.has(id));
+	if (left && !request.partial) return `Answer "${left.text}" too.`;
+	if (given.size === 0 && note.trim() === "") return "Answer at least one question.";
+	return null;
+}

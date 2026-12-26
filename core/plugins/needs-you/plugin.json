@@ -1,0 +1,9 @@
+{
+	"name": "agenthail.needs-you",
+	"version": "0.1.0",
+	"title": "Needs you",
+	"description": "The chats waiting on a person.",
+	"requires": [
+		"agenthail.sessions"
+	]
+}

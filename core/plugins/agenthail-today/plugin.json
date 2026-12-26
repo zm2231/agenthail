@@ -1,0 +1,10 @@
+{
+	"name": "agenthail.today",
+	"version": "0.1.0",
+	"title": "Today's Agenthail",
+	"description": "Chats and questions from the Agenthail service running now.",
+	"requires": [
+		"agenthail.sessions",
+		"agenthail.requests"
+	]
+}

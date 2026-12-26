@@ -1,8 +1,11 @@
 // The kernel: a host, the plugin loader and nothing about any feature. Everything it runs comes from plugin folders.
 import { createHost, type Host } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { createPlugins, type PluginChoice } from "@earendil-works/chord/plugins";
+import { createPlugins } from "@earendil-works/chord/plugins";
+import { openStore, sqliteBackend } from "@earendil-works/chord";
+import { openNodeSqliteDatabase } from "@earendil-works/chord/sqlite/node";
 import * as api from "./api/index.ts";
+import { chooseByManifest } from "./manifest.ts";
 
 type Principal = { readonly kind: "server" };
 
@@ -19,6 +22,8 @@ export async function startKernel(options: {
 	readonly roots: readonly string[];
 	/** Plugins left out, by name. */
 	readonly off?: readonly string[];
+	/** The file plugins keep their data in. */
+	readonly data: string;
 	readonly onProblem: (problem: Problem) => void;
 }) {
 	const context = BACKGROUND_CONTEXT;
@@ -28,19 +33,15 @@ export async function startKernel(options: {
 		{
 			roots: [...options.roots],
 			kinds: { server: { platform: "node", hostPackages: Object.keys(modules) } },
-			select: async ({ plugins: found }) =>
-				new Map(
-					found.map(({ name }): [string, PluginChoice] => [
-						name,
-						off.has(name) ? { kind: "exclude", reason: "off" } : { kind: "load", required: false },
-					]),
-				),
+			select: ({ plugins: found }) => chooseByManifest(found, off, options.onProblem),
 			onError: (error) => options.onProblem({ message: words(error) }),
 		},
 		context,
 	);
+	const store = await openStore(sqliteBackend(await openNodeSqliteDatabase(options.data)), context);
 	const host: Host<Principal> = createHost<Principal>({
 		principal: { kind: "server" },
+		store,
 		onError: (error) => options.onProblem({ message: words(error) }),
 	});
 	const loaded = await plugins.load(host, { kind: "server", core: [], modules }, context);
@@ -57,6 +58,7 @@ export async function startKernel(options: {
 		},
 		close: async () => {
 			await host.close(context);
+			await store.close(context);
 			plugins.close();
 		},
 	};

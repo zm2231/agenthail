@@ -27,8 +27,10 @@ async function start(off: readonly string[] = []) {
 	await writeFile(bin, `#!/bin/sh\ncat <<'JSON'\n${JSON.stringify({ sessions: ROWS })}\nJSON\n`);
 	await chmod(bin, 0o755);
 	process.env.AGENTHAIL_BIN = bin;
+	// Never the service running on this computer.
+	process.env.AGENTHAIL_URL = "http://127.0.0.1:1";
 	const problems: Problem[] = [];
-	const kernel = await startKernel({ roots: [root], off, onProblem: (problem) => problems.push(problem) });
+	const kernel = await startKernel({ roots: [root], data: join(dir, "core.sqlite"), off, onProblem: (problem) => problems.push(problem) });
 	cleanups.push(() => kernel.close());
 	return { kernel, root, problems };
 }

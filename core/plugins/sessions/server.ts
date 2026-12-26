@@ -1,7 +1,7 @@
 // The session list: whatever the agent plugins contribute, in one order.
-import { plugin, SessionSources, Sessions } from "@agenthail/api";
+import { defineFacet, SessionSources, Sessions } from "@agenthail/api";
 
-export default plugin((host) => {
+export default defineFacet((host) => {
 	host.serve(SessionSources, {
 		compose: (table) => {
 			const byKey = new Map<string, (typeof table)[number]["value"][number]>();
