@@ -545,7 +545,7 @@ fn an_answer_not_confirmed_is_free_again_by_a_later_read_of_what_waits_without_o
             crate::over::nav::go(s, at.clone());
             crate::over::inbox::refresh(s.hosts.client().unwrap(), &s.ov.inbox);
         });
-        until(&mut rt, |s| s.ov.inbox.inbox.is_some());
+        until(&mut rt, |s| decision(s, "a").is_some());
         let d = decision(&rt.state, "a").unwrap();
         *server.reply.lock().unwrap() = Reply::Lost;
         rt.update(|s, _| on_the_decision(s, "a", "ask-1"));
