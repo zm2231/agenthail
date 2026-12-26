@@ -112,6 +112,7 @@ pub(crate) fn take(s: &mut App, message: Bg, tx: &mut Tx, arrived: &mut bool) ->
         Bg::Link(found) => acted(|| link::found(s, found)),
         Bg::Pairing(done) => acted(|| pairing::take(s, done)),
         Bg::Sent(id, pending, retry, result) => acted(|| take_sent(s, id, pending, retry, result)),
+        Bg::Saved(id, pending, retry, result) => acted(|| saved(s, &id, pending, retry, result, tx)),
         Bg::Stopped(id, result) => acted(|| stopped(s, &id, result)),
         Bg::Answered(id, request, result) => acted(|| answered(s, id, request, result)),
         Bg::NewSession(loaded) => acted(|| ui::new_session::take(s, loaded)),

@@ -81,6 +81,8 @@ pub enum Bg {
     OverviewError(String, bool),
     SendSettings(String, HashMap<String, String>, Vec<feed::catalog::QueueRow>),
     Sent(String, Unsent, bool, Result<(Delivered, serde_json::Value), feed::catalog::RespondError>),
+    /// Whether a message tried again by itself was saved, so it can go.
+    Saved(String, Unsent, bool, Result<(), String>),
     Stopped(String, Result<feed::composer::Stop, feed::catalog::RespondError>),
     Requests(String, Vec<OpenRequest>, std::time::Instant),
     RequestsInPart(String, Vec<OpenRequest>, std::time::Instant),
@@ -999,14 +1001,14 @@ fn send_here(s: &mut App, id: &str, busy: Option<Busy>, tx: &mut Tx) {
             if again.turn != turn || !same_delivery(&again, busy, busy.or_else(|| send_busy(s, id))) {
                 note(s, id, "Sent again just as it first went, since it may already have arrived".into());
             }
-            dispatch(s, id, again, true, tx);
+            dispatch(s, id, again, true, false, tx);
         }
         _ => {
             let mut pending = fresh(s, id, message, attachments);
             pending.draft = Some(draft).filter(|d| *d != pending.text);
             pending.busy = busy.or(pending.busy);
             pending.turn = turn;
-            dispatch(s, id, pending, false, tx);
+            dispatch(s, id, pending, false, false, tx);
         }
     }
 }
@@ -1112,7 +1114,7 @@ fn retry_key(s: &mut App, id: &str, key: &str, auto: bool, tx: &mut Tx) {
     }
     s.unsent.remove(id, &unsent.key);
     if unsent.reuses_key() {
-        dispatch(s, id, unsent, true, tx);
+        dispatch(s, id, unsent, true, auto, tx);
     } else {
         let never = never_went(&unsent);
         let mut pending = Unsent { draft: unsent.draft.clone(), turn: unsent.turn.as_ref().and_then(TurnOptions::for_new_send), ..fresh(s, id, unsent.text, unsent.attachments) };
@@ -1128,7 +1130,7 @@ fn retry_key(s: &mut App, id: &str, key: &str, auto: bool, tx: &mut Tx) {
         if never {
             pending.key = unsent.key;
         }
-        dispatch(s, id, pending, false, tx);
+        dispatch(s, id, pending, false, auto, tx);
     }
 }
 
@@ -1278,7 +1280,7 @@ pub fn send_as_new(s: &mut App, id: &str, tx: &mut Tx) {
         hold(s, id, pending);
         return;
     }
-    dispatch(s, id, pending, false, tx);
+    dispatch(s, id, pending, false, false, tx);
 }
 
 pub fn dismiss_unsent(s: &mut App, id: &str) {
@@ -1326,7 +1328,7 @@ pub fn send_reply(s: &mut App, id: &str, text: String, tx: &mut Tx) -> Result<St
     if waiting_earlier(s, id) || sending(s, id) {
         hold(s, id, pending);
     } else {
-        dispatch(s, id, pending, false, tx);
+        dispatch(s, id, pending, false, false, tx);
     }
     Ok(key)
 }
@@ -1378,24 +1380,57 @@ pub fn send_together(s: &mut App, messages: Vec<(String, String)>, tx: &mut Tx) 
     Ok(waits)
 }
 
-fn dispatch(s: &mut App, id: &str, pending: Unsent, resent: bool, tx: &mut Tx) {
+fn dispatch(s: &mut App, id: &str, pending: Unsent, resent: bool, by_itself: bool, tx: &mut Tx) {
     let Some(client) = s.hosts.client().cloned() else { return };
     let id = id.to_string();
     s.confirming.remove(&id);
     s.in_flight.entry(id.clone()).or_default().push(pending.clone());
     ui::window::keep_drafts(s);
-    if let Err(error) = over::layout::save_now(s) {
-        settle(s, &id, &pending.key);
-        if keep_trying(s, &[(&id, &pending)], resent, &error) {
-            return;
-        }
-        put_back(s, &id, &pending);
-        let maybe_delivered = resent && pending.maybe_delivered;
-        s.unsent.add(&id, Unsent { maybe_delivered, unanswered: false, error: format!("the message couldn't be saved first ({error})"), ..pending });
-        over::layout::save(s);
+    let saving = over::layout::saving(s);
+    if by_itself {
+        // Waited for off the app's thread, or each try would stop the app.
+        let out = s.outbox.clone();
+        std::thread::spawn(move || {
+            let result = saving.wait();
+            let _ = out.send(Bg::Saved(id, pending, resent, result));
+        });
         return;
     }
-    launch(s, client, id, pending, resent, tx);
+    match saving.wait() {
+        Ok(()) => launch(s, client, id, pending, resent, tx),
+        Err(error) => unsaved(s, &id, pending, resent, &error),
+    }
+}
+
+/// A message goes only once it's saved.
+fn unsaved(s: &mut App, id: &str, pending: Unsent, resent: bool, error: &str) {
+    settle(s, id, &pending.key);
+    if keep_trying(s, &[(id, &pending)], resent, error) {
+        return;
+    }
+    put_back(s, id, &pending);
+    let maybe_delivered = resent && pending.maybe_delivered;
+    s.unsent.add(id, Unsent { maybe_delivered, unanswered: false, error: format!("the message couldn't be saved first ({error})"), ..pending });
+    over::layout::save(s);
+}
+
+/// Sends a message that's tried again by itself, now that nobody waits for its save any longer.
+fn saved(s: &mut App, id: &str, pending: Unsent, resent: bool, result: Result<(), String>, tx: &mut Tx) {
+    let id = feed::composer::current(&s.rekeyed, id).to_string();
+    if let Err(error) = result {
+        return unsaved(s, &id, pending, resent, &error);
+    }
+    // One that has never gone out goes to its chat's id as it is now, and is saved so first.
+    let moved = !resent && feed::composer::current(&s.rekeyed, &pending.session) != pending.session;
+    match s.hosts.client().cloned().filter(|_| !moved) {
+        Some(client) => launch(s, client, id, pending, resent, tx),
+        None => {
+            settle(s, &id, &pending.key);
+            let waits = if resent { pending } else { Unsent { maybe_delivered: false, error: HELD.into(), ..pending } };
+            s.unsent.add(&id, waits);
+            over::layout::save(s);
+        }
+    }
 }
 
 fn launch(s: &mut App, client: feed::catalog::Client, id: String, pending: Unsent, resent: bool, tx: &mut Tx) {

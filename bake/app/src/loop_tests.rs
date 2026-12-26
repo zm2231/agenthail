@@ -116,6 +116,8 @@ mod composer_fit;
 mod diff_colours;
 #[path = "plugins_tests.rs"]
 mod plugins;
+#[path = "slow_disk_tests.rs"]
+mod slow_disk;
 #[path = "kinds_tests.rs"]
 mod kinds;
 #[path = "split_tests.rs"]
