@@ -226,8 +226,8 @@ test("typed words are never dropped without saying so", () => {
 test("a reply is only a refusal when nothing can have arrived", () => {
 	const kind = (status: number, code = "", message = "") => toOutcome(status, { error: { code, message } }).kind;
 	expect([toOutcome(200, {}).kind, toOutcome(200, { status: "submitted" }).kind]).toEqual(["taken", "unsure"]);
-	expect([kind(409, "stale"), kind(409, "action_outcome_unknown"), kind(504), kind(400), kind(502, "bad_gateway", "no confirmation from Codex")]).toEqual(
-		["gone", "unsure", "unsure", "refused", "unsure"]);
+	expect([kind(409, "stale"), kind(409, "action_outcome_unknown"), kind(504), kind(400), kind(502, "bad_gateway", "no confirmation from Codex of the answer to 1"), kind(502, "bad_gateway", "thread/read: timed out")]).toEqual(
+		["gone", "unsure", "unsure", "refused", "unsure", "refused"]);
 });
 
 test("the app hears of a change at once, answers over the same door, and nobody else gets in", async () => {

@@ -124,6 +124,12 @@ type Reply = {
 	readonly error?: { readonly code?: string; readonly message?: string };
 };
 
+/**
+ * How a failed answer reads when it may have got there: the service says so itself, or an agent never confirmed it (Codex,
+ * the Claude and ACP hosts), or the wait was cut short. Every other failure comes before anything is sent.
+ */
+const MAYBE = /^the answer may have reached|no confirmation from|did not (answer:|confirm)|still working on|^answer Codex|delivered if|deadline exceeded|context canceled/i;
+
 /** What a reply says about whether the answer arrived. */
 export function toOutcome(status: number, body: Reply): Told {
 	const code = body.error?.code ?? "";
@@ -136,9 +142,9 @@ export function toOutcome(status: number, body: Reply): Told {
 		return { kind: "taken", words: sent === "failed" ? "Agenthail has it, but couldn't get it to the chat." : "" };
 	}
 	if (status === 409 && code === "stale") return { kind: "gone", words };
-	// The agent may have had it before this went wrong. The service keeps this reply for the attempt, and a question it
-	// or the agent already took is `stale` to the next one.
-	if (status === 502 || (status === 409 && code === "action_outcome_unknown")) return { kind: "unsure", words, spent: true };
+	// The service keeps a reply for its attempt, and an attempt repeated only hears it again.
+	if (status === 409 && code === "action_outcome_unknown") return { kind: "unsure", words, spent: true };
+	if (status === 502) return MAYBE.test(words) ? { kind: "unsure", words, spent: true } : { kind: "refused", words };
 	return { kind: status === 504 ? "unsure" : "refused", words };
 }
 
@@ -202,12 +208,22 @@ async function dismiss({ chat, place, id }: Request, attempt: string, signal: Ab
 	return service().act({ action: "dismiss-decision", ...target }, attempt, signal);
 }
 
+async function respond(request: Request, answer: Answer, attempt: string, signal: AbortSignal): Promise<Told> {
+	const { chat, id } = request;
+	const told = await service().act({ action: "respond", sessionId: chat, requestId: id, decision: toDecision(request, answer) }, attempt, signal);
+	if (told.kind !== "unsure" || !told.spent) return told;
+	// The agent lists what it still waits on, so one still there took no answer.
+	const own = await service().get(`/api/v1/requests?sessionId=${encodeURIComponent(chat)}`, signal).catch(() => null);
+	const { requests } = (own?.status === 200 ? own.body : {}) as { requests?: GoRequest[] | null };
+	return requests?.some((one) => one.id === id) ? { kind: "refused", words: told.words } : told;
+}
+
 export const handler: RequestHandler = {
 	agent: AGENT,
 	answer: (request, answer, attempt, signal) =>
 		request.kind === "stop"
 			? dismiss(request, attempt, signal)
-			: service().act({ action: "respond", sessionId: request.chat, requestId: request.id, decision: toDecision(request, answer) }, attempt, signal),
+			: respond(request, answer, attempt, signal),
 };
 
 export type Place = { readonly place: string; readonly name: string; readonly problem: string | null };

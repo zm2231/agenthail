@@ -8,9 +8,17 @@ import { startKernel } from "./kernel.ts";
 
 // What agents ask is for this person alone.
 process.umask(0o077);
+// Nor for a proxy: what is on this computer is reached directly.
+for (const name of ["NO_PROXY", "no_proxy"]) process.env[name] = [process.env[name], "127.0.0.1", "localhost"].filter(Boolean).join(",");
 const home = process.env.AGENTHAIL_CORE_HOME ?? join(homedir(), ".agenthail", "core");
 await mkdir(home, { recursive: true, mode: 0o700 });
 process.env.AGENTHAIL_CORE_HOME = home;
+// Two would share one book and one door.
+const door = await Bun.file(join(home, "door.json")).json().catch(() => null);
+if (door && (await fetch(door.url, { signal: AbortSignal.timeout(2_000) }).then(() => true, () => false))) {
+	console.error("The core is already running.");
+	process.exit(3);
+}
 const kernel = await startKernel({
 	roots: [fileURLToPath(new URL("../plugins", import.meta.url))],
 	data: join(home, "core.sqlite"),

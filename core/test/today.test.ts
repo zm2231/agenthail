@@ -28,8 +28,10 @@ async function start() {
 		hosts: [{ id: "forge", name: "forge", state: "connected" }],
 		acts: [] as Row[],
 		hang: false,
+		fail: "",
 	};
 	const server = Bun.serve({
+		hostname: "127.0.0.1",
 		port: 0,
 		async fetch(request) {
 			const url = new URL(request.url);
@@ -45,7 +47,7 @@ async function start() {
 				return own ? Response.json(own) : Response.json({ error: { code: "not_found", message: "session not found" } }, { status: 404 });
 			}
 			service.acts.push({ ...((await request.json()) as Row), key: request.headers.get("idempotency-key") });
-			return Response.json({ ok: true });
+			return service.fail ? Response.json({ error: { code: "bad_gateway", message: service.fail } }, { status: 502 }) : Response.json({ ok: true });
 		},
 	});
 	const dir = await realpath(await mkdtemp(join(tmpdir(), "agenthail-core-")));
@@ -189,4 +191,20 @@ test("a chat list that can't be read isn't taken for nothing waiting", async () 
 	while (problem() !== "The list of chats couldn't be read.") await Bun.sleep(5);
 	await sessions([]);
 	while (problem() !== null) await Bun.sleep(5);
+});
+
+test("an answer nobody confirmed is free again when its question is still asked", async () => {
+	const { service, kernel, requests, settle } = await start();
+	const one = ask("a", "1");
+	service.lists[""] = [one];
+	service.own.a = { requests: one.requests };
+	service.fail = "no confirmation from Codex of the answer to 1";
+	await settle(["a question"]);
+	const { key } = requests.open.value[0]!;
+	const answer = () => requests.answer({ key, answer: answerWith({ answers: [{ question: "Which?", picks: ["o0"], words: "" }] }) }, kernel.context);
+	expect((await answer()).kind).toBe("refused");
+	expect(requests.open.value[0]?.state).toBe("open");
+	service.own.a = { requests: [], providerError: "timed out" };
+	expect((await answer()).kind).toBe("unsure");
+	expect(new Set(service.acts.map(({ key: attempt }) => attempt)).size).toBe(2);
 });
