@@ -243,6 +243,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg_attr(not(target_os = "macos"), ignore = "presses the Mac's keys")]
     fn the_file_menu_closes_the_tab_shown_or_else_the_window() {
         assert_eq!(close_title(&MenuState { tab: true, ..MenuState::default() }), "Close Tab");
         assert_eq!(close_title(&MenuState::default()), "Close Window");

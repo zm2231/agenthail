@@ -285,6 +285,7 @@ pub(super) fn settings_on(tab: usize) -> Runtime<crate::settings::Prefs> {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "presses the Mac's keys")]
 fn command_zero_resets_the_text_size_and_shift_command_n_opens_now() {
     if !isolated("text_scale::command_zero_resets_the_text_size_and_shift_command_n_opens_now") {
         return;
@@ -450,6 +451,7 @@ fn home_and_work_keep_their_title_and_notes_when_more_things_need_you() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "presses the Mac's keys")]
 fn the_sidebar_shows_nows_keys_only_while_no_command_holds_them() {
     if !isolated("text_scale::the_sidebar_shows_nows_keys_only_while_no_command_holds_them") {
         return;

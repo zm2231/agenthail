@@ -102,6 +102,7 @@ fn a_typescript_page_shows_live_chats_and_opens_them() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "presses the Mac's keys")]
 fn a_plugins_command_is_like_any_other() {
     if !isolated("plugins::a_plugins_command_is_like_any_other") {
         return;

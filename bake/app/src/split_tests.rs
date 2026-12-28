@@ -126,6 +126,7 @@ fn any_page_draws_in_a_pane_and_a_press_in_it_makes_it_the_one_in_use() {
 }
 
 #[test]
+#[cfg_attr(not(target_os = "macos"), ignore = "presses the Mac's keys")]
 fn closing_the_last_tab_closes_the_pane_and_keeps_its_draft() {
     if !isolated("split::closing_the_last_tab_closes_the_pane_and_keeps_its_draft") {
         return;
