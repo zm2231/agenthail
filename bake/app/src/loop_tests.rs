@@ -46,6 +46,10 @@ mod card_scroll;
 mod lead_ask;
 #[path = "catchup_tests.rs"]
 mod catchup;
+#[path = "about_chat_tests.rs"]
+mod about_chat;
+#[path = "answers_tests.rs"]
+mod answers;
 #[path = "decisions_page_tests.rs"]
 mod decisions_page;
 #[path = "written_catchup_tests.rs"]
@@ -84,8 +88,8 @@ mod phone_pages;
 mod phone_frame;
 #[path = "home_tests.rs"]
 mod home;
-#[path = "answers_tests.rs"]
-mod answers;
+#[path = "chats_tests.rs"]
+mod chats;
 #[path = "need_count_tests.rs"]
 mod need_count;
 #[path = "panel_tabs_tests.rs"]
@@ -110,6 +114,16 @@ mod polish;
 mod composer_fit;
 #[path = "diff_colours_tests.rs"]
 mod diff_colours;
+#[path = "plugins_tests.rs"]
+mod plugins;
+#[path = "slow_disk_tests.rs"]
+mod slow_disk;
+#[path = "kinds_tests.rs"]
+mod kinds;
+#[path = "split_tests.rs"]
+mod split;
+#[path = "two_chats_tests.rs"]
+mod two_chats;
 #[path = "steer_now_tests.rs"]
 mod steer_now;
 #[path = "session_rows_tests.rs"]
@@ -235,6 +249,60 @@ pub(crate) fn alone(test: &str) -> bool {
     assert!(out.status.success() && said.contains("1 passed"), "{said}");
     assert_eq!(api.reached(), None, "the test reached the API");
     false
+}
+
+/// What a pretend server is asked: its path, and what's sent with it.
+struct Ask {
+    path: String,
+    body: serde_json::Value,
+}
+
+/// A pretend server, each request on a thread of its own. Gives its address.
+fn pretend(answer: impl Fn(Ask) -> (u16, serde_json::Value) + Send + Sync + 'static) -> String {
+    use std::io::{BufRead, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let answer = std::sync::Arc::new(answer);
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let answer = answer.clone();
+            std::thread::spawn(move || {
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let (mut first, mut line, mut length) = (String::new(), String::new(), 0);
+                let _ = reader.read_line(&mut first);
+                while reader.read_line(&mut line).unwrap_or(0) > 2 {
+                    if let Some((_, n)) = line.trim_end().split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("content-length")) {
+                        length = n.trim().parse().unwrap_or(0);
+                    }
+                    line.clear();
+                }
+                let mut body = vec![0; length];
+                let _ = reader.read_exact(&mut body);
+                let (status, reply) = answer(Ask { path: first.split_whitespace().nth(1).unwrap_or_default().into(), body: serde_json::from_slice(&body).unwrap_or_default() });
+                let reply = reply.to_string();
+                let _ = write!(stream, "HTTP/1.1 {status} X\r\nX-Agenthail-View-Version: 2\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+            });
+        }
+    });
+    base
+}
+
+/// The app's connection to a server that takes every message, and what it's sent.
+fn takes_messages(rt: &mut Runtime<App>) -> std::sync::mpsc::Receiver<serde_json::Value> {
+    let (heard, messages) = std::sync::mpsc::channel();
+    let base = pretend(move |ask| {
+        if ask.body.to_string().contains("\"message\"") {
+            let _ = heard.send(ask.body);
+        }
+        (200, json!({}))
+    });
+    rt.update(move |s, _| {
+        let endpoint = feed::host::Endpoint::new(&base, feed::host::TokenSource::Given("t".into()));
+        let client = endpoint.client().unwrap();
+        s.hosts = feed::host::Hosts::at(endpoint);
+        s.hosts.connected(client);
+    });
+    messages
 }
 
 fn app(sessions: Vec<Session>, dir: &Dir) -> App {
@@ -920,12 +988,12 @@ fn a_change_reaches_the_saved_layout_with_no_wake_but_its_own() {
     };
     frames(&mut rt);
     rt.update(|s, tx| {
-        s.composer.focused = true;
+        s.chat_mut().composer.focused = true;
         tx.focus("composer", false);
     });
     frames(&mut rt);
     run(&mut rt, 500);
-    assert!(rt.presented("composer").is_some_and(|_| rt.state.composer.focused), "the message box is ready: {:?} {:?}", rt.state.route(), rt.elements().iter().filter(|e| e.focused).map(|e| e.path.clone()).collect::<Vec<_>>());
+    assert!(rt.presented("composer").is_some_and(|_| rt.state.chat().composer.focused), "the message box is ready: {:?} {:?}", rt.state.route(), rt.elements().iter().filter(|e| e.focused).map(|e| e.path.clone()).collect::<Vec<_>>());
     type Change = (&'static str, fn(&mut Runtime<App>));
     let changes: [Change; 4] = [
         ("typed in the box", |rt| rt.ime(rune::Ime::Commit("typed in the box".into()))),
@@ -942,7 +1010,7 @@ fn a_change_reaches_the_saved_layout_with_no_wake_but_its_own() {
             missed.push(mark);
         }
     }
-    assert!(rt.state.composer.text.contains("typed in the box and more"), "{:?}", rt.state.composer.text);
+    assert!(rt.state.chat().composer.text.contains("typed in the box and more"), "{:?}", rt.state.chat().composer.text);
     let (views, encodes) = (agenthail_ui::rows::built::views(), crate::over::layout::encodes());
     run(&mut rt, 1500);
     assert_eq!((agenthail_ui::rows::built::views() - views, crate::over::layout::encodes() - encodes), (0, 0), "a save redraws nothing, and nothing more is encoded once it is made");
@@ -1115,12 +1183,12 @@ fn a_closed_tab_note_arms_its_own_expiry_and_no_other_timer() {
     let dir = Dir::new("expiry");
     let mut rt = unframed(app(sessions(&["a"]), &dir));
     rt.frame(DT);
-    rt.update(|s, _| s.tabs.closed = Some((agenthail_ui::nav::Route::session("a"), "a".into(), s.clock + 5.0)));
+    rt.update(|s, _| s.chat_mut().strip.closed = Some((agenthail_ui::nav::Route::session("a"), "a".into(), s.clock + 5.0)));
     rt.frame(DT);
     let wake = wake_in(&rt);
     assert!((wake - 5.0).abs() < 0.1, "wakes when the note expires, in {wake}");
     rt.frame(wake + DT);
-    assert!(rt.state.tabs.closed.is_none());
+    assert!(rt.state.chat().strip.closed.is_none());
     assert_eq!(rt.wake_deadline(), None);
 }
 
@@ -1196,10 +1264,10 @@ fn previous_and_next_session_from_now_walk_needs_you_from_its_first_session() {
     let cmd = |key: rune::Key| rune::KeyEvent { key, mods: rune::Mods { cmd: true, ..rune::Mods::default() } };
     rt.update(|s, _| {
         s.ov.needs = vec![need(Target::Work(zk("p1", "p1-W1")), "Approve the plan"), need(Target::Session("c".into()), "First question"), need(Target::Session("a".into()), "Second question")];
-        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::home());
     });
     rt.frame(DT);
-    let on = |rt: &Runtime<App>| ((rt.state.route() == Some(&agenthail_ui::nav::Route::Home)), crate::over::search::selected(&rt.state));
+    let on = |rt: &Runtime<App>| ((rt.state.route() == Some(&agenthail_ui::nav::Route::home())), crate::over::search::selected(&rt.state));
 
     rt.key(cmd(rune::Key::Down));
     rt.frame(DT);
@@ -1211,7 +1279,7 @@ fn previous_and_next_session_from_now_walk_needs_you_from_its_first_session() {
     rt.frame(DT);
     assert_eq!(on(&rt), (false, Some("c".into())), "previous walks back up");
 
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::home()));
     rt.frame(DT);
     rt.key(cmd(rune::Key::Up));
     rt.frame(DT);
@@ -1222,7 +1290,7 @@ fn previous_and_next_session_from_now_walk_needs_you_from_its_first_session() {
 
     rt.update(|s, _| {
         s.ov.needs = (2..=5).map(|i| need(Target::Work(zk("p1", &format!("p1-W{i}"))), "Approve the plan")).chain([need(Target::Session("b".into()), "A later question")]).collect();
-        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::home());
     });
     rt.frame(DT);
     rt.key(cmd(rune::Key::Down));
@@ -1231,7 +1299,7 @@ fn previous_and_next_session_from_now_walk_needs_you_from_its_first_session() {
 
     rt.update(|s, _| {
         s.ov.needs.clear();
-        crate::over::nav::go(s, agenthail_ui::nav::Route::Home);
+        crate::over::nav::go(s, agenthail_ui::nav::Route::home());
     });
     rt.frame(DT);
     rt.key(cmd(rune::Key::Down));
@@ -2163,7 +2231,7 @@ fn a_late_session_match_keeps_the_highlighted_row() {
     rt.frame(DT);
     until(&mut rt, |_| heard.try_iter().any(|p| p.starts_with("/api/v1/snapshot")));
     let before = crate::over::jump::highlighted_pick(&rt.state).map(|p| crate::over::jump::hit_key(&p));
-    assert_eq!(before.as_deref(), Some("hit-cmd:NewSession"), "the command is highlighted before the daemon answers");
+    assert_eq!(before.as_deref(), Some("hit-cmd:newSession"), "the command is highlighted before the daemon answers");
     release.send(()).unwrap();
     until(&mut rt, |s| found_ids(s).is_some());
     rt.frame(DT);
@@ -2274,7 +2342,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
 
     let item = "/api/v1/ledger?projectKey=shared%3Az&view=item&id=z-W9";
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W9"));
-    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: zk("shared:z", "z-W9") })));
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::work(zk("shared:z", "z-W9")))));
     assert!(rt.state.ov.jump.is_none());
     assert_eq!(crate::over::worksearch::note(&rt.state, &zk("shared:z", "z-W9")).as_deref(), Some("Loading this work item…"));
     until(&mut rt, |s| s.ov.d.work.contains_key(&zk("shared:z", "z-W9")));
@@ -2320,7 +2388,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
 
     let (mine, other) = (zk("shared:z", "z-W9"), zk("shared:q", "z-W9"));
     crate::over::worksearch::open(&mut rt.state, &other);
-    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::Work { key: other.clone() })) && rt.state.ov.notice.is_none());
+    assert!((rt.state.route() == Some(&agenthail_ui::nav::Route::work(other.clone()))) && rt.state.ov.notice.is_none());
     until(&mut rt, |s| s.ov.d.work.contains_key(&other));
     assert_eq!(asked(&paths), ["/api/v1/ledger?projectKey=shared%3Aq&view=item&id=z-W9"], "the same id in another ledger is read from that ledger");
     let w = &rt.state.ov.d.work[&mine];
@@ -2333,7 +2401,7 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     assert_eq!((posted["projectKey"].as_str(), posted["itemId"].as_str(), posted["action"].as_str()), (Some("shared:q"), Some("z-W9"), Some("claim")), "a move on one of them goes to its own ledger");
     assert_eq!(claimed[1], "/api/v1/ledger?projectKey=shared%3Aq&view=item&id=z-W9", "and only that one is read again");
     assert_eq!(rt.state.ov.d.work[&mine].state, "in_progress", "the other is untouched");
-    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::Work { key: mine.clone() });
+    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::work(mine.clone()));
     quiet(&mut rt);
     assert!(asked(&paths).is_empty(), "the loaded one still opens without a read");
     crate::over::work::start(&mut rt.state, &mine, feed::ledger::Move::Comment);
@@ -2377,12 +2445,12 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
     send(&rt, Bg::LedgersReopened);
     rt.frame(DT);
     assert_eq!(asked_n(&mut rt, &paths, 1).len(), 1, "so does a reconnect that may have missed changes");
-    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::Home);
+    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::home());
     send(&rt, Bg::LedgerChanged("shared:z".into(), std::time::Instant::now()));
     rt.frame(DT);
     quiet(&mut rt);
     assert!(asked(&paths).is_empty(), "a found item that isn't on screen isn't reread on every change");
-    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::Work { key: zk("shared:z", "z-W8") });
+    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::work(zk("shared:z", "z-W8")));
     assert_eq!(asked_n(&mut rt, &paths, 1).len(), 1, "coming back to a found item rereads it");
 
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W7"));
@@ -2396,8 +2464,8 @@ fn jump_searches_every_ledger_after_typing_settles_and_opens_an_unloaded_item() 
 
     crate::over::worksearch::open(&mut rt.state, &zk("shared:z", "z-W6"));
     until(&mut rt, |s| crate::over::worksearch::note(s, &zk("shared:z", "z-W6")).is_some_and(|n| n.starts_with("Couldn't open")));
-    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::Home);
-    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::Work { key: zk("shared:z", "z-W6") });
+    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::home());
+    crate::over::nav::go(&mut rt.state, agenthail_ui::nav::Route::work(zk("shared:z", "z-W6")));
     quiet(&mut rt);
     send(&rt, Bg::LedgerChanged("shared:z".into(), std::time::Instant::now()));
     rt.frame(DT);
@@ -2451,12 +2519,12 @@ fn showing_one_surface_opens_every_session_of_it_with_the_search_cleared() {
     }
     let dir = Dir::new("show-surface");
     let mut s = app(sessions(&["a"]), &dir);
-    s.ov.sessions_query = rune::TextEdit::new("old search");
-    s.ov.list.scope = 0;
-    s.ov.list.status = Some("idle".into());
+    crate::over::listing::state_mut(&mut s).query = rune::TextEdit::new("old search");
+    crate::over::listing::state_mut(&mut s).scope = 0;
+    crate::over::listing::state_mut(&mut s).status = Some("idle".into());
     crate::over::sessions::show_surface(&mut s, "codex");
     let want = crate::over::listing::request(&s);
-    assert!(matches!(s.route(), Some(agenthail_ui::nav::Route::Sessions { .. })));
+    assert!(s.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS)));
     assert_eq!((want.scope.as_str(), want.surface.as_deref(), want.query.as_str(), want.status.as_deref()), ("all", Some("codex"), "", Some("idle")), "like the Mac app, the status filter stays");
 }
 
@@ -2681,6 +2749,8 @@ mod lead_chat;
 #[path = "event_rows_tests.rs"]
 mod event_rows;
 
+#[path = "subagent_rows_tests.rs"]
+mod subagent_rows;
 #[path = "subagent_retry_tests.rs"]
 mod subagent_retry;
 

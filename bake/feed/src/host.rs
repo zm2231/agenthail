@@ -30,11 +30,13 @@ impl std::fmt::Debug for TokenSource {
 pub struct Endpoint {
     pub base: String,
     pub token: TokenSource,
+    /// The core beside this app; none when the computer is another one.
+    pub door: Option<PathBuf>,
 }
 
 impl Endpoint {
     pub fn new(base: &str, token: TokenSource) -> Self {
-        Self { base: base.trim_end_matches('/').into(), token }
+        Self { base: base.trim_end_matches('/').into(), token, door: None }
     }
 
     pub fn local() -> Result<Self> {
@@ -50,7 +52,9 @@ impl Endpoint {
             Some(token) => TokenSource::Given(token),
             None => TokenSource::File(dashboard_token_path(&var("HOME").ok_or(std::env::VarError::NotPresent)?)),
         };
-        Ok(Self::new(&base, token))
+        // Pointed at another service, the core beside this app is no part of it.
+        let door = var("HOME").filter(|_| var(BASE_VAR).is_none()).map(|home| crate::core::door(&home));
+        Ok(Self { door, ..Self::new(&base, token) })
     }
 
     pub fn token(&self) -> Result<String> {
@@ -61,7 +65,7 @@ impl Endpoint {
     }
 
     pub fn client(&self) -> Result<Client> {
-        Ok(Client::new(&self.base, &self.token()?))
+        Ok(Client::new(&self.base, &self.token()?).by_way_of(self.door.clone()))
     }
 
     pub fn live(&self, session: String) -> Result<Live> {

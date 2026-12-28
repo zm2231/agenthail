@@ -149,7 +149,12 @@ fn touch_header(s: &App, p: &Project, archived: bool, k: &Kit) -> El {
         .pr(agenthail_ui::form::beside_clock())
         .children(sentence(s, p, k))
         .child(actions)
-        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, HEADER, r[3]))
+        .on_layout({
+            let pane = s.chat().id;
+            move |s: &mut App, r: [f32; 4]| {
+                ui::keep_width(s, pane, HEADER, r[3]);
+            }
+        })
 }
 
 fn band(s: &App) -> Option<f32> {
@@ -253,7 +258,7 @@ fn decisions(s: &App, key: &str, band: Option<f32>, k: &Kit, main_kit: &Kit) -> 
     if capped.hidden > 0 {
         let label = if s.ov.needs_in(key).is_some() { format!("All {total} decisions →") } else { "All decisions →".to_string() };
         let key = key.to_string();
-        c = c.child(parts::text_button(&label, "decisions-all".into(), k).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Project { key: key.clone(), view: agenthail_ui::nav::ProjectView::Decisions })));
+        c = c.child(parts::text_button(&label, "decisions-all".into(), k).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::project_view(key.clone(), agenthail_ui::nav::ProjectView::Decisions))));
     }
     Some(c)
 }
@@ -329,12 +334,17 @@ pub fn page(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(ScrollSpec { stick_bottom: false })
-        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, WIDTH, r[2]));
+        .on_layout({
+            let pane = s.chat().id;
+            move |s: &mut App, r: [f32; 4]| {
+                ui::keep_width(s, pane, WIDTH, r[2]);
+            }
+        });
     let scroll = crate::shell::beside::scrolls_headed("board", scroll, 0.0);
     let scroll = if agenthail_ui::form::touch() { scroll.pr(0.0).scroll_edge_fade(space::S24) } else { scroll }.child(body);
     let mut main = crate::shell::swipe::measured(s, col().w_full().h_full().child(scroll), |s, r| {
-        s.cover.set_top(r[1]);
-        s.cover.set_bottom(r[1] + r[3]);
+        s.chat_mut().cover.set_top(r[1]);
+        s.chat_mut().cover.set_bottom(r[1] + r[3]);
     });
     if let (Some(lead), false) = (&p.lead, archived) {
         let composer = crate::over::project::composer(s, &format!("Tell {}…", lead_name(s, &p)), lead, true, &k, main_kit).max_w(crate::over::lanes::PAGE_MAX).px(gutter).pt(space::S8);

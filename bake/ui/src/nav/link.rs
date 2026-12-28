@@ -1,4 +1,4 @@
-use super::{Panel, ProjectKey, ProjectView, Route, SlotId, WorkKey};
+use super::{CHATS, NEW, Panel, ProjectKey, ProjectView, Route, SlotId, WorkKey};
 
 /// An `agenthail://` link. Most name a route; a project's lead and a session named by id or alias
 /// need the catalog before they are one.
@@ -11,6 +11,11 @@ pub enum Link {
 
 impl Link {
     pub fn parse(url: &str, scheme: &str) -> Option<Link> {
+        Link::parse_with(url, scheme, |_| false)
+    }
+
+    /// `known` says which addresses other than the ones here name a page.
+    pub fn parse_with(url: &str, scheme: &str, known: impl Fn(&Route) -> bool) -> Option<Link> {
         let (given, rest) = url.split_once("://")?;
         if !given.eq_ignore_ascii_case(scheme) || rest.contains('#') {
             return None;
@@ -41,25 +46,30 @@ impl Link {
         }
         let route = |r: Route| Some(Link::Route(r));
         match (head.as_deref(), &parts[parts.len().min(1)..]) {
-            (None | Some("open"), []) => route(Route::Home),
-            (Some("apps"), []) => route(Route::Apps),
-            (Some("new"), []) => route(Route::NewSession { project: new_project(query)? }),
+            (None | Some("open"), []) => route(Route::home()),
+            (Some("apps"), []) => route(Route::apps()),
+            (Some("new"), []) => route(Route::new_chat(new_project(query)?)),
             (Some("project"), [key]) => route(project(key, ProjectView::Overview)?),
             (Some("project"), [key, "lead"]) => Some(Link::Lead(named(key)?)),
             (Some("project"), [key, "decisions"]) => route(project(key, ProjectView::Decisions)?),
             (Some("project"), [key, "work"]) => route(project(key, ProjectView::Work)?),
             (Some("project"), [key, "page", host, ext, name]) => route(project(key, ProjectView::Page(slot(host, ext, name)?))?),
-            (Some("work"), [ledger, id]) => route(Route::Work { key: WorkKey::new(named(ledger)?, named(id)?) }),
+            (Some("work"), [ledger, id]) => route(Route::work(WorkKey::new(named(ledger)?, named(id)?))),
             (Some("session"), [reference]) => Some(Link::Session { reference: named(reference)?, panel: None }),
             (Some("session"), [reference, "decisions"]) => Some(Link::Session { reference: named(reference)?, panel: Some(Panel::Decisions) }),
-            (Some("page"), [host, ext, name]) => route(Route::Page { slot: slot(host, ext, name)? }),
+            (Some("page"), [host, ext, name]) => route(Route::app_page(slot(host, ext, name)?)),
+            (Some(CHATS), []) => route(Route::chats()),
+            (Some(kind), rest) => {
+                let at = Route::at(kind.to_string(), rest.iter().map(|p| p.to_string()).collect());
+                known(&at).then_some(Link::Route(at))
+            }
             _ => None,
         }
     }
 
     pub fn url(&self, scheme: &str) -> String {
         let path = match self {
-            Link::Route(route) => return route.url(scheme).unwrap_or_else(|| format!("{scheme}://")),
+            Link::Route(route) => return route.url(scheme),
             Link::Lead(project) => format!("project/{}/lead", enc(project)),
             Link::Session { reference, panel: None } => format!("session/{}", enc(reference)),
             Link::Session { reference, panel: Some(Panel::Decisions) } => format!("session/{}/decisions", enc(reference)),
@@ -69,28 +79,16 @@ impl Link {
 }
 
 impl Route {
-    /// The route's `agenthail://` link. The sessions list has none: it is reached from the sidebar.
-    pub fn url(&self, scheme: &str) -> Option<String> {
-        let path = match self {
-            Route::Home => String::new(),
-            Route::Apps => "apps".into(),
-            Route::NewSession { project: None } => "new".into(),
-            Route::NewSession { project: Some(key) } => format!("new?project={}", enc(key)),
-            Route::Project { key, view } => {
-                let key = enc(key);
-                match view {
-                    ProjectView::Overview => format!("project/{key}"),
-                    ProjectView::Decisions => format!("project/{key}/decisions"),
-                    ProjectView::Work => format!("project/{key}/work"),
-                    ProjectView::Page(slot) => format!("project/{key}/page/{}", slot_path(slot)),
-                }
-            }
-            Route::Work { key } => format!("work/{}/{}", enc(&key.ledger), enc(&key.id)),
-            Route::Session { id } => format!("session/{}", enc(id)),
-            Route::Page { slot } => format!("page/{}", slot_path(slot)),
-            Route::Sessions { .. } => return None,
-        };
-        Some(format!("{scheme}://{path}"))
+    /// The route's `agenthail://` link.
+    pub fn url(&self, scheme: &str) -> String {
+        if let Some(project) = self.new_chat_project() {
+            return format!("{scheme}://{NEW}?project={}", enc(project));
+        }
+        if *self == Route::home() {
+            return format!("{scheme}://");
+        }
+        let parts = std::iter::once(self.kind()).chain(self.parts().iter().map(String::as_str)).map(enc).collect::<Vec<_>>();
+        format!("{scheme}://{}", parts.join("/"))
     }
 }
 
@@ -100,15 +98,11 @@ fn named(part: &str) -> Option<String> {
 }
 
 fn project(key: &str, view: ProjectView) -> Option<Route> {
-    Some(Route::Project { key: named(key)?, view })
+    Some(Route::project_view(named(key)?, view))
 }
 
 fn slot(host: &str, ext: &str, name: &str) -> Option<SlotId> {
     Some(SlotId { host: named(host)?, ext: named(ext)?, name: named(name)? })
-}
-
-fn slot_path(slot: &SlotId) -> String {
-    format!("{}/{}/{}", enc(&slot.host), enc(&slot.ext), enc(&slot.name))
 }
 
 fn new_project(query: Option<&str>) -> Option<Option<ProjectKey>> {

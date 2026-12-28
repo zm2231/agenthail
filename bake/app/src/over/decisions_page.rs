@@ -41,7 +41,7 @@ pub struct Answered(std::collections::VecDeque<Settled>);
 
 impl Answered {
     pub fn note(&mut self, w: &World, d: &Decision, outcome: &str) {
-        let said = format!("{outcome}: {}", decision_card::title_of(w, d));
+        let said = format!("{outcome}: {}", decision_card::title_was(w, d));
         self.0.push_front(Settled { project: project_of(w, d), said, at: time::OffsetDateTime::now_utc() });
         self.0.truncate(ANSWERED_KEPT);
     }
@@ -57,7 +57,7 @@ fn handled_project(w: &World, h: &LeadHandled) -> String {
 
 pub fn mine<'a>(s: &'a App, key: &str) -> Vec<&'a Decision> {
     let Some(inbox) = &s.ov.inbox.inbox else { return Vec::new() };
-    let mut out: Vec<&Decision> = inbox.decisions.iter().filter(|d| project_of(&s.ov.d, d) == key).collect();
+    let mut out: Vec<&Decision> = inbox.decisions.iter().filter(|d| project_of(&s.ov.d, d) == key && !crate::ui::answers::over(s, d)).collect();
     out.sort_by(|a, b| a.rank().cmp(&b.rank()).then_with(|| a.since.cmp(&b.since)));
     out
 }
@@ -233,7 +233,12 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &str, main_kit: &Kit) -> El {
         .child(col().gap(2.0).grow(1.0).min_w(k.text_size(160.0)).child(text("Decisions".to_string()).font(k.text(PAGE)).color(agenthail_ui::theme::ink())).child(text(line).key("decisions-summary").font(k.text(META)).color(agenthail_ui::theme::ink2()).wrap().w_full()))
         .child(filter(s, &k));
     let gutter = agenthail_ui::form::gutter(if narrow(s, &k) { 16.0 } else { 32.0 });
-    let page = col().w_full().items_center().gap(12.0).px(gutter).pt(TOP).pb(48.0).child(crate::shell::beside::head("decisions-page", TOP, heading)).child(body(s, key, &name, &k, main_kit)).on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, PAGE_WIDTH, r[2]));
+    let page = col().w_full().items_center().gap(12.0).px(gutter).pt(TOP).pb(48.0).child(crate::shell::beside::head("decisions-page", TOP, heading)).child(body(s, key, &name, &k, main_kit)).on_layout({
+        let pane = s.chat().id;
+        move |s: &mut App, r: [f32; 4]| {
+            ui::keep_width(s, pane, PAGE_WIDTH, r[2]);
+        }
+    });
     let main = crate::shell::beside::scrolls_headed("decisions-page", col().w_full().h_full().scroll(ScrollSpec { stick_bottom: false }), 0.0).child(page);
     let project = key.to_string();
     let short = narrow(s, &k);

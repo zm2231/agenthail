@@ -1,7 +1,7 @@
 use agenthail_ui::theme::{self, META, SPRING, radius, space};
 use feed::catalog::Session;
 use feed::queue::{Op, Queued};
-use rune::{El, Tx, col, icon, row, text};
+use rune::{El, col, icon, row, text};
 use rune_kit::Kit;
 
 use agenthail_ui::{form, icons};
@@ -47,10 +47,10 @@ pub(crate) fn steer(s: &App, x: &Session, k: &Kit) -> Option<El> {
             .help(help)
             .hover(theme::hover())
             .motion(SPRING)
-            .on_press(move |s: &mut App, tx: &mut Tx| match &offer {
+            .on_press(super::chat_pane::act(s.chat().id, move |s, tx| match &offer {
                 Offer::Draft => crate::steer_now(s, &id, tx),
                 Offer::Queued(row) => super::queue::run(s, &id, row.clone(), Op::Steer),
-            })
+            }))
             .child(icon(&icons::BOLT, k.text_size(12.0)).color(theme::ink2()))
             .child(text("Steer now").font(k.text(META)).color(theme::ink())),
     )
@@ -59,7 +59,7 @@ pub(crate) fn steer(s: &App, x: &Session, k: &Kit) -> Option<El> {
 pub(crate) fn send(s: &App, id: &str, k: &Kit) -> El {
     let ready = !crate::shell::swipe::draft(s).text.trim().is_empty() || super::attach::has(s, id);
     let to = id.to_string();
-    send_disc(ready, k).on_press(move |s: &mut App, tx: &mut Tx| super::complete::submit(s, &to, tx))
+    send_disc(ready, k).on_press(super::chat_pane::act(s.chat().id, move |s, tx| super::complete::submit(s, &to, tx)))
 }
 
 pub(crate) fn send_disc(ready: bool, k: &Kit) -> El {

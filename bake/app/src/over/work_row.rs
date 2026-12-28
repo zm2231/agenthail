@@ -54,7 +54,7 @@ pub fn work_row(s: &App, w: &Work, meter: bool, k: &Kit) -> El {
     let age = s.ov.d.ago(w.last_at());
     let lines = if meter { 2 } else { crate::over::overview::parts::title_lines(k) };
     let shows = (&key, phase, &label, yours, now, &who, &title, &age, width.map(f32::to_bits), k.text_size(1.0).to_bits(), lines, meter);
-    agenthail_ui::rows::memo(fit.clone(), shows, || {
+    agenthail_ui::rows::memo(s.chat().key(&fit), shows, || {
         let open = key.clone();
         let named = [title.as_str(), label.as_str(), who.as_str(), age.as_str()].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ");
         let second = meter || ![&label, &who, &age].iter().all(|t| t.is_empty());
@@ -70,8 +70,8 @@ pub fn work_row(s: &App, w: &Work, meter: bool, k: &Kit) -> El {
             .radius(if meter { radius::CONTROL } else { radius::CARD })
             .fill(theme::raised())
             .hover(theme::hover())
-            .on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: open.clone() }))
-            .child(ui::fitted(&fit, &title, width, BODY, theme::ink(), lines, k).a11y_hidden())
+            .on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::work(open.clone())))
+            .child(ui::fitted(s, &fit, &title, width, BODY, theme::ink(), lines, k).a11y_hidden())
             .children(second.then(|| {
                 row()
                     .w_full()

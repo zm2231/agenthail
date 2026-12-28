@@ -194,6 +194,20 @@ impl Response {
         Response { choices: vec![id.to_string()], message: message.trim().to_string(), ..Default::default() }
     }
 
+    /// Whether it has these words, as an answer, a message or in a form.
+    pub fn says(&self, words: &str) -> bool {
+        fn has(value: &Value, words: &str) -> bool {
+            match value {
+                Value::String(s) => s.trim() == words,
+                Value::Array(all) => all.iter().any(|v| has(v, words)),
+                Value::Object(all) => all.values().any(|v| has(v, words)),
+                Value::Null | Value::Bool(_) => false,
+                Value::Number(n) => words.parse::<f64>().is_ok_and(|w| n.as_f64() == Some(w)),
+            }
+        }
+        self.message.trim() == words || self.answers.values().any(|a| a.trim() == words) || self.content.as_ref().is_some_and(|c| has(c, words))
+    }
+
     pub fn form(content: Value) -> Response {
         Response { choices: vec!["allow".into()], content: Some(content), ..Default::default() }
     }
@@ -309,6 +323,11 @@ impl crate::decisions::Decision {
 
 impl Client {
     pub fn answer(&self, session: &str, request: &str, response: &Response) -> Result<(), RespondError> {
+        // The core knows nothing of which terminal the person picked.
+        let door = self.door.as_deref().filter(|_| !self.picked(session));
+        if let Some(came) = door.and_then(|door| crate::core::answer(door, session, request, response)) {
+            return came;
+        }
         self.action("respond", json!({"sessionId": session, "requestId": request, "decision": response.body()})).and_then(confirmed).map(drop)
     }
 

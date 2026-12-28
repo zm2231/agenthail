@@ -63,7 +63,7 @@ pub(super) fn serving(apps: impl FnOnce(u16) -> serde_json::Value) -> (feed::cat
 fn until(rt: &mut Runtime<App>, what: &str, done: impl Fn(&App) -> bool) {
     let started = std::time::Instant::now();
     while !done(&rt.state) {
-        assert!(started.elapsed() < WAIT, "{what}: phase {:?}", rt.state.ov.ext.web.phase());
+        assert!(started.elapsed() < WAIT, "{what}: phase {:?}", rt.state.chat().web.phase());
         rt.frame(DT);
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
@@ -71,11 +71,11 @@ fn until(rt: &mut Runtime<App>, what: &str, done: impl Fn(&App) -> bool) {
 
 fn opened(s: &App) -> bool {
     let reached = if cfg!(target_vendor = "apple") { Phase::Loading } else { Phase::Failed(OPENS.into()) };
-    s.ov.ext.web.slot().is_some() && s.ov.ext.web.phase() == reached
+    s.chat().web.slot().is_some() && s.chat().web.phase() == reached
 }
 
 fn page_tab(s: &App) -> usize {
-    s.nav.tabs().iter().position(|t| matches!(t, agenthail_ui::nav::State::Showing { route, .. } if route.page().is_some())).expect("the page has a tab")
+    s.chat().nav.tabs().iter().position(|t| matches!(t, agenthail_ui::nav::State::Showing { route, .. } if route.page().is_some())).expect("the page has a tab")
 }
 
 fn opens_from_a_project_link(test: &str, host: &str) {

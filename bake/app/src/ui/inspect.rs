@@ -69,7 +69,7 @@ impl Inspect {
 }
 
 fn showing(s: &App, id: &str) -> bool {
-    super::window::showing(s, id).is_some()
+    super::follow::has(s, id, super::follow::FACTS)
 }
 
 fn spawn(s: &App, job: impl FnOnce(&feed::catalog::Client) -> Done + Send + 'static) -> bool {
@@ -370,7 +370,7 @@ fn press_goal(s: &mut App, id: &str, act: GoalAct) {
     }
     let mut text = TextEdit::new(&start);
     text.focused = true;
-    s.composer.focused = false;
+    s.chat_mut().composer.focused = false;
     s.inspect.editing = Some(Editing { session: id.to_string(), act, text });
 }
 

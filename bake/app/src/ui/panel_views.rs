@@ -132,6 +132,12 @@ pub fn remembered(s: &App, session: &str) -> Option<String> {
     s.panel.chats.chats.get(&chat).map(|c| c.selected.clone()).filter(|t| !t.is_empty())
 }
 
+/// The tab a chat's panel opens on next time.
+pub fn remember(s: &mut App, session: &str, tab: &str) {
+    let chat = key(s, session);
+    s.panel.chats.chat(&chat).selected = tab.to_string();
+}
+
 pub fn selected_now(s: &mut App) {
     let Some(chat) = s.selected().map(|id| key(s, id)) else { return };
     let tab = s.tab.clone();

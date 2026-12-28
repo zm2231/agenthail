@@ -1,4 +1,6 @@
 #[cfg(not(target_os = "ios"))]
+mod core;
+#[cfg(not(target_os = "ios"))]
 mod desktop;
 #[cfg(target_os = "ios")]
 mod alerts;

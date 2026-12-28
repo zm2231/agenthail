@@ -641,7 +641,7 @@ fn cover_chat_shot() {
         shots.take(&mut rt, COVER, &format!("chat-long-end-cover-{look}"));
         let end = offset(&rt);
         shots.scrolled_to(&mut rt, COVER, "transcript-a", end - 200.0);
-        let view = rt.state.cover.view.map_or(0.0, |v| v[1]);
+        let view = rt.state.chat().cover.view.map_or(0.0, |v| v[1]);
         for (words, tag) in [("Question 5", "bubble"), ("fn clamp", "code")] {
             let top = top_of(&rt, words).unwrap_or_else(|| panic!("{words} is in view"));
             let at = offset(&rt) + top - view - 50.0;
@@ -910,7 +910,7 @@ fn a_rightward_drag_on_a_wide_block_scrolls_it_and_only_the_edge_or_a_block_that
             let mid = block[0] + block[2] / 2.0;
             assert!(!pulls_page(&mut rt, (mid, y), mid + 120.0), "{}: a rightward drag on the {part} at its left end does not go back", screen.name());
             let now = if part == "code" { wide_parts(&rt).3 } else { wide_parts(&rt).1 };
-            assert!((now[0] - inner[0]).abs() < 1.0 && matches!(rt.state.route(), Some(Route::Session { .. })), "{}: the {part} stays at its left end in the chat", screen.name());
+            assert!((now[0] - inner[0]).abs() < 1.0 && rt.state.route().is_some_and(|r| r.is(agenthail_ui::nav::SESSION)), "{}: the {part} stays at its left end in the chat", screen.name());
             assert!(!rt.state.open.iter().any(|k| k.starts_with("tools:")), "{}: a rightward drag on the {part} is not a tap, so the message's actions stay closed", screen.name());
             assert!(pulls_page(&mut rt, (10.0, y), 130.0), "{}: a drag from within 24 of the edge over the {part} goes back", screen.name());
         }
@@ -949,7 +949,7 @@ fn a_wide_table_and_a_long_code_line_on_a_phone_scroll_sideways_instead_of_wrapp
             });
             let moved = if name == "code" { wide_parts(&rt).3 } else { wide_parts(&rt).1 };
             assert!(moved[0] < inner[0] - 60.0, "{}: a sideways drag on the {name} scrolls it: {inner:?} -> {moved:?}", screen.name());
-            assert!(rt.presented("transcript-a").is_some() && matches!(rt.state.route(), Some(Route::Session { .. })), "{}: the drag stays in the chat", screen.name());
+            assert!(rt.presented("transcript-a").is_some() && rt.state.route().is_some_and(|r| r.is(agenthail_ui::nav::SESSION)), "{}: the drag stays in the chat", screen.name());
             assert!(!rt.state.open.iter().any(|k| k.starts_with("tools:")), "{}: a sideways drag on the {name} is not a tap, so the message's actions stay closed", screen.name());
         }
     }
@@ -1214,7 +1214,7 @@ fn folding_or_turning_while_a_flicked_list_still_glides_keeps_the_row_on_screen_
         return;
     }
     form::follow_width();
-    let work = Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work };
+    let work = Route::project_view("p1", agenthail_ui::nav::ProjectView::Work);
     for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright), (Screen::Phone, Screen::Sideways)] {
         for how in ["together", "size first", "clock first"] {
             for page in ["chat", "work"] {
@@ -1258,7 +1258,7 @@ fn a_page_cut_short_by_another_shape_comes_back_to_where_it_was_last_scrolled() 
         return;
     }
     form::follow_width();
-    let work = Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work };
+    let work = Route::project_view("p1", agenthail_ui::nav::ProjectView::Work);
     let (from, to) = (Screen::Phone, Screen::Upright);
     for how in ["together", "size first", "clock first"] {
         let at = format!("{} -> {} -> {}, {how}", from.name(), to.name(), from.name());
@@ -1316,7 +1316,7 @@ fn folding_and_unfolding_five_times_without_a_touch_leaves_a_page_exactly_where_
         return;
     }
     form::follow_width();
-    let pages = [(Route::project("p1"), "board"), (Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work }, "lanes")];
+    let pages = [(Route::project("p1"), "board"), (Route::project_view("p1", agenthail_ui::nav::ProjectView::Work), "lanes")];
     for (route, list) in pages {
         for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright)] {
             for how in ["together", "size first", "clock first"] {
@@ -1349,7 +1349,7 @@ fn a_finger_scroll_while_a_fold_settles_wins_over_the_kept_place() {
         return;
     }
     form::follow_width();
-    let work = Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work };
+    let work = Route::project_view("p1", agenthail_ui::nav::ProjectView::Work);
     for (from, to) in [(Screen::Upright, Screen::Cover), (Screen::Cover, Screen::Upright)] {
         let at = format!("{} -> {}", from.name(), to.name());
         let dir = Dir::new("settling-scroll");
@@ -1461,10 +1461,10 @@ fn a_swipe_back_shows_and_lands_on_the_place_the_page_was_left_at() {
         }
     };
     let pages = [
-        ("home", Route::Home, "home-page", Some(1.6)),
+        ("home", Route::home(), "home-page", Some(1.6)),
         ("project", Route::project("p1"), "board", None),
-        ("work", Route::Project { key: "p1".into(), view: agenthail_ui::nav::ProjectView::Work }, "lanes", None),
-        ("chats", Route::Sessions { filter: Default::default(), project: None }, "sessions", None),
+        ("work", Route::project_view("p1", agenthail_ui::nav::ProjectView::Work), "lanes", None),
+        ("chats", Route::chats(), "sessions", None),
     ];
     for screen in [Screen::Cover, Screen::Phone, Screen::Upright] {
         for (name, route, list, scale) in pages.clone() {
@@ -1516,7 +1516,7 @@ fn a_swipe_back_shows_and_lands_on_the_place_the_page_was_left_at() {
                     }
                 });
                 if cancelled {
-                    assert!(matches!(rt.state.route(), Some(Route::Session { .. })), "{at}: a swipe let go early stays in the chat");
+                    assert!(rt.state.route().is_some_and(|r| r.is(agenthail_ui::nav::SESSION)), "{at}: a swipe let go early stays in the chat");
                     rt.update(|s, _| {
                         crate::over::nav::back(s);
                     });

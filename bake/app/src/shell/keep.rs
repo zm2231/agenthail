@@ -65,11 +65,6 @@ pub fn navigating(back: bool) {
     });
 }
 
-/// Whether what's being drawn is the page under a swipe, and not the one on screen.
-pub fn is_under() -> bool {
-    UNDER.get()
-}
-
 pub fn under<T>(draw: impl FnOnce() -> T) -> T {
     UNDER.set(true);
     let drawn = draw();

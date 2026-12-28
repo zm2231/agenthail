@@ -6,6 +6,7 @@ use std::rc::Rc;
 use agenthail_ui::theme::{space, radius};
 use rune_kit::Kit;
 use super::*;
+use super::spot::Spot;
 use crate::Confirm;
 use crate::shell::beside;
 use super::chat_look as look;
@@ -113,21 +114,26 @@ fn lead_strip(s: &App, x: &Session, k: &Kit) -> Option<El> {
 }
 
 pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
-    let input = super::paste::field(text_input(crate::shell::swipe::draft(s), k.text(BODY))
-        .key("composer")
+    let pane = s.chat().id;
+    let input = super::paste::field(s, text_input(crate::shell::swipe::draft(s), k.text(BODY))
+        .key(s.chat().key("composer"))
         .label(format!("Message {}", x.title()))
         .w_full()
         .min_h(k.text_size(22.0))
         .color(agenthail_ui::theme::ink())
-        .on_edit(|s: &mut App| &mut s.composer))
-        .on_input_key(super::complete::key)
-        .on_submit(|s: &mut App, tx: &mut Tx| send(s, tx));
+        .on_edit(move |s: &mut App| s.chats.composer(pane)))
+        .on_input_key(super::chat_pane::keyed(pane, super::complete::key))
+        .on_submit(super::chat_pane::act(pane, send))
+        .chain_on_focus_change(super::chat_pane::focused(pane));
     let send_button = super::send_bar::send(s, &x.id, k);
     let attention = super::send_bar::attention(s, x, k);
+    let said = crate::composer_note(s, &x.id).filter(|_| attention.is_some() && x.moving.is_none()).unwrap_or_default();
     let (stuck, line) = match (s.unsent.has(&x.id), attention) {
         (true, attention) => (Some(stuck(s, &x.id, attention.unwrap_or_else(|| text("")), k)), None),
         (false, attention) => (None, attention.map(|a| row().key("composer-attention").w_full().px(space::S12).pb(space::S8).child(a.truncate().shrink().min_w(0.0)))),
     };
+    let stuck = stuck.map(|el| super::answers::saying(s, &[&x.id], &said, false, el));
+    let line = line.map(|el| super::answers::saying(s, &[&x.id], &said, false, el));
     let input = super::composer_fit::finger_sized(input, k.text(BODY).line_px(), super::composer_fit::slot(k));
     let input = super::composer_fit::hinted(input, crate::shell::swipe::draft(s), placeholder(s, x), k.text(BODY), agenthail_ui::theme::ink3(), super::composer_fit::slot(k));
     let (edge, around) = if form::touch() { (space::S4, 0.0) } else { (space::S8, space::S2) };
@@ -147,7 +153,7 @@ pub(crate) fn composer(s: &App, x: &Session, k: &Kit) -> El {
         .radius(radius::CARD)
         .backdrop_blur(agenthail_ui::theme::paint().blur)
         .fill(agenthail_ui::theme::glass())
-        .border(if s.attach.dropping { 1.5 } else { 1.0 }, if s.attach.dropping { agenthail_ui::theme::accent() } else { agenthail_ui::theme::glass_edge().unwrap_or_else(agenthail_ui::theme::line) })
+        .border(if s.chat().dropping { 1.5 } else { 1.0 }, if s.chat().dropping { agenthail_ui::theme::accent() } else { agenthail_ui::theme::glass_edge().unwrap_or_else(agenthail_ui::theme::line) })
         .child(super::composer_fit::docks(
             s,
             "composer-stack",
@@ -174,12 +180,12 @@ pub(crate) fn foot_most(k: &Kit) -> Option<f32> {
 }
 
 fn dock(s: &App, x: &Session, box_el: El, k: &Kit) -> El {
-    let box_el = crate::shell::swipe::measured(s, box_el, |s, r| s.cover.set_box_top(r[1]));
+    let box_el = crate::shell::swipe::measured(s, box_el, |s, r| s.chat_mut().cover.set_box_top(r[1]));
     let box_el = if form::touch() { col().w_full().items_center().child(rune::el().key("composer-corners").pin(Some(0.0), Some(0.0), Some(0.0), None).h(radius::CARD).fill(agenthail_ui::theme::ground()).a11y_hidden()).child(box_el) } else { box_el };
     let (column, edge) = if form::touch() { (look::COLUMN - 2.0 * look::COLUMN_PAD, look::COLUMN_PAD) } else { (look::COLUMN, agenthail_ui::form::gutter(space::S24)) };
     let covered = col().key("composer-dock").w_full().max_w(column).items_center().children(crate::over::lead::crew_line(s, &x.id, k)).child(box_el);
-    let covered = crate::shell::swipe::measured(s, covered, |s, r| s.cover.set_composer(r));
-    crate::shell::narrow::foot_of(col()).items_center().px(edge).pb(COMPOSER_BELOW + agenthail_ui::form::foot()).mt(-s.cover.composer.map_or(COMPOSER_OVER, |r| (r[3] - radius::CARD).max(0.0))).child(covered)
+    let covered = crate::shell::swipe::measured(s, covered, |s, r| s.chat_mut().cover.set_composer(r));
+    crate::shell::narrow::foot_of(col()).items_center().px(edge).pb(COMPOSER_BELOW + agenthail_ui::form::foot()).mt(-s.chat().cover.composer.map_or(COMPOSER_OVER, |r| (r[3] - radius::CARD).max(0.0))).child(covered)
 }
 
 fn placeholder(s: &App, x: &Session) -> String {
@@ -229,7 +235,104 @@ fn hash_of(it: impl Hash) -> u64 {
 }
 
 #[derive(Default)]
-pub struct Counted(RefCell<HashMap<String, (u64, Rc<[Rc<Change>]>)>>);
+pub struct Counted(RefCell<HashMap<String, (u64, Rc<[Rc<Change>]>)>>, RefCell<Option<Rc<Laid>>>);
+
+/// A chat's edits, newest first, shared by every place that shows them.
+struct Laid {
+    /// The conversation and folder they were made from.
+    from: (u64, bool, u64, String),
+    edits: Option<u64>,
+    files: Vec<EditId>,
+    diffs: rune_kit::diff::SharedFileDiffs,
+    /// How many of the last came from reading the conversation before. A conversation is read again from its end, so
+    /// they stand until it has been read as far back.
+    carried: usize,
+    /// All but the newest, by how many, for places that keep those back.
+    older: RefCell<HashMap<usize, rune_kit::diff::SharedFileDiffs>>,
+}
+
+impl Laid {
+    fn after(&self, new: usize) -> rune_kit::diff::SharedFileDiffs {
+        if new == 0 {
+            return self.diffs.clone();
+        }
+        self.older.borrow_mut().entry(new).or_insert_with(|| Rc::new(self.diffs[new..].to_vec())).clone()
+    }
+}
+
+/// The edits laid out for each chat, latest first, for as long as something keeps them: a tab nobody has turned to
+/// lately may be the only one to remember some.
+#[derive(Default)]
+pub struct LaidOut {
+    kept: RefCell<Vec<(String, std::rc::Weak<Laid>)>>,
+    /// The tool calls taken back from each chat that something kept still holds edits of.
+    withdrawn: RefCell<HashMap<String, HashSet<String>>>,
+    /// Counts what was taken back.
+    pub takes: std::cell::Cell<u64>,
+}
+
+type Rekeyed = HashMap<String, String>;
+
+impl LaidOut {
+    fn known(&self, rekeyed: &Rekeyed, id: &str) -> Vec<Rc<Laid>> {
+        let id = feed::composer::current(rekeyed, id);
+        self.kept.borrow().iter().filter(|(chat, _)| feed::composer::current(rekeyed, chat) == id).filter_map(|(_, l)| l.upgrade()).collect()
+    }
+
+    fn withdrawn(&self, rekeyed: &Rekeyed, id: &str) -> HashSet<String> {
+        self.withdrawn.borrow().iter().filter(|(chat, _)| feed::composer::current(rekeyed, chat) == id).flat_map(|(_, items)| items).cloned().collect()
+    }
+
+    /// Notes what a chat's news takes back or brings again, as it comes in: nobody may be looking at its edits just then.
+    pub fn heard(&self, rekeyed: &Rekeyed, id: &str, events: &[feed::wire::Event]) {
+        use feed::wire::Event;
+        if self.kept.borrow().is_empty() || !events.iter().any(|e| matches!(e, Event::Remove(_) | Event::Upsert(_))) {
+            return;
+        }
+        let known = self.known(rekeyed, id);
+        let mut withdrawn = self.withdrawn.borrow_mut();
+        for event in events {
+            match event {
+                Event::Remove(item) if known.iter().any(|l| l.files.iter().any(|f| f.item == *item)) => {
+                    withdrawn.entry(id.to_string()).or_default().insert(item.clone());
+                    self.takes.set(self.takes.get() + 1);
+                }
+                // Only here: a chat branched from another has calls by the same ids.
+                Event::Upsert(item) => {
+                    let of = withdrawn.iter_mut().filter(|(chat, _)| feed::composer::current(rekeyed, chat) == feed::composer::current(rekeyed, id));
+                    of.for_each(|(_, items)| _ = items.remove(&item.id));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// Adds the latest for a chat, first. In a whole one, what isn't there was taken back.
+    fn add(&self, rekeyed: &Rekeyed, id: &str, laid: &Rc<Laid>, whole: bool) {
+        self.kept.borrow_mut().retain(|(_, l)| l.strong_count() > 0);
+        let known = self.known(rekeyed, id);
+        let mut withdrawn = self.withdrawn.borrow_mut();
+        if whole {
+            let there: HashSet<&str> = laid.files.iter().map(|f| f.item.as_str()).collect();
+            let gone = known.iter().flat_map(|l| &l.files).filter(|f| !there.contains(f.item.as_str())).map(|f| f.item.clone());
+            withdrawn.entry(id.to_string()).or_default().extend(gone);
+        }
+        let kept = self.kept.borrow();
+        withdrawn.retain(|chat, items| {
+            let of: Vec<Rc<Laid>> = kept.iter().filter(|(c, _)| feed::composer::current(rekeyed, c) == feed::composer::current(rekeyed, chat)).filter_map(|(_, l)| l.upgrade()).collect();
+            let held: HashSet<&str> = of.iter().flat_map(|l| &l.files).map(|f| f.item.as_str()).collect();
+            items.retain(|item| held.contains(item.as_str()));
+            !items.is_empty()
+        });
+        drop(kept);
+        self.kept.borrow_mut().insert(0, (id.to_string(), Rc::downgrade(laid)));
+    }
+
+    #[cfg(test)]
+    pub fn withdrawn_for_test(&self) -> usize {
+        self.withdrawn.borrow().values().map(HashSet::len).sum()
+    }
+}
 
 struct Change {
     texts: u64,
@@ -281,22 +384,177 @@ struct EditId {
 #[derive(Clone, Default)]
 pub struct Shown {
     pub chat: String,
-    edits: Option<u64>,
+    laid: Option<Rc<Laid>>,
     files: Vec<EditId>,
 }
 
+/// What a pane's Changes page keeps, for each of its tabs.
+#[derive(Default)]
+pub struct Edits {
+    tabs: HashMap<agenthail_ui::nav::TabId, OnPage>,
+    none: OnPage,
+}
+
+#[derive(Default)]
+pub struct OnPage {
+    pub diff: rune_kit::diff::DiffState,
+    shown: Shown,
+    /// New edits kept back while it's scrolled down, so what's being read stays where it is.
+    pub waiting: usize,
+    looked: Option<(u64, u64, bool, u64, u64)>,
+}
+
+impl Edits {
+    pub fn on(&self, tab: agenthail_ui::nav::TabId) -> &OnPage {
+        self.tabs.get(&tab).unwrap_or(&self.none)
+    }
+}
+
+/// The edits laid out in each place a chat's Changes are drawn.
+trait EditsIn: Sized {
+    fn page(self, s: &App) -> Option<&OnPage>;
+    fn page_mut(self, s: &mut App) -> Option<&mut OnPage>;
+    fn of(self, s: &App) -> (&rune_kit::diff::DiffState, &Shown);
+    fn of_mut(self, s: &mut App) -> (&mut rune_kit::diff::DiffState, &mut Shown);
+}
+
+impl EditsIn for Spot {
+    fn page(self, s: &App) -> Option<&OnPage> {
+        match self {
+            Spot::Panel => None,
+            Spot::Page(pane, tab) => Some(s.chats.get(pane)?.page::<Edits>().on(tab)),
+        }
+    }
+
+    fn page_mut(self, s: &mut App) -> Option<&mut OnPage> {
+        match self {
+            Spot::Panel => None,
+            Spot::Page(pane, tab) => Some(s.chats.get_mut(pane)?.page_mut::<Edits>().tabs.entry(tab).or_default()),
+        }
+    }
+
+    fn of(self, s: &App) -> (&rune_kit::diff::DiffState, &Shown) {
+        self.page(s).map_or((&s.diff, &s.diff_shown), |p| (&p.diff, &p.shown))
+    }
+
+    fn of_mut(self, s: &mut App) -> (&mut rune_kit::diff::DiffState, &mut Shown) {
+        if self.page(s).is_none() {
+            return (&mut s.diff, &mut s.diff_shown);
+        }
+        let page = self.page_mut(s).expect("it's a page");
+        (&mut page.diff, &mut page.shown)
+    }
+}
+
 pub(crate) fn show_edits(s: &mut App, id: &str) {
-    let edits = edits_key(s, id);
-    if s.diff_shown.chat == id && s.diff_shown.edits == edits {
-        return;
+    show_edits_in(s, Spot::Panel, id);
+}
+
+/// Lets go of what tabs that aren't in this pane any more kept.
+pub(crate) fn drop_closed(s: &mut App) {
+    let pane = s.chat_mut();
+    if !pane.page::<Edits>().tabs.is_empty() {
+        let open = pane.nav.ids().to_vec();
+        pane.page_mut::<Edits>().tabs.retain(|tab, _| open.contains(tab));
     }
-    let (files, diffs): (Vec<_>, Vec<_>) = edited(s, id).into_iter().rev().unzip();
-    let folded: HashSet<EditId> = std::mem::take(&mut s.diff_shown.files).into_iter().enumerate().filter(|(at, _)| s.diff_shown.chat == id && s.diff.collapsed(*at)).map(|(_, file)| file).collect();
-    s.diff.set_files(diffs);
+}
+
+/// Keeps the page on show in this pane up with its chat. Whether it changed.
+pub(crate) fn follow_edits(s: &mut App, id: &str) -> bool {
+    let place = Spot::here(s);
+    let now = s.panes.get(id).map(|p| (p.generation, p.transcript.revision, whole(p), s.laid.takes.get(), s.built_at.to_bits()));
+    let down = down(s, place, id);
+    let Some(page) = place.page_mut(s) else { return false };
+    if page.looked == now && !(page.waiting > 0 && !down) {
+        return false;
+    }
+    page.looked = now;
+    show_edits_in(s, place, id)
+}
+
+pub(crate) fn show_edits_in(s: &mut App, place: Spot, id: &str) -> bool {
+    let laid = laid(s, id);
+    let down = down(s, place, id);
+    let (_, shown) = place.of(s);
+    let same = feed::composer::current(&s.rekeyed, &shown.chat) == id;
+    if same && laid.is_none() && !shown.files.is_empty() {
+        // Its conversation isn't open just now.
+        return false;
+    }
+    let files = laid.as_ref().map_or(&[][..], |l| &l.files);
+    // Those above everything that's shown are new.
+    let had: HashSet<&EditId> = shown.files.iter().collect();
+    let waiting = if same && down { files.iter().position(|f| had.contains(f)).unwrap_or(0) } else { 0 };
+    let mut changed = shown.chat != id;
+    if let Some(page) = place.page_mut(s) {
+        changed |= std::mem::replace(&mut page.waiting, waiting) != waiting;
+    }
+    let diffs = laid.as_ref().map_or_else(Default::default, |l| l.after(waiting));
+    let (diff, shown) = place.of_mut(s);
+    let files = &files[waiting..];
+    if !changed && shown.laid.as_ref().map(Rc::as_ptr) == laid.as_ref().map(Rc::as_ptr) {
+        return false;
+    }
+    if !same || shown.files != files || diff.files_ptr() != Rc::as_ptr(&diffs).addr() && *diffs != *diff.files() {
+        put(diff, shown, diffs, files.to_vec(), same);
+        changed = true;
+    }
+    shown.chat = id.to_string();
+    shown.laid = laid;
+    changed
+}
+
+/// Whether a page of these edits is scrolled down.
+fn down(s: &App, place: Spot, id: &str) -> bool {
+    place.place(s, "diff", id).is_some_and(|at| at.get() >= 1.0)
+}
+
+/// Lays out these files, folded where the same ones were.
+fn put(diff: &mut rune_kit::diff::DiffState, shown: &mut Shown, diffs: rune_kit::diff::SharedFileDiffs, files: Vec<EditId>, same: bool) {
+    let folded: HashSet<EditId> = std::mem::take(&mut shown.files).into_iter().enumerate().filter(|(at, _)| same && diff.collapsed(*at)).map(|(_, file)| file).collect();
+    diff.set_shared_files(diffs);
     for (at, _) in files.iter().enumerate().filter(|(_, file)| folded.contains(file)) {
-        s.diff.set_collapsed(at, true);
+        diff.set_collapsed(at, true);
     }
-    s.diff_shown = Shown { chat: id.to_string(), edits, files };
+    shown.files = files;
+}
+
+/// Whether a conversation has been read back to its start. One whose start can't be had never is.
+fn whole(pane: &crate::transcript::Pane) -> bool {
+    pane.caught_up && !pane.earlier.more() && pane.earlier.note.is_none()
+}
+
+fn laid(s: &App, id: &str) -> Option<Rc<Laid>> {
+    let pane = s.panes.get(id)?;
+    let whole = whole(pane);
+    let from = (pane.transcript.revision, whole, s.laid.takes.get(), session(s, id).and_then(|x| x.checkout_path()).unwrap_or_default().to_string());
+    let last = pane.counted.1.borrow().clone();
+    if let Some(last) = last.as_ref().filter(|l| l.from == from) {
+        return Some(last.clone());
+    }
+    // What this reading hasn't come back to yet, from those before it.
+    let withdrawn = s.laid.withdrawn(&s.rekeyed, id);
+    let before = match &last {
+        Some(last) => vec![(last.clone(), last.files.len() - last.carried)],
+        None => s.laid.known(&s.rekeyed, id).into_iter().map(|l| (l, 0)).collect(),
+    };
+    let mut had = HashSet::new();
+    let unread = before.iter().filter(|_| !whole).flat_map(|(l, from)| (*from..l.files.len()).map(move |at| (l, at)));
+    let carried: Vec<(&Rc<Laid>, usize)> = unread.filter(|(l, at)| pane.transcript.item(&l.files[*at].item).is_none() && !withdrawn.contains(&l.files[*at].item) && had.insert(&l.files[*at])).collect();
+    let edits = edits_key(s, id);
+    let made = match last.as_ref().filter(|l| l.edits == edits && l.carried == carried.len()) {
+        Some(last) => Laid { from, edits, files: last.files.clone(), diffs: last.diffs.clone(), carried: last.carried, older: last.older.clone() },
+        None => {
+            let kept = carried.len();
+            let carried = carried.into_iter().map(|(l, at)| (l.files[at].clone(), l.diffs[at].clone()));
+            let (files, diffs): (Vec<_>, Vec<_>) = edited(s, id).into_iter().rev().chain(carried).unzip();
+            Laid { from, edits, files, diffs: Rc::new(diffs), carried: kept, older: Default::default() }
+        }
+    };
+    let made = Rc::new(made);
+    *pane.counted.1.borrow_mut() = Some(made.clone());
+    s.laid.add(&s.rekeyed, id, &made, whole);
+    Some(made)
 }
 
 fn edited(s: &App, id: &str) -> Vec<(EditId, rune_kit::diff::FileDiff)> {
@@ -319,10 +577,10 @@ fn edits_key(s: &App, id: &str) -> Option<u64> {
     let pane = s.panes.get(id)?;
     let mut hasher = DefaultHasher::new();
     let mut any = false;
-    for (at, changes) in pane.transcript.items().iter().filter(|i| i.kind == "toolCall").map(|i| pane.counted.of(i)) {
+    for (item, (at, changes)) in pane.transcript.items().iter().filter(|i| i.kind == "toolCall").map(|i| (&i.id, pane.counted.of(i))) {
         for e in changes.iter() {
             any = true;
-            (at, short_path(s, id, &e.path)).hash(&mut hasher);
+            (item, at, short_path(s, id, &e.path)).hash(&mut hasher);
         }
     }
     any.then(|| hasher.finish())
@@ -365,7 +623,33 @@ fn focus_switch(k: &Kit) -> El {
 }
 
 pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
-    if !has_edits(s, id) {
+    changes_in(s, Spot::Panel, id, k)
+}
+
+/// Said on a page while the start of its chat hasn't been read, as edits made there aren't on it.
+fn further_back(s: &App, place: Spot, id: &str, k: &Kit) -> Option<El> {
+    let earlier = &s.panes.get(id).filter(|_| place != Spot::Panel)?.earlier;
+    if earlier.note.is_none() && earlier.next.is_none_or(|next| next == 0) {
+        return None;
+    }
+    let of = id.to_string();
+    let more = earlier.more().then(|| {
+        rune_kit::Button::new(if earlier.note.is_some() { "Try again" } else { "Look further back" })
+            .variant(rune_kit::ButtonVariant::Ghost)
+            .control_size(rune_kit::ControlSize::Small)
+            .disabled(earlier.loading || !crate::history::can_load(s, id))
+            .on_press(move |s: &mut App| crate::history::retry_older(s, &of))
+            .build(k)
+            .key(place.key("changes-earlier"))
+    });
+    let said = earlier.note.clone().unwrap_or_else(|| "Earlier edits in this chat haven't been read".into());
+    Some(row().w_full().pt(space::S8).px(space::S8).gap(space::S8).items_center().child(text(said).font(k.text(META)).color(ink3()).truncate().min_w(0.0)).child(el().grow(1.0)).children(more))
+}
+
+pub(crate) fn changes_in(s: &App, place: Spot, id: &str, k: &Kit) -> El {
+    let (diff, shown) = place.of(s);
+    let kept = feed::composer::current(&s.rekeyed, &shown.chat) == id && !diff.files().is_empty();
+    if !kept && !has_edits(s, id) {
         let note = session(s, id).and_then(|x| feed::edits::checkout_note(x, &s.sessions)).map(|n| format!("{n} Only edits made in this conversation show here."));
         return col()
             .w_full()
@@ -377,21 +661,52 @@ pub(crate) fn changes_panel(s: &App, id: &str, k: &Kit) -> El {
             .child(icon(&icons::BRANCH, k.text_size(22.0)).color(ink3()))
             .child(text("No file edits in this chat yet").font(k.text(BODY_STRONG)).color(ink2()))
             .child(text("Edits the agent makes show here as diffs, newest first.").font(k.text(META)).color(ink3()).wrap().max_w(260.0))
-            .children(note.map(|n| text(n).font(k.text(META)).color(you()).wrap().max_w(260.0).key("changes-checkout-note")));
+            .children(note.map(|n| text(n).font(k.text(META)).color(you()).wrap().max_w(260.0).key("changes-checkout-note")))
+            .children(further_back(s, place, id, k));
     }
     let (solid, look) = crate::look::diff(k, crate::look::Surface::Pane);
     let look = look.border(rune::Color::TRANSPARENT).header(agenthail_ui::theme::ground()).hover(agenthail_ui::theme::hover());
-    let diff = rune_kit::diff::DiffView::new(|s: &App| &s.diff, |s: &mut App| &mut s.diff).key("diff").on_scroll_offset(beside::remember(DIFF_SCROLL)).look(look).file_header({
+    let diff = rune_kit::diff::DiffView::new(move |s: &App| place.of(s).0, move |s: &mut App| place.of_mut(s).0).key(place.key("diff")).on_scroll_offset({
+        let (under, at) = (beside::remember(&diff_scroll(place)), place.place(s, "diff", id));
+        move |pos| {
+            if let Some(at) = &at {
+                at.set(pos.offset[1]);
+            }
+            under(pos);
+        }
+    }).look(look).file_header({
         let k = k.clone();
-        move |s: &App, f, collapsed| file_row(s, f, collapsed, &k)
+        move |s: &App, f, collapsed| file_row(s, place, f, collapsed, &k)
     });
-    beside::starts_below("changes-panel", col().w_full().grow(1.0).min_h(0.0).px(super::panel::INSET - space::S8).pb(space::S8).child(diff.build(s, &solid)))
+    let mut body = col().w_full().grow(1.0).min_h(0.0).px(super::panel::INSET - space::S8).pb(space::S8).child(diff.build(s, &solid));
+    if let Some(page) = place.page(s) {
+        let at = place.place(s, "diff", id);
+        if let Some(at) = &at {
+            body = super::spot::returns(body, diff_scroll(place), at.clone());
+        }
+        body = body.children(further_back(s, place, id, k));
+        if page.waiting > 0 {
+            let words = if page.waiting == 1 { "1 new edit".to_string() } else { format!("{} new edits", page.waiting) };
+            let up = rune_kit::Button::new(words).control_size(rune_kit::ControlSize::Small).on_press(move |_: &mut App, tx: &mut Tx| {
+                if let Some(at) = &at {
+                    at.set(0.0);
+                }
+                tx.scroll_to_y(diff_scroll(place), 0.0);
+            });
+            body = body.child(row().absolute(0.0, space::S8).w_full().justify_center().child(up.build(k).key(place.key("changes-new"))));
+        }
+    }
+    beside::starts_below(&place.key("changes-panel"), body)
 }
 
 pub const DIFF_SCROLL: &str = "diff/scroll";
 
-fn file_row(s: &App, f: usize, collapsed: bool, k: &Kit) -> El {
-    let Some(file) = s.diff.files().get(f) else { return el() };
+pub(crate) fn diff_scroll(place: Spot) -> String {
+    format!("{}/scroll", place.key("diff"))
+}
+
+fn file_row(s: &App, place: Spot, f: usize, collapsed: bool, k: &Kit) -> El {
+    let Some(file) = place.of(s).0.files().get(f) else { return el() };
     let (adds, dels) = (file.additions(), file.deletions());
     let path = file.path().to_string();
     let count = |n: usize, sign: &str, color| (n > 0).then(|| text(format!("{sign}{n}")).font(k.text(META)).color(color));
@@ -408,7 +723,7 @@ fn file_row(s: &App, f: usize, collapsed: bool, k: &Kit) -> El {
         .role("button")
         .label(path.clone())
         .expanded(!collapsed)
-        .on_press(move |s: &mut App| s.diff.set_collapsed(f, !collapsed))
+        .on_press(move |s: &mut App| place.of_mut(s).0.set_collapsed(f, !collapsed))
         .child(icon(if collapsed { &agenthail_ui::icons::CHEVRON_RIGHT } else { &agenthail_ui::icons::CHEVRON_DOWN }, k.text_size(12.0)).color(ink3()))
         .child(text(path).font(k.text(META)).color(agenthail_ui::theme::ink()).truncate_head().min_w(0.0).shrink())
         .child(el().grow(1.0).a11y_hidden())
@@ -465,10 +780,10 @@ fn waiting_content(s: &App, x: &Session, k: &Kit) -> (Option<El>, Option<(El, bo
         return (line, None);
     }
     let request = settled_request(s, x).map(|r| r.id.clone()).unwrap_or_default();
-    let in_flight = s.answering.as_deref() == Some(request.as_str());
-    let (glyph, label) = match (in_flight, s.answer_status.get(&request)) {
+    let (glyph, label) = match (super::answers::sending(s, &x.id, &request), super::answers::status(s, &x.id, &request)) {
         (true, _) => (&icons::CLOCK, "Sending your answer…"),
         (_, Some(status)) if status.starts_with("Sent, not confirmed") => (&icons::CLOCK, "Answer sent, not confirmed yet"),
+        (_, Some("Dismissed")) => (&icons::CHECK_CIRCLE, "Dismissed"),
         _ => (&icons::CHECK_CIRCLE, "Answer sent, waiting for the agent"),
     };
     let line = row().gap(6.0).items_center().child(icon(glyph, k.text_size(12.0)).color(agenthail_ui::theme::ink3())).child(text(label).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()));
@@ -502,7 +817,7 @@ fn question_line(s: &App, x: &Session, k: &Kit) -> El {
         .hover(agenthail_ui::theme::hover())
         .child(icon(&icons::HAND, k.text_size(13.0)).color(agenthail_ui::theme::you()))
         .child(text(words).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::you()).truncate().min_w(0.0))
-        .on_press(move |s: &mut App| answer_in_panel(s, &id));
+        .on_press(super::chat_pane::act(s.chat().id, move |s, _| answer_in_panel(s, &id)));
     col().w_full().items_center().pb(space::S12).child(col().w_full().max_w(look::COLUMN).px(look::COLUMN_PAD - space::S8).child(line))
 }
 
@@ -539,10 +854,10 @@ fn touch_question_line(s: &App, x: &Session, k: &Kit) -> El {
                 .child(text(words).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::you()).truncate().min_w(0.0))
                 .children(named.map(|named| text(named).key("question-line-named").font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()).truncate().min_w(0.0))),
         )
-        .on_press(move |s: &mut App, tx: &mut Tx| {
+        .on_press(super::chat_pane::act(s.chat().id, move |s, tx| {
             answer_in_panel(s, &id);
             beside::land::<App>("panel-decisions", "own-asks", tx);
-        });
+        }));
     col().w_full().items_center().pb(space::S12).child(col().w_full().max_w(look::COLUMN).px(look::COLUMN_PAD - space::S8).child(line))
 }
 
@@ -569,8 +884,8 @@ pub(crate) fn session_screen(s: &App, k: &Kit) -> El {
         Some(why) => read_only(s, x, why, k),
         None => composer(s, x, k),
     };
-    let screen = crate::shell::swipe::measured(s, conversation(s, &id, center, k).child(bottom), |s, r| s.cover.set_bottom(r[1] + r[3]));
-    if x.read_only || !x.capabilities.send { screen } else { super::attach::drop_target(screen) }
+    let screen = crate::shell::swipe::measured(s, conversation(s, &id, center, k).child(bottom), |s, r| s.chat_mut().cover.set_bottom(r[1] + r[3]));
+    if x.read_only || !x.capabilities.send { screen } else { super::attach::drop_target(s, screen) }
 }
 
 pub(crate) fn every_refused_reply(s: &App, k: &Kit) -> Option<El> {
@@ -621,7 +936,7 @@ pub(crate) fn read_only(s: &App, x: &Session, why: String, k: &Kit) -> El {
 }
 
 pub(crate) fn conversation(s: &App, id: &str, center: El, k: &Kit) -> El {
-    let center = center.child(crate::shell::swipe::measured(s, el().w_full().h(0.0), |s, r| s.cover.set_top(r[1] + r[3])));
+    let center = center.child(crate::shell::swipe::measured(s, el().w_full().h(0.0), |s, r| s.chat_mut().cover.set_top(r[1] + r[3])));
     let empty = s.panes.get(id).is_none_or(|p| p.blocks.is_empty());
     let body = if empty {
         let status = s.panes.get(id).map(|p| p.status.clone()).unwrap_or_default();
@@ -634,7 +949,7 @@ pub(crate) fn conversation(s: &App, id: &str, center: El, k: &Kit) -> El {
         } else {
             status
         };
-        col().w_full().h_full().pt(crate::shell::beside::room(&format!("transcript-{id}"))).child(transcript::empty(s, id, note, k))
+        col().w_full().h_full().pt(crate::shell::beside::room(&transcript::list(s, id))).child(transcript::empty(s, id, note, k))
     } else {
         transcript::view(s, id, k)
     };
@@ -658,16 +973,17 @@ fn button_pad(k: &Kit) -> f32 {
 
 fn stuck_actions(s: &App, id: &str, k: &Kit) -> Vec<El> {
     let (again, back, drop, new) = (id.to_string(), id.to_string(), id.to_string(), id.to_string());
+    let pane = s.chat().id;
     let mut out = Vec::new();
     if crate::can_retry(s, id) {
-        out.push(Button::new("Retry").variant(ButtonVariant::Ghost).icon(&icons::ROTATE).build(k).key("send-retry").on_press(move |s: &mut App, tx: &mut Tx| crate::retry(s, &again, tx)));
+        out.push(Button::new("Retry").variant(ButtonVariant::Ghost).icon(&icons::ROTATE).build(k).key("send-retry").on_press(super::chat_pane::act(pane, move |s, tx| crate::retry(s, &again, tx))));
     }
     if crate::unsent_held(s, id) {
-        out.push(Button::new(crate::confirm_label(s, id, Confirm::PutBack)).variant(ButtonVariant::Ghost).build(k).key("send-put-back").on_press(move |s: &mut App| crate::put_back_unsent(s, &back)));
+        out.push(Button::new(crate::confirm_label(s, id, Confirm::PutBack)).variant(ButtonVariant::Ghost).build(k).key("send-put-back").on_press(super::chat_pane::act(pane, move |s, _| crate::put_back_unsent(s, &back))));
     }
-    out.push(Button::new(crate::confirm_label(s, id, Confirm::Discard)).variant(ButtonVariant::Ghost).build(k).key("send-dismiss").on_press(move |s: &mut App| crate::dismiss_unsent(s, &drop)));
+    out.push(Button::new(crate::confirm_label(s, id, Confirm::Discard)).variant(ButtonVariant::Ghost).build(k).key("send-dismiss").on_press(super::chat_pane::act(pane, move |s, _| crate::dismiss_unsent(s, &drop))));
     if crate::offers_new_send(s, id) {
-        out.push(Button::new(crate::confirm_label(s, id, Confirm::SendNew)).variant(ButtonVariant::Ghost).build(k).key("send-new").on_press(move |s: &mut App, tx: &mut Tx| crate::send_as_new(s, &new, tx)));
+        out.push(Button::new(crate::confirm_label(s, id, Confirm::SendNew)).variant(ButtonVariant::Ghost).build(k).key("send-new").on_press(super::chat_pane::act(pane, move |s, tx| crate::send_as_new(s, &new, tx))));
     }
     out
 }

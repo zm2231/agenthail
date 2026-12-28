@@ -7,7 +7,7 @@ use super::*;
 fn placed(mut rt: Runtime<App>, screen: Screen) -> Runtime<App> {
     screen.shape(&mut rt);
     rt.update(|s, _| crate::shell::narrow::launched(s));
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::home()));
     for _ in 0..60 {
         rt.frame(DT);
     }
@@ -445,7 +445,7 @@ fn a_question_opens_by_itself_only_when_it_is_the_only_one_on_arriving() {
     waiting(&mut rt, vec![all[3].clone()]);
     assert!(cards_open(&rt).is_empty() && asks(&rt) == ["ask:ask-3"], "one that arrives while Home is open is a row");
     go(&mut rt, agenthail_ui::nav::Route::project("p1"));
-    go(&mut rt, agenthail_ui::nav::Route::Home);
+    go(&mut rt, agenthail_ui::nav::Route::home());
     assert_eq!(cards_open(&rt), ["ask:ask-3"], "arriving again opens it");
 }
 
@@ -477,7 +477,7 @@ fn a_question_opens_by_itself_only_once_every_computer_has_answered() {
         go(&mut rt, agenthail_ui::nav::Route::project("p1"));
         merge(&mut rt, Read::Paired(Some(vec!["h2".into()])));
         heard(&mut rt, "", own);
-        go(&mut rt, agenthail_ui::nav::Route::Home);
+        go(&mut rt, agenthail_ui::nav::Route::home());
         assert!(cards_open(&rt).is_empty(), "nothing opens while h2 is still being read");
         heard(&mut rt, "h2", &all[2..3]);
         assert_eq!(cards_open(&rt).len(), usize::from(own.is_empty()), "{} here and one on h2: {:?}", own.len(), texts(&rt));
@@ -491,7 +491,7 @@ fn waiting_on_h2(dir: &Dir, screen: Screen) -> Runtime<App> {
     go(&mut rt, agenthail_ui::nav::Route::project("p1"));
     merge(&mut rt, Read::Paired(Some(vec!["h2".into()])));
     heard(&mut rt, "", &[]);
-    go(&mut rt, agenthail_ui::nav::Route::Home);
+    go(&mut rt, agenthail_ui::nav::Route::home());
     rt
 }
 
@@ -533,7 +533,7 @@ fn a_late_lone_question_stays_a_row_once_home_was_touched_or_scrolled() {
             frames(&mut rt);
             assert_eq!(cards_open(&rt).len(), usize::from(finger.is_none()), "{} {way}: nothing opens after that, from {before}", screen.name());
             go(&mut rt, agenthail_ui::nav::Route::project("p1"));
-            go(&mut rt, agenthail_ui::nav::Route::Home);
+            go(&mut rt, agenthail_ui::nav::Route::home());
             assert_eq!(cards_open(&rt).len(), 1, "{} {way}: the next visit opens it", screen.name());
         }
     }
@@ -587,7 +587,7 @@ fn a_swipe_lands_by_itself_whether_or_not_the_page_is_still_moving() {
     }
     on_a_phone();
     let dir = Dir::new("phone-home-lands");
-    let (home, project) = (agenthail_ui::nav::Route::Home, agenthail_ui::nav::Route::project("p1"));
+    let (home, project) = (agenthail_ui::nav::Route::home(), agenthail_ui::nav::Route::project("p1"));
     let wide = Screen::Phone.size().0;
     // Held where it ends, the page has no way left to go, and nothing moves once the finger lifts.
     for (path, still, at) in [(vec![4.0, 244.0], false, &home), (vec![0.0, wide, wide, wide], true, &home), (vec![4.0, 124.0, 4.0, 4.0, 4.0], true, &project)] {
@@ -629,7 +629,7 @@ fn an_open_question_is_still_open_after_the_back_button_or_a_swipe_back() {
         } else {
             tap(&mut rt, "page-back");
         }
-        assert_eq!(rt.state.route(), Some(&agenthail_ui::nav::Route::Home));
+        assert_eq!(rt.state.route(), Some(&agenthail_ui::nav::Route::home()));
         assert!(cards_open(&rt).is_empty() && asks(&rt) == ["ask:ask-1"], "swiped {swiped}: the question you closed stays closed");
         tap(&mut rt, "home-ask-ask:ask-1");
         go(&mut rt, agenthail_ui::nav::Route::project("p1"));

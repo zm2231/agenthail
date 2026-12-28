@@ -56,7 +56,7 @@ impl Default for Opened {
 }
 
 pub fn navigated(s: &mut App, back: bool) {
-    if !back && s.route() == Some(&Route::Home) {
+    if !back && s.route() == Some(&Route::home()) {
         s.ov.home = Opened::default();
     }
 }
@@ -134,7 +134,7 @@ fn decision_row(s: &App, d: &Decision, k: &Kit) -> El {
     let who = feed::derive::on_host(&ui::short_title(&decision_card::who(&s.ov.d, d), 28), &s.ov.d.shown_host(d));
     let meta = facts([who, decision_card::project_name(&s.ov.d, d), s.ov.d.ago(&d.since)]);
     let id = d.id();
-    question(format!("home-ask-{id}"), decision_card::title_of(&s.ov.d, d), meta, &icons::CHEVRON_DOWN, k).on_press(move |s: &mut App| s.ov.home = Opened::Settled(Some(id.clone()), None))
+    question(format!("home-ask-{id}"), decision_card::title_of(s, d), meta, &icons::CHEVRON_DOWN, k).on_press(move |s: &mut App| s.ov.home = Opened::Settled(Some(id.clone()), None))
 }
 
 fn need_row(s: &App, n: &Need, k: &Kit) -> El {
@@ -312,8 +312,7 @@ fn working(s: &App, k: &Kit) -> Vec<El> {
     out.extend(list.iter().take(SHOWN_WORKING).map(|x| working_row(s, x, away, k)));
     if list.len() > SHOWN_WORKING {
         out.push(parts::text_button(&format!("All {} working chats", list.len()), "home-all-working".into(), k).on_press(|s: &mut App| {
-            s.ov.list.status = Some("working".into());
-            crate::over::nav::go(s, crate::over::sessions::route());
+            crate::over::sessions::open(s, |list| list.status = Some("working".into()));
         }));
     }
     out

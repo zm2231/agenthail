@@ -27,15 +27,15 @@ pub struct Lanes {
 }
 
 pub fn shown(s: &App) -> Option<Lanes> {
-    match s.route()? {
-        Route::Project { key, view: ProjectView::Work } => Some(Lanes { project: key.clone(), lane: s.ov.lanes.get(key).copied().flatten().filter(|lane| *lane > 0 || !agenthail_ui::form::touch()) }),
+    match s.route()?.view()? {
+        ProjectView::Work => s.route()?.project_key().map(|key| Lanes { project: key.to_string(), lane: s.ov.lanes.get(key).copied().flatten().filter(|lane| *lane > 0 || !agenthail_ui::form::touch()) }),
         _ => None,
     }
 }
 
 pub fn open(s: &mut App, project: &str, lane: Option<usize>) {
     s.ov.lanes.insert(project.to_string(), lane);
-    crate::over::nav::go(s, Route::Project { key: project.to_string(), view: ProjectView::Work });
+    crate::over::nav::go(s, Route::project_view(project.to_string(), ProjectView::Work));
 }
 
 pub fn pick(s: &mut App, lane: Option<usize>) {
@@ -123,7 +123,12 @@ pub fn view(s: &App, cx: &mut Cx<App>, l: &Lanes, main_kit: &Kit) -> El {
         .w_full()
         .h_full()
         .scroll(ScrollSpec { stick_bottom: false })
-        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, MEASURED, r[2]));
+        .on_layout({
+            let pane = s.chat().id;
+            move |s: &mut App, r: [f32; 4]| {
+                ui::keep_width(s, pane, MEASURED, r[2]);
+            }
+        });
     let main = crate::shell::beside::scrolls("lanes", main, 0.0).child(page);
     let pkey = key.to_string();
     let crumb = row().shrink().min_w(0.0).items_center().on_press(move |s: &mut App| crate::over::nav::send(s, agenthail_ui::nav::Event::ProjectRow(pkey.clone()))).child(ui::crumb(&[(&p.name, false), ("Work", true)], &k));

@@ -33,7 +33,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use feed::decisions::Own;
-use rune::{Cx, El, Key, KeyEvent, TextEdit, Tx};
+use rune::{El, Key, KeyEvent, TextEdit, Tx};
 use rune_kit::shell::{self, PaneState};
 
 pub use feed::derive::text::{plain, preview, short_id};
@@ -72,10 +72,6 @@ pub struct Over {
     pub timeout_due: bool,
     pub session_notices: HashMap<String, (u64, String)>,
     notices_said: u64,
-    pub list: listing::State,
-    pub sessions_project: Option<String>,
-    pub sessions_project_open: bool,
-    pub sessions_query: TextEdit,
     pub inbox: inbox::State,
     pub ext: extensions::State,
     pub search: search::State,
@@ -121,10 +117,6 @@ impl Over {
             timeout_due: false,
             session_notices: HashMap::new(),
             notices_said: 0,
-            list: listing::State::default(),
-            sessions_project: None,
-            sessions_project_open: false,
-            sessions_query: TextEdit::new(""),
             inbox: inbox::State::default(),
             ext: extensions::State::new(),
             search: search::State::default(),
@@ -201,26 +193,16 @@ impl Over {
     }
 
     pub fn looked_at(&self, route: Option<&Route>) -> Option<&str> {
-        match route {
-            Some(Route::Home) => self.looked_now.as_deref(),
-            Some(Route::Project { key, .. }) => self.looked.get(key).map(String::as_str),
-            _ => None,
+        match route?.project_key() {
+            Some(key) => self.looked.get(key).map(String::as_str),
+            None => self.looked_now.as_deref().filter(|_| route == Some(&Route::home())),
         }
     }
 }
 
-pub fn decisions_project(s: &App) -> Option<String> {
-    match s.route()? {
-        Route::Project { key, .. } => Some(key.clone()),
-        Route::Work { key } => s.ov.d.work.get(key).map(|w| w.project.clone()),
-        Route::Session { .. } => s.selected().and_then(|id| crate::session(s, id)).filter(|x| x.project.is_some()).map(feed::catalog::Session::project_key),
-        _ => None,
-    }
-}
-
 pub fn open_decisions(s: &mut App) -> bool {
-    let Some(key) = decisions_project(s).filter(|key| s.ov.d.project(key).is_some()) else { return false };
-    nav::go(s, Route::Project { key, view: ProjectView::Decisions });
+    let Some(key) = crate::kinds::project_of(s).filter(|key| s.ov.d.project(key).is_some()) else { return false };
+    nav::go(s, Route::project_view(key, ProjectView::Decisions));
     true
 }
 
@@ -266,14 +248,14 @@ pub fn dismiss_window_notice(s: &mut App, session: &str) {
 }
 
 pub fn composer_target(s: &App) -> Option<String> {
-    let target = s.route()?.composer_target(&nav::facts(s))?;
+    let target = nav::facts(s).composer(s.route()?)?;
     Some(feed::composer::current(&s.rekeyed, &target).to_string())
 }
 
 pub fn target_route(t: &Target) -> Route {
     match t {
         Target::Session(id) => Route::session(id.clone()),
-        Target::Work(key) => Route::Work { key: key.clone() },
+        Target::Work(key) => Route::work(key.clone()),
         Target::Project(key) => Route::project(key.clone()),
     }
 }
@@ -315,16 +297,16 @@ pub fn open_need(s: &mut App, t: &Target, tx: &mut Tx) {
     };
     let Some(id) = open else { return open_target(s, t) };
     close_palette(s);
-    let answers = crate::session(s, &id).and_then(|x| crate::ui::waiting::open_request(s, x)).map(|r| (r.id.clone(), crate::ui::waiting::answer_field(s, r).unwrap_or_else(|| "waiting-card".into())));
+    let answers = crate::session(s, &id).and_then(|x| crate::ui::waiting::open_request(s, x)).map(|r| (crate::ui::answers::key(s, &id, &r.id), r)).map(|(asked, r)| (asked.clone(), crate::ui::waiting::answer_field(s, &asked, r).unwrap_or_else(|| "waiting-card".into())));
     let asks = crate::session(s, &id).and_then(|x| crate::ui::waiting::open_request(s, x)).is_some_and(crate::ui::waiting::question);
     if asks {
         crate::ui::panel::select(s, crate::ui::panel_decisions::DECISIONS);
     }
     match answers {
-        Some((request, field)) => crate::ui::waiting::focus_answer(s, &request, &field, tx),
-        None => s.composer.focused = true,
+        Some((asked, field)) => crate::ui::waiting::focus_answer(s, &asked, &field, tx),
+        None => s.chat_mut().composer.focused = true,
     }
-    tx.scroll_to_bottom(format!("transcript-{id}"));
+    crate::transcript::to_latest(s, &id, tx);
     if let Some(n) = s.ov.needs.iter().find(|n| &n.target == t) {
         s.ov.notice = Some(format!("{} is already open. {}: {}", n.who, n.kind.ask(), n.title));
     }
@@ -341,14 +323,15 @@ pub fn request_led(s: &App, id: &str) -> bool {
 
 pub fn requested_needs(s: &mut App, focused: Option<Target>) {
     let mut needs = s.ov.listed.clone();
-    for (id, requests) in &s.requests {
+    for id in s.requests.keys() {
         if !request_led(s, id) {
             continue;
         }
         let target = Target::Session(id.clone());
-        let open: Vec<&feed::catalog::OpenRequest> = requests.iter().filter(|r| !s.is_settled(&r.id)).collect();
+        let open: Vec<&feed::catalog::OpenRequest> = crate::ui::answers::open_in(s, id);
         let held = |r: &feed::catalog::OpenRequest| open.iter().any(|o| o.id == r.id);
         let listed = need_acts::first_for(s, id);
+        // As listed, closed ones too, as this is about what the list says that isn't so any more.
         let approved = match listed.map(|d| d.requests.iter().filter(|r| r.kind == "approval").collect::<Vec<_>>()).filter(|p| !p.is_empty()) {
             Some(permissions) => permissions.into_iter().all(held),
             None => open.iter().any(|r| r.kind == "approval"),
@@ -360,7 +343,7 @@ pub fn requested_needs(s: &mut App, focused: Option<Target>) {
         let for_you = |r: &feed::catalog::OpenRequest| r.kind == "ask" || r.kind != "approval" && listed.map_or(questioned, |d| d.requests.iter().any(|l| l.id == r.id));
         let asked: Vec<&feed::catalog::OpenRequest> = open.iter().copied().filter(|r| r.replaced_by.is_empty() && for_you(r)).collect();
         let unmoved = match listed {
-            Some(d) => asked.iter().any(|r| r.kind != "ask") && !need_acts::stale(s, d),
+            Some(d) => asked.iter().any(|r| r.kind != "ask") && !need_acts::stale(s, d) && crate::ui::answers::open_of(s, d).len() == d.requests.len(),
             None => !asked.is_empty() && asked.iter().all(|r| r.kind != "ask"),
         };
         if questioned && unmoved {
@@ -382,10 +365,7 @@ pub fn requested_needs(s: &mut App, focused: Option<Target>) {
 }
 
 fn current_session(s: &App) -> Option<&str> {
-    match s.route() {
-        Some(Route::Session { id }) => Some(id),
-        _ => None,
-    }
+    s.route()?.session_id()
 }
 
 pub fn needs_count(s: &App) -> Option<usize> {
@@ -395,13 +375,13 @@ pub fn needs_count(s: &App) -> Option<usize> {
 pub fn next_need(s: &mut App, tx: &mut Tx) {
     if s.ov.needs.is_empty() {
         if needs_count(s).is_some_and(|n| n > 0) {
-            nav::go(s, Route::Home);
+            nav::go(s, Route::home());
         }
         return;
     }
-    let current = match (s.route(), current_session(s)) {
+    let current = match (s.route().and_then(|at| at.work_key()), current_session(s)) {
         (_, Some(id)) => s.ov.needs.iter().position(|n| matches!(&n.target, Target::Session(t) if feed::composer::current(&s.rekeyed, t) == id)),
-        (Some(Route::Work { key }), _) => s.ov.needs.iter().position(|n| matches!(&n.target, Target::Work(k) if k == key)),
+        (Some(key), _) => s.ov.needs.iter().position(|n| matches!(&n.target, Target::Work(k) if *k == key)),
         _ => None,
     };
     let ix = current.map(|i| (i + 1) % s.ov.needs.len()).unwrap_or(0);
@@ -463,13 +443,13 @@ pub fn pages_covered(s: &App) -> bool {
         || menus.chip.is_some()
         || menus.confirm.is_some()
         || menus.renaming.is_some()
-        || s.attach.menu.is_some()
-        || s.holder_menu.is_some()
+        || s.chat().attach_menu.is_some()
+        || s.chat().holder_menu.is_some()
         || s.accounts.open
         || s.accounts.planning.is_some()
         || !s.limits.warnings.is_empty()
         || s.limits.picking.is_some()
-        || (matches!(s.route(), Some(Route::Sessions { .. })) && (s.ov.list.status_open || s.ov.list.surface_open || s.ov.sessions_project_open))
+        || crate::kinds::menu_open(s)
 }
 
 pub fn note_open(s: &App) -> bool {
@@ -484,29 +464,11 @@ pub fn listed_review<'a>(s: &'a App, key: &WorkKey) -> Option<&'a feed::decision
     feed::review::find_of_key(&s.ov.inbox.inbox.as_ref()?.decisions, key)
 }
 
-fn review_key(s: &mut App, key: &WorkKey, verdict: feed::review::Verdict) {
+pub fn review_key(s: &mut App, key: &WorkKey, verdict: feed::review::Verdict) {
     let Some(d) = work_review(s, key) else { return };
     match verdict {
         feed::review::Verdict::Approve => inbox::review(s, &d, verdict, ""),
         feed::review::Verdict::Reject => inbox::ask_changes(s, &d),
-    }
-}
-
-pub fn view(s: &App, cx: &mut Cx<App>, layer: &mut Vec<El>, main_kit: &Kit) -> El {
-    match s.route() {
-        None => nav::elsewhere(s, cx, main_kit),
-        Some(Route::Home) => home::page(s, cx, main_kit),
-        Some(Route::Project { view: ProjectView::Work, .. }) => match lanes::shown(s) {
-            Some(l) => lanes::view(s, cx, &l, main_kit),
-            None => rune::col(),
-        },
-        Some(Route::Project { key, view: ProjectView::Overview }) => overview::page(s, cx, key, main_kit),
-        Some(Route::Project { key, view: ProjectView::Decisions }) => decisions_page::view(s, cx, key, main_kit),
-        Some(Route::Project { view: ProjectView::Page(slot), .. } | Route::Page { slot }) => extension_page::page(s, cx, &nav::entry_of(slot), main_kit),
-        Some(Route::Work { key }) => work::view(s, cx, key, layer, main_kit),
-        Some(Route::Sessions { .. }) => sessions::view(s, cx, layer, main_kit),
-        Some(Route::Apps) => extensions::hub(s, cx, main_kit),
-        Some(Route::Session { .. } | Route::NewSession { .. }) => rune::col(),
     }
 }
 
@@ -585,7 +547,7 @@ pub fn on_key(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     {
         return done;
     }
-    if crate::ui::keys::is(crate::ui::keys::Act::GoToSession, ev, tx) {
+    if crate::ui::keys::is("goToSession", ev, tx) {
         if s.ov.jump.is_some() && shows(s, Kind::Jump) {
             s.ov.jump = None;
         } else {
@@ -609,21 +571,6 @@ pub fn project_slot(ev: &KeyEvent) -> Option<u8> {
 
 fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if crate::ui::keys::on_key(s, ev, tx) {
-        return true;
-    }
-    if ev.is_command('s') && ev.mods.shift {
-        nav::go(s, sessions::route());
-        return true;
-    }
-    if ev.is_command('d') && ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl {
-        return open_decisions(s);
-    }
-    if ev.is_command('j') {
-        next_need(s, tx);
-        return true;
-    }
-    if ev.is_command('n') && ev.mods.shift && !ev.mods.alt && !ev.mods.ctrl {
-        nav::go(s, Route::Home);
         return true;
     }
     if let Some(slot) = project_slot(ev) {
@@ -656,7 +603,7 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
         s.ov.sidebar.toggle();
         return true;
     }
-    if s.composer.focused {
+    if s.chat().composer.focused {
         return false;
     }
     match &ev.key {
@@ -664,18 +611,10 @@ fn ordinary(s: &mut App, ev: &KeyEvent, tx: &mut Tx) -> bool {
             nav::back(s);
             true
         }
-        Key::Text(t) if !ev.mods.cmd && !ev.mods.ctrl => match t.to_lowercase().as_str() {
-            "a" | "c" if matches!(s.route(), Some(Route::Work { .. })) => {
-                if let Some(Route::Work { key }) = s.route().cloned()
-                    && s.ov.d.work.get(&key).is_some_and(|w| feed::derive::phase(w) == feed::derive::phase::CHECK)
-                {
-                    let verdict = if t.eq_ignore_ascii_case("a") { feed::review::Verdict::Approve } else { feed::review::Verdict::Reject };
-                    review_key(s, &key, verdict);
-                }
-                true
-            }
-            _ => false,
-        },
+        Key::Text(_) if !ev.mods.cmd && !ev.mods.ctrl => {
+            let Some(at) = s.route().cloned() else { return false };
+            crate::kinds::of(&at).key(s, &at, ev, tx)
+        }
         _ => false,
     }
 }

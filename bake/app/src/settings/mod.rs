@@ -5,6 +5,7 @@ pub(crate) mod devices;
 mod general;
 mod handoffs;
 mod keyboard;
+mod plugins;
 mod notify;
 pub(crate) mod overview;
 pub(crate) mod parts;
@@ -139,6 +140,7 @@ pub struct Prefs {
     pub signin: signin::Form,
     pub agents: agents::Form,
     pub keyboard: keyboard::Form,
+    pub plugins: plugins::Form,
     accounts: crate::ui::accounts::Accounts,
     touch: touch::State,
     alerts: u64,
@@ -225,6 +227,7 @@ pub(crate) fn init() -> Prefs {
         signin: signin::Form::default(),
         agents: agents::Form::default(),
         keyboard: keyboard::Form::default(),
+        plugins: plugins::Form::default(),
         accounts: crate::ui::accounts::Accounts::new(agenthail_ui::wake::settings_channel()),
         touch: touch::State::default(),
         alerts: 0,
@@ -653,6 +656,7 @@ pub(crate) fn poll(s: &mut Prefs, _: f64, tx: &mut Tx) -> bool {
     }
     changed |= devices::poll(s, tx);
     changed |= keyboard::poll(s, tx);
+    changed |= !agenthail_ui::form::touch() && plugins::poll(s);
     changed |= crate::ui::accounts::drain(s);
     changed |= touch::settle(s);
     crate::shell::beside::settle::<Prefs>(agenthail_ui::wake::Window::Settings, tx);
@@ -740,7 +744,7 @@ fn general_pages(s: &Prefs, layer: &mut Vec<El>, k: &rune_kit::Kit) -> El {
     if agenthail_ui::form::touch() {
         return general;
     }
-    col().w_full().gap(24.0).child(general).child(notify::page(s, k)).child(keyboard::page(s, k))
+    col().w_full().gap(24.0).child(general).child(notify::page(s, k)).child(plugins::page(s, k)).child(keyboard::page(s, k))
 }
 
 fn open_tab(s: &mut Prefs, i: usize) {

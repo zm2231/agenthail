@@ -193,7 +193,9 @@ fn a_session_window_opens_with_its_inspector_hidden_and_its_toolbar_shows_it() {
     enter(&mut s, w);
     assert!(!s.ov.inspector.is_open());
     enter(&mut s, MAIN);
-    turn_with(&mut s, &mut win, &key(w), |s, tx| crate::ui::keys::run(s, crate::ui::keys::Act::ToggleInspector, tx));
+    turn_with(&mut s, &mut win, &key(w), |s, tx| {
+        crate::commands::run(s, "toggleInspector", tx);
+    });
     enter(&mut s, w);
     assert!(s.ov.inspector.is_open(), "the inspector command opens it in the window it ran in");
     enter(&mut s, MAIN);
@@ -205,7 +207,7 @@ fn two_windows_take_turns_over_one_app() {
     let mut s = app();
     s.sessions = ["a", "b"].iter().map(|id| serde_json::from_value(serde_json::json!({"id": id, "surface": "claude", "name": id, "status": "idle", "open": true})).unwrap()).collect::<Vec<_>>().into();
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("a"));
-    crate::over::nav::send(&mut s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::Home));
+    crate::over::nav::send(&mut s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::home()));
     crate::over::nav::send(&mut s, agenthail_ui::nav::Event::ActivateTab(0));
     let w = show(&mut s, "b");
     let env = rune::Env { system_dark: true, scale: 1.0 };
@@ -381,7 +383,9 @@ fn the_palette_lives_in_main_and_command_k_in_a_session_window_opens_it_there() 
     });
     press(&mut s, &mut win, &key(w), cmd_k());
     assert_eq!(s.ov.jump.as_ref().map(|j| j.text.as_str()), Some("fix"), "pressing it again in the chat window keeps main's palette and its query");
-    turn_with(&mut s, &mut win, &key(w), |s, tx| crate::over::search::run(s, feed::search::Command::Refresh, tx));
+    turn_with(&mut s, &mut win, &key(w), |s, tx| {
+        crate::commands::run(s, "refresh", tx);
+    });
     assert!(s.ov.jump.is_some(), "a command in the chat window leaves main's palette open");
     turn(&mut s, &mut main, "main");
     assert!(main.presented("jump-input").is_some());
@@ -442,7 +446,7 @@ fn a_fork_result_lands_in_the_window_that_asked() {
     done(&mut s, Done::Forked("b".into(), "b/".into(), String::new(), "k4".into(), w, Ok("d".into())));
     close(&mut s, w);
     let v = open(&mut s, "b");
-    within(&mut s, v, |s| s.composer_for = Some("b".into()));
+    within(&mut s, v, |s| s.chat_mut().composer_for = Some("b".into()));
     done(&mut s, Done::ForkRead("b".into(), "d".into(), w, Box::new(Ok(codex("d")))));
     assert!(s.windows.of("d").is_some(), "a fork from a session window opens in a window, even after the asking one closed and another shows its session");
     assert!(crate::session(&s, "d").is_some());
@@ -488,7 +492,7 @@ fn a_fork_not_listed_yet_opens_from_its_own_record_never_as_a_missing_session() 
     let w = open(&mut s, "a");
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("f"));
     done(&mut s, Done::Forked("a".into(), "a/".into(), String::new(), "k6".into(), w, Ok("n".into())));
-    within(&mut s, w, |s| s.composer_for = Some("f".into()));
+    within(&mut s, w, |s| s.chat_mut().composer_for = Some("f".into()));
     s.ov.notice = None;
     done(&mut s, Done::ForkRead("a".into(), "n".into(), w, Box::new(Err("status code 500".into()))));
     assert_eq!(s.ov.notice.as_deref(), Some("The fork was made, but couldn't be opened: status code 500"), "a failed read from a window that moved on shows in the main window");
@@ -596,7 +600,7 @@ fn a_session_window_on_changes_follows_new_edits() {
 fn a_session_main_left_for_now_is_refreshed_as_the_window_that_shows_it() {
     let (mut s, w) = beside(false);
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("b"));
-    crate::over::nav::go(&mut s, agenthail_ui::nav::Route::Home);
+    crate::over::nav::go(&mut s, agenthail_ui::nav::Route::home());
     assert_eq!(shown(&s), vec![(w, "b".to_string())], "the window on the chat, not main on Now");
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("a"));
     let mut ids: Vec<String> = shown(&s).into_iter().map(|(_, id)| id).collect();
@@ -696,7 +700,7 @@ fn main_coming_back_to_its_sessions_tab_finds_its_inspector_state_kept() {
     let (mut s, w) = beside(false);
     crate::ui::inspect::streamed(&mut s, "a", goal("main's goal"));
     crate::ui::inspect::expand(&mut s, "a");
-    crate::over::nav::send(&mut s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::Home));
+    crate::over::nav::send(&mut s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::home()));
     within(&mut s, w, |s| crate::over::nav::go(s, agenthail_ui::nav::Route::session("c")));
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("a"));
     assert!(crate::ui::inspect::is_streamed(&s, "a", "goal") && crate::ui::inspect::expanded(&s, "a"), "another window's selection keeps a's stream and expanded goal");
@@ -717,7 +721,7 @@ fn a_stream_missed_while_its_tab_is_hidden_is_read_again_when_the_session_shows(
     let (mut s, _) = beside(false);
     crate::ui::inspect::streamed(&mut s, "a", goal("first"));
     let before = crate::ui::inspect::ticket(&mut s);
-    crate::over::nav::send(&mut s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::Home));
+    crate::over::nav::send(&mut s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::home()));
     crate::ui::inspect::streamed(&mut s, "a", goal("while hidden"));
     crate::ui::inspect::read(&mut s, "a", before, Ok(feed::inspect::Metadata::default()));
     assert!(crate::ui::inspect::missed(&s, "a"), "a read asked before the miss doesn't count as catching up");
@@ -739,7 +743,7 @@ fn a_stream_missed_while_its_tab_is_hidden_is_read_again_when_the_session_shows(
 fn a_missed_stream_still_pending_wakes_for_its_next_catch_up() {
     let (mut s, _) = beside(false);
     crate::ui::inspect::streamed(&mut s, "a", goal("first"));
-    crate::over::nav::send(&mut s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::Home));
+    crate::over::nav::send(&mut s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::home()));
     crate::ui::inspect::streamed(&mut s, "a", goal("while hidden"));
     agenthail_ui::wake::begin(agenthail_ui::wake::Window::Main);
     crate::ui::inspect::drain(&mut s);
@@ -805,7 +809,7 @@ fn a_context_read_that_failed_for_a_shown_session_is_tried_again() {
 #[test]
 fn a_read_without_context_leaves_a_missed_context_to_catch_up() {
     let (mut s, _) = beside(false);
-    crate::over::nav::send(&mut s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::Home));
+    crate::over::nav::send(&mut s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::home()));
     let usage: feed::settings::ContextUsage = serde_json::from_value(serde_json::json!({"usedTokens": 10, "contextWindow": 100})).unwrap();
     crate::ui::inspect::streamed(&mut s, "a", feed::wire::Streamed::Context(Some(usage.clone())));
     assert!(crate::ui::inspect::missed(&s, "a"));
@@ -816,7 +820,7 @@ fn a_read_without_context_leaves_a_missed_context_to_catch_up() {
     assert!(!crate::ui::inspect::missed(&s, "a"), "a context read asked after the miss does");
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("a"));
     crate::ui::inspect::streamed(&mut s, "a", goal("first"));
-    crate::over::nav::send(&mut s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::Home));
+    crate::over::nav::send(&mut s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::home()));
     crate::ui::inspect::streamed(&mut s, "a", goal("unseen"));
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("a"));
     crate::ui::inspect::streamed(&mut s, "a", goal("fresh"));
@@ -1020,7 +1024,7 @@ fn each_session_window_keeps_its_own_failure_until_it_is_dismissed_there() {
     let wa = open(&mut s, "a");
     settle(&mut s, Done::Acted("b".into(), Act::Pin(true), Err(refused("b refused"))));
     settle(&mut s, Done::Acted("a".into(), Act::Pin(true), Err(refused("a refused"))));
-    crate::over::nav::go(&mut s, agenthail_ui::nav::Route::Home);
+    crate::over::nav::go(&mut s, agenthail_ui::nav::Route::home());
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("a"));
     within(&mut s, wb, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Pinning didn't work: b refused"), "a later failure elsewhere and moving around in main leave b's"));
     within(&mut s, wa, |s| assert_eq!(crate::ui::notice_here(s, false), Some("Pinning didn't work: a refused")));
@@ -1187,19 +1191,19 @@ fn shared_session_windows_draw_and_type_their_own_session() {
 fn a_moved_ledger_rewrites_the_work_routes_of_a_session_window_and_its_history() {
     let mut s = app();
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("a"));
-    crate::over::nav::send(&mut s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::Home));
+    crate::over::nav::send(&mut s, agenthail_ui::nav::Event::NewTab(agenthail_ui::nav::Route::home()));
     let main_tabs = crate::ui::tabs::saved(&s);
     let w = open(&mut s, "b");
     let (old, new) = (agenthail_ui::nav::WorkKey::new("shared:old", "W1"), agenthail_ui::nav::WorkKey::new("shared:new", "W1"));
     enter(&mut s, w);
-    crate::over::nav::go(&mut s, agenthail_ui::nav::Route::Work { key: old.clone() });
+    crate::over::nav::go(&mut s, agenthail_ui::nav::Route::work(old.clone()));
     crate::over::nav::go(&mut s, agenthail_ui::nav::Route::session("b"));
-    crate::over::nav::go(&mut s, agenthail_ui::nav::Route::Work { key: old });
+    crate::over::nav::go(&mut s, agenthail_ui::nav::Route::work(old));
     enter(&mut s, MAIN);
     crate::over::nav::ledgers_moved(&mut s, &HashMap::from([("shared:old".to_string(), "shared:new".to_string())]));
     enter(&mut s, w);
-    assert_eq!(s.route(), Some(&agenthail_ui::nav::Route::Work { key: new.clone() }), "the window's work page follows its ledger");
-    assert_eq!(s.nav.state().back(), &[agenthail_ui::nav::Route::session("b"), agenthail_ui::nav::Route::Work { key: new }, agenthail_ui::nav::Route::session("b")], "and so does its history");
+    assert_eq!(s.route(), Some(&agenthail_ui::nav::Route::work(new.clone())), "the window's work page follows its ledger");
+    assert_eq!(s.chat().nav.state().back(), &[agenthail_ui::nav::Route::session("b"), agenthail_ui::nav::Route::work(new), agenthail_ui::nav::Route::session("b")], "and so does its history");
     assert_eq!(crate::ui::tabs::saved(&s), main_tabs, "the saved tabs stay the main window's while the chat window is current");
     enter(&mut s, MAIN);
     let saved: serde_json::Value = serde_json::from_str(&crate::over::layout::encode(&s)).unwrap();

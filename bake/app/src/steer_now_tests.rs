@@ -2,7 +2,7 @@ use super::*;
 
 use std::sync::{Arc, Mutex};
 
-fn steering_daemon() -> (feed::catalog::Client, std::sync::mpsc::Receiver<serde_json::Value>) {
+pub(super) fn steering_daemon() -> (feed::catalog::Client, std::sync::mpsc::Receiver<serde_json::Value>) {
     use std::io::{BufRead, Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
@@ -59,7 +59,7 @@ fn steering_daemon() -> (feed::catalog::Client, std::sync::mpsc::Receiver<serde_
     (feed::catalog::Client::new(&base, "t"), log)
 }
 
-fn working(id: &str, steer: bool) -> Session {
+pub(super) fn working(id: &str, steer: bool) -> Session {
     session(id, 0, json!({"status": "busy", "capabilities": {"send": true, "attach": true, "interrupt": true, "steer": steer}}))
 }
 
@@ -80,7 +80,7 @@ fn until(rt: &mut Runtime<App>, what: &str, done: impl Fn(&Runtime<App>) -> bool
     }
 }
 
-fn heard(rt: &mut Runtime<App>, log: &std::sync::mpsc::Receiver<serde_json::Value>, action: &str) -> serde_json::Value {
+pub(super) fn heard(rt: &mut Runtime<App>, log: &std::sync::mpsc::Receiver<serde_json::Value>, action: &str) -> serde_json::Value {
     let started = std::time::Instant::now();
     loop {
         if let Ok(body) = log.recv_timeout(std::time::Duration::from_millis(20))

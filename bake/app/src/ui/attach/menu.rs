@@ -1,9 +1,10 @@
 use agenthail_ui::menu::{Menu, MenuItem};
 
 use super::*;
+use crate::ui::chat_pane;
 
 fn run(s: &mut App, target: Target, act_: &'static str, tx: &mut Tx) {
-    s.attach.menu = None;
+    s.chat_mut().attach_menu = None;
     match (target, act_) {
         (Target::Image { session, attachment }, "open") => open_picture(s, &session, &attachment, Then::Open, tx),
         (Target::Image { session, attachment }, "look") => open_picture(s, &session, &attachment, Then::Look, tx),
@@ -30,8 +31,11 @@ fn run(s: &mut App, target: Target, act_: &'static str, tx: &mut Tx) {
 }
 
 pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
-    let Some(open) = &s.attach.menu else { return };
-    let mut m = Menu::new("attachment-menu").title(if matches!(open.target, Target::New { .. }) { "Attach" } else { "Attachment" }).open(true).min_width(200.0).at(open.at.x, open.at.y).on_close(|s: &mut App| s.attach.menu = None);
+    let pane = s.chat().id;
+    let Some(open) = &s.chat().attach_menu else { return };
+    let mut m = Menu::new("attachment-menu").title(if matches!(open.target, Target::New { .. }) { "Attach" } else { "Attachment" }).open(true).min_width(200.0).at(open.at.x, open.at.y).on_close(move |s: &mut App| {
+        chat_pane::within(s, pane, |s| s.chat_mut().attach_menu = None);
+    });
     let reason = match &open.target {
         Target::Path { reason, .. } => reason.clone(),
         _ => None,
@@ -62,11 +66,14 @@ pub fn overlays(s: &App, layer: &mut Vec<El>, k: &Kit) {
         if let (false, Some(why)) = (enabled, &reason) {
             item = item.description(why.clone());
         }
-        m = m.item(item.on_select_tx(move |s: &mut App, tx: &mut Tx| run(s, target.clone(), act_, tx)));
+        m = m.item(item.on_select_tx(chat_pane::act(pane, move |s, tx| run(s, target.clone(), act_, tx))));
     }
     m.build(k, layer);
 }
 
-pub(super) fn menu_at(target: Target) -> impl Fn(&mut App, PointerPress, &mut Tx) + 'static {
-    move |s: &mut App, at, _: &mut Tx| s.attach.menu = Some(Open { target: target.clone(), at })
+pub(super) fn menu_at(pane: chat_pane::Id, target: Target) -> impl Fn(&mut App, PointerPress, &mut Tx) + 'static {
+    move |s: &mut App, at, _: &mut Tx| {
+        chat_pane::activate(s, pane);
+        chat_pane::within(s, pane, |s| s.chat_mut().attach_menu = Some(Open { target: target.clone(), at }));
+    }
 }

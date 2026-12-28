@@ -6,9 +6,9 @@ use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use feed::catalog::Session;
-use feed::search::{Codex, Command, codex_query};
+use feed::search::{Codex, codex_query};
 use feed::wake::Sender;
-use rune::{El, KeyEvent, Tx};
+use rune::{El, KeyEvent};
 
 use agenthail_ui::wake::channel;
 use crate::App;
@@ -299,36 +299,8 @@ pub fn can_stop(s: &App, id: &str) -> bool {
     crate::can_stop(s, id) && !s.stopping.contains(id)
 }
 
-pub fn run(s: &mut App, command: Command, tx: &mut Tx) {
+pub fn refresh(s: &mut App) {
     crate::over::close_palette(s);
-    match command {
-        Command::NewSession => {
-            let prefill = crate::ui::new_session::prefill_for(s);
-            crate::ui::new_session::open(s, prefill, tx);
-        }
-        Command::Stop => {
-            if let Some(id) = selected(s).filter(|id| can_stop(s, id)) {
-                crate::stop(s, &id);
-            }
-        }
-        Command::Rename => {
-            if let Some(id) = selected(s) {
-                crate::ui::session_menu::run(s, &id, feed::menu::Act::Rename);
-            }
-        }
-        Command::Window => {
-            if let Some(id) = selected(s) {
-                crate::ui::window::show(s, &id);
-            }
-        }
-        Command::Inspector => crate::over::panel::toggle(s),
-        Command::Refresh => refresh(s),
-        Command::Restart => crate::ui::connect::start_daemon(s),
-        Command::Activity => activity::open(s, tx),
-    }
-}
-
-fn refresh(s: &mut App) {
     crate::read_again(s);
     if let Some(client) = s.hosts.client().cloned() {
         crate::over::inbox::refresh(&client, &s.ov.inbox);

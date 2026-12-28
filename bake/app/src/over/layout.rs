@@ -59,11 +59,7 @@ fn unsent(s: &App) -> Value {
 }
 
 fn drafts(s: &App) -> feed::composer::Drafts {
-    let mut drafts = s.drafts.clone();
-    for (id, origin) in crate::ui::complete::browse_origins(s) {
-        drafts.set(&id, &origin);
-    }
-    drafts
+    s.drafts.clone()
 }
 
 fn pasted(s: &App, drafts: &feed::composer::Drafts) -> Value {
@@ -294,23 +290,39 @@ pub fn save_if_touched(s: &App, changed: bool) {
     }
 }
 
+/// What a save says when nobody waits for it any longer. What it was saving may still be saved.
+pub const SLOW: &str = "saving took too long";
+
+/// A save on its way to the disk, for a thread other than the app's to wait for.
+pub struct Saving(Result<Option<std::sync::mpsc::Receiver<Result<(), String>>>, String>);
+
+impl Saving {
+    pub fn wait(self) -> Result<(), String> {
+        let result = match self.0 {
+            Ok(Some(written)) => written.recv_timeout(Duration::from_secs(5)).unwrap_or_else(|_| Err(SLOW.into())),
+            Ok(None) => Ok(()),
+            Err(error) => Err(error),
+        };
+        if let Err(error) = &result {
+            *FAILED.lock().expect("layout lock") = Some(error.clone());
+        }
+        result
+    }
+}
+
 pub fn save_now(s: &App) -> Result<(), String> {
+    saving(s).wait()
+}
+
+pub fn saving(s: &App) -> Saving {
     if !s.ov.persist {
-        return Ok(());
+        return Saving(Ok(None));
     }
     if path().is_none() {
-        *FAILED.lock().expect("layout lock") = Some("HOME is not set".into());
-        return Err("HOME is not set".into());
+        return Saving(Err("HOME is not set".into()));
     }
     let now = encode(s);
-    let (done, wait) = to_thread();
+    let (done, written) = to_thread();
     *LAST.lock().expect("layout lock") = now.clone();
-    let result = writer()
-        .send((now, Some(done)))
-        .map_err(|_| "the layout writer stopped".to_string())
-        .and_then(|()| wait.recv_timeout(std::time::Duration::from_secs(5)).map_err(|_| "saving took too long".to_string())?);
-    if let Err(error) = &result {
-        *FAILED.lock().expect("layout lock") = Some(error.clone());
-    }
-    result
+    Saving(writer().send((now, Some(done))).map(|()| Some(written)).map_err(|_| "the layout writer stopped".into()))
 }

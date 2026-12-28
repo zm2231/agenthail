@@ -81,7 +81,7 @@ fn shown(rt: &Runtime<App>, key: &str) -> bool {
 }
 
 fn decisions_route(key: &str) -> Route {
-    Route::Project { key: key.into(), view: agenthail_ui::nav::ProjectView::Decisions }
+    Route::project_view(key, agenthail_ui::nav::ProjectView::Decisions)
 }
 
 fn on(rt: &mut Runtime<App>, route: Route) {
@@ -342,12 +342,12 @@ fn a_decision_menu_closes_when_its_decision_goes_and_keys_work_again() {
 
     open.lock().unwrap().clear();
     rt.update(|s, _| crate::over::inbox::refresh(s.hosts.client().unwrap(), &s.ov.inbox));
-    until(&mut rt, |s| s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.is_empty()));
+    until(&mut rt, |s| s.ov.inbox.inbox.as_ref().is_some_and(|i| i.decisions.iter().all(|d| crate::ui::answers::over(s, d))));
     drawn(&mut rt);
     assert_eq!(rt.state.ov.inbox.menu, None, "answered elsewhere, its menu closes");
     rt.key(rune::KeyEvent { key: rune::Key::Command('s'), mods: rune::Mods { cmd: true, shift: true, ..rune::Mods::default() } });
     drawn(&mut rt);
-    assert!(matches!(rt.state.route(), Some(Route::Sessions { .. })), "and the next shortcut is not swallowed");
+    assert!(rt.state.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS)), "and the next shortcut is not swallowed");
 }
 
 #[test]

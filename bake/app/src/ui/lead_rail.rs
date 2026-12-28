@@ -79,7 +79,7 @@ fn to_check(s: &App, key: &str, k: &Kit) -> Option<El> {
         line(format!("lead-check-{}-{}", w.ledger_key(), w.id), k)
             .role("link")
             .label(w.text.clone())
-            .on_press(move |s: &mut App| crate::over::nav::go(s, Route::Work { key: open.clone() }))
+            .on_press(move |s: &mut App| crate::over::nav::go(s, Route::work(open.clone())))
             .child(text(feed::derive::text::short_id(&w.id)).font(k.text(META)).color(theme::ink3()))
             .child(text(w.text.clone()).font(k.text(META)).color(theme::ink()).truncate().grow(1.0).min_w(0.0))
     });
@@ -101,7 +101,7 @@ fn work_link(key: &str, id: &str, label: String, k: &Kit) -> El {
     line(id.to_string(), k)
         .role("link")
         .label(label.clone())
-        .on_press(move |s: &mut App| crate::over::nav::go(s, Route::Project { key: to.clone().into(), view: ProjectView::Work }))
+        .on_press(move |s: &mut App| crate::over::nav::go(s, Route::project_view(to.clone(), ProjectView::Work)))
         .child(text(label).font(k.text(META)).color(theme::ink2()).truncate().grow(1.0).min_w(0.0))
         .child(icon(&icons::ARROW_RIGHT, k.text_size(12.0)).color(theme::ink3()))
 }

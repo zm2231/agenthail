@@ -40,7 +40,7 @@ fn asked_unfocused(dir: &Dir, ask: serde_json::Value, answered: Arc<AtomicBool>,
 }
 
 fn held(rt: &Runtime<App>) -> Option<String> {
-    rt.state.secrets.held("ask-s|0")
+    rt.state.secrets.held("lead|ask-s|0")
 }
 
 fn sent_answers(actions: &Actions) -> Vec<serde_json::Value> {
@@ -61,7 +61,7 @@ fn a_secret_answer_is_hidden_kept_nowhere_and_sent_whole() {
     let mut rt = asked_for_a_secret(&dir, json!(true), Arc::new(AtomicBool::new(false)), &actions);
     rt.paste(FAKE);
     settle(&mut rt);
-    assert!(rt.state.typed.is_empty() && rt.state.composer.text.is_empty(), "the words go into neither the ordinary answers nor the message box");
+    assert!(rt.state.typed.is_empty() && rt.state.chat().composer.text.is_empty(), "the words go into neither the ordinary answers nor the message box");
     assert!(!seen(&rt, "fake-value"), "nothing on screen, or read out, shows it");
     assert!(!crate::over::layout::encode(&rt.state).contains("fake-value"), "and the saved layout doesn't hold it");
     let eye = |rt: &Runtime<App>| rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some("reveal-ask-s|0")).and_then(|e| e.label.map(|l| l.to_string()));
@@ -157,7 +157,7 @@ fn a_secret_answer_is_forgotten_when_its_question_closes_elsewhere_and_an_ordina
         let mut rt = asked_for_a_secret(&dir, ordinary, Arc::new(AtomicBool::new(false)), &Actions::default());
         rt.paste("eu-1");
         settle(&mut rt);
-        assert_eq!(rt.state.typed.get("ask-s|0").map(|t| t.text.as_str()), Some("eu-1"), "an answer nobody marked secret is an ordinary one");
+        assert_eq!(rt.state.typed.get("lead|ask-s|0").map(|t| t.text.as_str()), Some("eu-1"), "an answer nobody marked secret is an ordinary one");
         assert!(rt.find("reveal-ask-s|0").is_none());
     }
 }
@@ -176,8 +176,8 @@ fn a_secret_answer_outlasts_a_question_list_read_without_the_agent() {
     let open: feed::catalog::OpenRequest = serde_json::from_value(secret_ask(json!(true))).unwrap();
     send(&rt, Bg::RequestsInPart("lead".into(), Vec::new(), later(1)));
     settle(&mut rt);
-    assert!(!shown(&rt, "other-ask-s|0"));
-    assert_eq!(held(&rt).as_deref(), Some(FAKE), "the agent couldn't be read, so the question may still be open");
+    assert!(shown(&rt, "other-ask-s|0"), "the agent couldn't be read, so the question may still be open and stays");
+    assert_eq!(held(&rt).as_deref(), Some(FAKE));
     send(&rt, Bg::Requests("lead".into(), vec![open], later(2)));
     settle(&mut rt);
     open_decisions(&mut rt);
@@ -185,7 +185,7 @@ fn a_secret_answer_outlasts_a_question_list_read_without_the_agent() {
     assert_eq!(held(&rt).as_deref(), Some(FAKE), "it is back with what was typed");
     send(&rt, Bg::RequestsInPart("lead".into(), Vec::new(), later(3)));
     settle(&mut rt);
-    send(&rt, Bg::Requests("lead".into(), Vec::new(), later(2)));
+    send(&rt, Bg::Requests("lead".into(), Vec::new(), later(1)));
     settle(&mut rt);
     assert_eq!(held(&rt).as_deref(), Some(FAKE), "an older list says nothing");
     send(&rt, Bg::Requests("lead".into(), Vec::new(), later(4)));
@@ -203,23 +203,22 @@ fn a_secret_answer_follows_its_chat_to_a_new_id() {
     let mut rt = asked_for_a_secret(&dir, json!(true), answered.clone(), &Actions::default());
     rt.paste(FAKE);
     settle(&mut rt);
+    let held = |rt: &Runtime<App>| rt.state.secrets.held("lead-2|ask-s|0");
     let later = |secs| std::time::Instant::now() + std::time::Duration::from_secs(secs);
     let open: feed::catalog::OpenRequest = serde_json::from_value(secret_ask(json!(true))).unwrap();
-    let reads = rt.state.request_reads.asked();
+    let reads = rt.state.request_reads.wanted();
     rt.update(|s, _| {
-        s.rekeyed.insert("lead".into(), "lead-2".into());
-        s.requests.remove("lead");
+        crate::follow_rekeys(s, [("lead".into(), "lead-2".into())]);
     });
     send(&rt, Bg::Requests("lead-2".into(), vec![open], later(5)));
     send(&rt, Bg::Requests("lead".into(), Vec::new(), later(4)));
     settle(&mut rt);
     assert_eq!(held(&rt).as_deref(), Some(FAKE), "an older list under the old id says nothing");
-    assert_eq!(rt.state.request_reads.asked(), reads);
+    assert_eq!(rt.state.request_reads.wanted(), reads);
     answered.store(true, Ordering::SeqCst);
     send(&rt, Bg::RequestsInPart("lead-2".into(), Vec::new(), later(6)));
     settle(&mut rt);
-    assert!(rt.state.request_reads.asked() > reads, "the app asks whether it is closed");
-    assert_eq!(held(&rt).as_deref(), Some(FAKE));
+    assert_eq!(held(&rt).as_deref(), Some(FAKE), "a list that's only a part closes nothing");
     send(&rt, Bg::Requests("lead-2".into(), Vec::new(), later(7)));
     settle(&mut rt);
     assert!(!rt.state.secrets.holds_words());
@@ -250,7 +249,7 @@ fn a_secret_answer_stays_behind_when_switching_computers() {
     assert_eq!(held(&rt).as_deref(), Some(FAKE));
     switched(&mut rt);
     assert!(rt.state.typed.is_empty() && !rt.state.secrets.holds_words(), "nothing typed for a secret question goes along to another computer");
-    assert!(rt.state.composer.text.is_empty() && !crate::over::layout::encode(&rt.state).contains("fake-value"));
+    assert!(rt.state.chat().composer.text.is_empty() && !crate::over::layout::encode(&rt.state).contains("fake-value"));
 }
 
 #[test]
@@ -268,14 +267,14 @@ fn half_typed_ordinary_answers_and_notes_go_along_to_another_computer() {
         let mut rt = asked_as(&dir, ask, Arc::new(AtomicBool::new(false)), &Actions::default());
         rt.paste("half an answer");
         rt.update(|s, _| {
-            s.typed.insert("ask-s|note".into(), rune::TextEdit::new("a note"));
+            s.typed.insert("lead|ask-s|note".into(), rune::TextEdit::new("a note"));
         });
         settle(&mut rt);
-        assert!(rt.state.typed.contains_key("ask-s|0"), "{name}: typed as an ordinary answer");
+        assert!(rt.state.typed.contains_key("lead|ask-s|0"), "{name}: typed as an ordinary answer");
         switched(&mut rt);
         let typed = |key: &str| rt.state.typed.get(key).map(|t| t.text.clone());
         if carried {
-            assert_eq!((typed("desk::ask-s|0").as_deref(), typed("desk::ask-s|note").as_deref()), (Some("half an answer"), Some("a note")), "{name}: kept under the new computer's name for the request");
+            assert_eq!((typed("desk::lead|ask-s|0").as_deref(), typed("desk::lead|ask-s|note").as_deref()), (Some("half an answer"), Some("a note")), "{name}: kept under the new computer's name for the chat");
         } else {
             assert!(rt.state.typed.is_empty(), "{name}: it might have asked for a secret, so it stays behind");
         }
@@ -292,6 +291,56 @@ fn half_typed_ordinary_answers_and_notes_go_along_to_another_computer() {
 }
 
 #[test]
+fn what_was_typed_and_picked_comes_back_when_switching_computers_and_back() {
+    if !isolated("lead_ask::secret_answer::what_was_typed_and_picked_comes_back_when_switching_computers_and_back") {
+        return;
+    }
+    computers();
+    let dir = Dir::new("typed-switch-back");
+    let mut rt = asked_as(&dir, lone(json!(false)), Arc::new(AtomicBool::new(false)), &Actions::default());
+    let ask = |secret| serde_json::from_value::<feed::catalog::OpenRequest>(lone(secret)).unwrap();
+    // The other computer's own chat, which is called by its computer here and has a question with the same id.
+    send(&rt, Bg::Requests("attic::far".into(), vec![ask(json!(false))], std::time::Instant::now()));
+    rt.paste("half an answer");
+    let pin = |chat: &str| feed::basis::ViewPin { session_id: chat.into(), name: "plan".into(), version: 1 };
+    let fill = |s: &mut App| {
+        s.typed.insert("attic::far|ask-s|0".into(), rune::TextEdit::new("for the far one"));
+        s.typed.insert("lead|new|0".into(), rune::TextEdit::new("nobody knows if it's secret"));
+        s.asks.quotes.insert("lead|ask-s".into(), "a part".into());
+        s.asks.comment_views.insert("lead|ask-s".into(), pin("lead"));
+        s.asks.turn_to("lead|ask-s", 1);
+        s.picks.insert("lead|ask-s".into(), vec!["east".into()]);
+    };
+    rt.update(|s, _| fill(s));
+    settle(&mut rt);
+    let there = |s: &App, chat: &str, far: &str| {
+        let request = ask(json!(false));
+        let words = |chat: &str| crate::ui::secret::words(s, &crate::ui::answers::key(s, chat, "ask-s"), &request, 0, &request.questions.as_ref().unwrap()[0]);
+        assert_eq!((words(chat).as_deref(), words(far).as_deref()), (Some("half an answer"), Some("for the far one")));
+        assert_eq!(s.typed.len(), 2, "what may be for a secret stays behind");
+        let asked = format!("{chat}|ask-s");
+        assert_eq!((s.asks.quotes.get(&asked).map(String::as_str), s.asks.comment_views.get(&asked), s.picks.get(&asked)), (Some("a part"), Some(&pin(chat)), Some(&vec!["east".to_string()])));
+        assert_eq!(s.asks.step_of(&asked), Some(1));
+    };
+    switched(&mut rt);
+    there(&rt.state, "desk::lead", "far");
+    for listed in [false, true] {
+        // The chat is called by its computer there, and its question is called the same: see internal/hosts/ref.go.
+        if listed {
+            send(&rt, Bg::Requests("desk::lead".into(), vec![ask(json!(false))], std::time::Instant::now()));
+        }
+        settle(&mut rt);
+        rt.update(|s, _| {
+            s.pair.at = Some("attic".into());
+            crate::pairing::switch::to(s, "desk");
+        });
+        there(&rt.state, "lead", "attic::far");
+        switched(&mut rt);
+        there(&rt.state, "desk::lead", "far");
+    }
+}
+
+#[test]
 fn a_secret_question_the_daemon_never_delivered_is_open_again_with_an_empty_field() {
     if !isolated("lead_ask::secret_answer::a_secret_question_the_daemon_never_delivered_is_open_again_with_an_empty_field") {
         return;
@@ -305,7 +354,7 @@ fn a_secret_question_the_daemon_never_delivered_is_open_again_with_an_empty_fiel
     calm(&mut rt);
     scroll_questions(&mut rt, -800.0);
     press(&mut rt, "pick-submit");
-    until(&mut rt, |s| s.answering.is_none() && s.settled.get("ask-s").is_some_and(Option::is_some));
+    until(&mut rt, |s| s.answering.is_none() && s.settled.get("lead|ask-s").is_some_and(Option::is_some));
     settle(&mut rt);
     assert!(!rt.state.secrets.holds_words(), "the words are gone once the daemon takes them");
     let again: feed::catalog::OpenRequest = serde_json::from_value(secret_ask(json!(true))).unwrap();
@@ -323,6 +372,8 @@ fn a_secret_question_the_daemon_never_delivered_is_open_again_with_an_empty_fiel
     rt.update(|_, tx| tx.focus("other-ask-s|0", true));
     rt.paste("again");
     settle(&mut rt);
+    press(&mut rt, "pick-east");
+    calm(&mut rt);
     scroll_questions(&mut rt, -800.0);
     press(&mut rt, "pick-submit");
     until(&mut rt, |_| actions.lock().unwrap().len() == 2);
@@ -505,8 +556,8 @@ fn a_secret_question_never_offers_a_plain_field() {
         }
         rt.paste("fake-token");
         settle(&mut rt);
-        assert!(rt.state.typed.is_empty() && rt.state.composer.text.is_empty(), "{name}: nothing goes to an ordinary field");
-        assert_eq!(rt.state.secrets.held(&format!("ask-s|{field}")).as_deref(), Some("fake-token"), "{name}: what's typed is held as a secret");
+        assert!(rt.state.typed.is_empty() && rt.state.chat().composer.text.is_empty(), "{name}: nothing goes to an ordinary field");
+        assert_eq!(rt.state.secrets.held(&format!("lead|ask-s|{field}")).as_deref(), Some("fake-token"), "{name}: what's typed is held as a secret");
         assert!(!seen(&rt, "fake-token"), "{name}: and shown nowhere");
     }
 }
@@ -523,7 +574,7 @@ fn a_paste_with_nothing_focused_goes_to_the_open_secret_question_never_the_messa
         assert_ne!(focused(&mut rt).as_deref(), Some("composer"), "opening the question leaves nothing in the message box's way");
         rt.paste("fake-token");
         settle(&mut rt);
-        assert!(rt.state.composer.text.is_empty(), "a paste with nothing focused stays out of the message box");
+        assert!(rt.state.chat().composer.text.is_empty(), "a paste with nothing focused stays out of the message box");
         assert!(rt.state.typed.is_empty());
         assert_eq!(held(&rt).as_deref(), Some("fake-token"), "it goes into the hidden field");
         assert_eq!(focused(&mut rt).as_deref(), Some("other-ask-s|0"), "which takes the focus");
@@ -537,7 +588,7 @@ fn a_paste_with_nothing_focused_goes_to_the_open_secret_question_never_the_messa
     let mut rt = asked_unfocused(&dir, lone(json!(false)), Arc::new(AtomicBool::new(false)), &Actions::default());
     rt.paste("hello");
     settle(&mut rt);
-    assert_eq!(rt.state.composer.text, "hello", "with no secret question open, a paste still goes to the message box");
+    assert_eq!(rt.state.chat().composer.text, "hello", "with no secret question open, a paste still goes to the message box");
 }
 
 #[test]
@@ -561,7 +612,7 @@ fn a_refused_secret_answer_is_hidden_kept_for_another_try_and_never_turned_into_
     assert_eq!(actions.lock().unwrap().len(), 1, "one answer, refused");
     assert_eq!(eye(&rt).as_deref(), Some("Show answer"), "a refused answer is hidden again");
     assert_eq!(held(&rt).as_deref(), Some("fake-token"), "and kept exactly, in memory, to try again");
-    assert!(rt.state.composer.text.is_empty() && rt.state.typed.is_empty(), "never put back into the message box or an ordinary field");
+    assert!(rt.state.chat().composer.text.is_empty() && rt.state.typed.is_empty(), "never put back into the message box or an ordinary field");
     assert!(!seen(&rt, "fake-token") && !crate::over::layout::encode(&rt.state).contains("fake-token"), "and shown or saved nowhere");
     assert!(rt.state.status_line.values().chain(rt.state.answer_status.values()).all(|l| !l.contains("fake-token")));
     press(&mut rt, "answer-send");
@@ -570,8 +621,8 @@ fn a_refused_secret_answer_is_hidden_kept_for_another_try_and_never_turned_into_
 }
 
 #[test]
-fn what_was_typed_for_an_ordinary_question_is_dropped_once_it_closes() {
-    if !isolated("lead_ask::secret_answer::what_was_typed_for_an_ordinary_question_is_dropped_once_it_closes") {
+fn what_was_typed_for_an_ordinary_question_outlasts_it() {
+    if !isolated("lead_ask::secret_answer::what_was_typed_for_an_ordinary_question_outlasts_it") {
         return;
     }
     let dir = Dir::new("typed-closed");
@@ -579,12 +630,12 @@ fn what_was_typed_for_an_ordinary_question_is_dropped_once_it_closes() {
     let mut rt = asked_as(&dir, lone(json!(false)), answered.clone(), &Actions::default());
     rt.paste("eu-1");
     settle(&mut rt);
-    assert!(rt.state.typed.contains_key("ask-s|0"));
+    assert!(rt.state.typed.contains_key("lead|ask-s|0"));
     answered.store(true, Ordering::SeqCst);
     send(&rt, snapshot(2, vec![session("other", 1, json!({})), session("lead", 0, json!({}))], None));
     until(&mut rt, |s| s.requests.get("lead").is_none_or(|r| r.is_empty()));
     settle(&mut rt);
-    assert!(rt.state.typed.is_empty(), "nothing typed outlives its question");
+    assert_eq!(rt.state.typed.get("lead|ask-s|0").map(|t| t.text.as_str()), Some("eu-1"), "a person's words stay theirs");
 }
 
 #[test]
@@ -596,7 +647,7 @@ fn nothing_saved_for_after_a_quit_holds_a_secret_answer() {
     let mut rt = asked_for_a_secret(&dir, json!(true), Arc::new(AtomicBool::new(false)), &Actions::default());
     rt.paste(FAKE);
     rt.update(|s, _| {
-        let id = s.composer_for.clone().unwrap_or_default();
+        let id = s.chat().composer_for.clone().unwrap_or_default();
         let draft = crate::ui::paste::draft(s);
         s.drafts.set(&id, &draft);
     });

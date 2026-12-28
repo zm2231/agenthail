@@ -59,12 +59,12 @@ pub(crate) fn fit(bar: El, line: f32, pad_y: f32, k: &Kit) -> El {
 }
 
 pub(crate) fn docks(s: &App, key: &'static str, content: El) -> El {
-    let content = crate::shell::swipe::measured(s, content, |s, r| s.cover.set_docks(r[3]));
-    col().key(key).w_full().shrink_by(1000.0).min_h(s.cover.docks.unwrap_or(0.0).min(DOCKS_KEEP)).scroll(ScrollSpec { stick_bottom: false }).child(content)
+    let content = crate::shell::swipe::measured(s, content, |s, r| s.chat_mut().cover.set_docks(r[3]));
+    col().key(key).w_full().shrink_by(1000.0).min_h(s.chat().cover.docks.unwrap_or(0.0).min(DOCKS_KEEP)).scroll(ScrollSpec { stick_bottom: false }).child(content)
 }
 
 pub(crate) fn capped(s: &App, box_el: El, below: f32, k: &Kit) -> El {
-    match (s.cover.room(below), super::session::foot_most(k)) {
+    match (s.chat().cover.room(below), super::session::foot_most(k)) {
         (Some(room), Some(most)) => box_el.max_h(room.min(most)),
         (Some(most), None) | (None, Some(most)) => box_el.max_h(most),
         (None, None) => box_el,

@@ -186,7 +186,12 @@ pub fn view(s: &App, cx: &mut Cx<App>, key: &WorkKey, _layer: &mut Vec<El>, main
         .w_full()
         .h_full()
         .scroll(ScrollSpec { stick_bottom: false })
-        .on_layout(|s: &mut App, r: [f32; 4]| ui::keep_width(s, MEASURED, r[2]));
+        .on_layout({
+            let pane = s.chat().id;
+            move |s: &mut App, r: [f32; 4]| {
+                ui::keep_width(s, pane, MEASURED, r[2]);
+            }
+        });
     let body = crate::shell::beside::scrolls(&format!("work-{}-{}", key.ledger, key.id), body, 0.0).child(page);
 
     let pkey = w.project.clone();
@@ -373,7 +378,7 @@ fn also_held(s: &App, w: &crate::over::Work, k: &Kit) -> Option<El> {
                 .py(space::S4)
                 .radius(radius::CONTROL)
                 .hover(theme::hover())
-                .on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: open.clone() }))
+                .on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::work(open.clone())))
                 .child(text(plain(&o.text)).font(k.text(BODY)).color(theme::ink()).truncate().grow(1.0).min_w(0.0))
                 .child(text(ui::mini_shown(o).1).font(k.text(META)).color(theme::ink3())),
         );
@@ -424,7 +429,8 @@ fn verdict_row(s: &App, w: &crate::over::Work, d: Option<&feed::decisions::Decis
         note
     };
     if let Some(n) = note {
-        r = r.child(text(n).font(k.text(META)).color(if missing { theme::ink2() } else { theme::you() }).wrap().shrink().min_w(0.0));
+        let line = text(n.clone()).font(k.text(META)).color(if missing { theme::ink2() } else { theme::you() }).wrap().shrink().min_w(0.0);
+        r = r.child(crate::ui::answers::saying_in_row(s, &[&d.id()], &n, line));
     }
     r
 }
@@ -507,8 +513,9 @@ pub fn start(s: &mut App, key: &WorkKey, m: Move) {
     let held = sends.held_key(key, m).map(str::to_string);
     let mut text = TextEdit::new(sends.kept_words(key, m).unwrap_or_default().to_string()).with_return_inserts_newline(agenthail_ui::form::touch());
     text.focused = true;
-    s.composer.focused = false;
-    s.ov.work.words = Some(Words { item: key.clone(), title: plain(&w.text), m, text, held });
+    let title = plain(&w.text);
+    s.chat_mut().composer.focused = false;
+    s.ov.work.words = Some(Words { item: key.clone(), title, m, text, held });
 }
 
 fn changed_while_held(s: &App, n: &Words) -> bool {

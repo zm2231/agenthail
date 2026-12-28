@@ -346,48 +346,11 @@ impl Client {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Command {
-    NewSession,
-    Stop,
-    Rename,
-    Window,
-    Inspector,
-    Refresh,
-    Restart,
-    Activity,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct CommandRow {
-    pub command: Command,
-    pub title: String,
-    pub shortcut: &'static str,
-}
-
-pub struct Selected<'a> {
-    pub title: &'a str,
-    pub can_stop: bool,
-}
-
-pub fn commands(query: &str, selected: Option<Selected>, panel: Option<bool>) -> Vec<CommandRow> {
+/// The rows whose names hold `query`, those it names outright first.
+pub fn named<T>(query: &str, mut rows: Vec<(String, T)>) -> Vec<(String, T)> {
     let q = one_line(query).to_lowercase();
-    let mut rows = vec![CommandRow { command: Command::NewSession, title: "New chat".into(), shortcut: "⌘N" }];
-    if let Some(x) = selected {
-        if x.can_stop {
-            rows.push(CommandRow { command: Command::Stop, title: format!("Stop {}", one_line(x.title)), shortcut: "⌘." });
-        }
-        rows.push(CommandRow { command: Command::Rename, title: format!("Rename {}", one_line(x.title)), shortcut: "" });
-        rows.push(CommandRow { command: Command::Window, title: format!("Open {} in new window", one_line(x.title)), shortcut: "" });
-    }
-    if let Some(open) = panel {
-        rows.push(CommandRow { command: Command::Inspector, title: if open { "Hide inspector" } else { "Show inspector" }.into(), shortcut: "⌥⌘I" });
-    }
-    rows.push(CommandRow { command: Command::Refresh, title: "Refresh".into(), shortcut: "⌘R" });
-    rows.push(CommandRow { command: Command::Restart, title: "Restart Agenthail".into(), shortcut: "" });
-    rows.push(CommandRow { command: Command::Activity, title: "Activity history".into(), shortcut: "" });
-    rows.retain(|r| q.is_empty() || r.title.to_lowercase().contains(&q));
-    rows.sort_by_key(|r| !names(&r.title, &q));
+    rows.retain(|(title, _)| q.is_empty() || title.to_lowercase().contains(&q));
+    rows.sort_by_key(|(title, _)| !names(title, &q));
     rows
 }
 
@@ -397,8 +360,9 @@ fn names(title: &str, q: &str) -> bool {
     !q.is_empty() && (title == q || title.strip_prefix(&q).is_some_and(|rest| rest.starts_with(' ')))
 }
 
-pub fn commands_lead(query: &str, rows: &[CommandRow]) -> bool {
-    rows.first().is_some_and(|r| names(&r.title, query))
+/// Whether `query` names the first row outright.
+pub fn named_first<T>(query: &str, rows: &[(String, T)]) -> bool {
+    rows.first().is_some_and(|(title, _)| names(title, query))
 }
 
 #[cfg(test)]
@@ -576,49 +540,20 @@ mod tests {
     }
 
     #[test]
-    fn commands_follow_the_selected_session_and_the_query() {
-        let all: Vec<Command> = commands("", None, None).into_iter().map(|r| r.command).collect();
-        assert_eq!(all, [Command::NewSession, Command::Refresh, Command::Restart, Command::Activity]);
-        let idle = commands("", Some(Selected { title: "@fixer", can_stop: false }), Some(false));
-        assert_eq!(idle.iter().map(|r| r.command).collect::<Vec<_>>(), [Command::NewSession, Command::Rename, Command::Window, Command::Inspector, Command::Refresh, Command::Restart, Command::Activity]);
-        assert_eq!(idle[1].title, "Rename @fixer");
-        assert_eq!(idle[2].title, "Open @fixer in new window");
-        assert_eq!((idle[3].title.as_str(), idle[3].shortcut), ("Show inspector", "⌥⌘I"));
-        assert_eq!(commands("inspector", Some(Selected { title: "@fixer", can_stop: false }), Some(true))[0].title, "Hide inspector");
-        let working = commands("stop", Some(Selected { title: "@fixer", can_stop: true }), Some(false));
-        assert_eq!(working.len(), 1);
-        assert_eq!(working[0].title, "Stop @fixer");
-        assert_eq!(commands("FIXER", Some(Selected { title: "@fixer", can_stop: true }), Some(false)).len(), 3);
-        assert!(commands("zzz", None, None).is_empty());
-        let lead: Vec<Command> = commands("", None, Some(true)).into_iter().map(|r| r.command).collect();
-        assert_eq!(lead, [Command::NewSession, Command::Inspector, Command::Refresh, Command::Restart, Command::Activity]);
-    }
-
-    #[test]
     fn a_query_that_names_a_command_puts_it_first() {
+        let find = |q: &str| {
+            let all = ["New chat", "Rename @refresher", "Refresh", "Restart Agenthail", "Activity history"];
+            let rows = named(q, all.map(|t| (t.to_string(), ())).to_vec());
+            (rows.iter().map(|(t, _)| t.clone()).collect::<Vec<_>>(), named_first(q, &rows))
+        };
         for q in ["Activity history", "activity history", "  ACTIVITY   history ", "activity"] {
-            let rows = commands(q, None, None);
-            assert_eq!(rows[0].command, Command::Activity, "{q}");
-            assert!(commands_lead(q, &rows), "{q}");
+            assert_eq!(find(q), (vec!["Activity history".into()], true), "{q}");
         }
-        let rows = commands("re", Some(Selected { title: "@fixer", can_stop: false }), Some(false));
-        assert_eq!(rows.iter().map(|r| r.command).collect::<Vec<_>>(), [Command::Rename, Command::Refresh, Command::Restart]);
-        assert!(!commands_lead("re", &rows));
-        let rows = commands("restart", None, None);
-        assert_eq!(rows.iter().map(|r| r.command).collect::<Vec<_>>(), [Command::Restart]);
-        assert_eq!(rows[0].title, "Restart Agenthail");
-        assert!(commands_lead("restart", &rows));
-        let rows = commands("refresh", Some(Selected { title: "@refresher", can_stop: false }), Some(false));
-        assert_eq!(rows.iter().map(|r| r.command).collect::<Vec<_>>(), [Command::Refresh, Command::Rename, Command::Window]);
-        assert!(commands_lead("refresh", &rows));
-        let rows = commands("history", None, None);
-        assert_eq!(rows[0].command, Command::Activity);
-        assert!(!commands_lead("history", &rows));
-        assert!(!commands_lead("", &commands("", None, None)));
-        assert!(!commands_lead("zzz", &[]));
-        let named = commands("rename fix the importer", Some(Selected { title: "Fix the\n  importer", can_stop: true }), Some(false));
-        assert_eq!(named.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Rename Fix the importer"]);
-        assert!(commands_lead("Rename Fix the importer", &named));
+        assert_eq!(find("re"), (vec!["Rename @refresher".into(), "Refresh".into(), "Restart Agenthail".into()], false));
+        assert_eq!(find("refresh"), (vec!["Refresh".into(), "Rename @refresher".into()], true));
+        assert!(!find("history").1);
+        assert_eq!((find("").0.len(), find("").1), (5, false));
+        assert_eq!(find("zzz"), (Vec::new(), false));
     }
 
     #[test]

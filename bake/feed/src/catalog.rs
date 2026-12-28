@@ -661,13 +661,6 @@ impl RespondError {
         self.status == 409 && self.code == OUTCOME_UNKNOWN
     }
 
-    /// Whether this is what became of the request's key, which every later try under it is told too. One that never got
-    /// there, or was turned away before its key was looked at, says nothing of an earlier try.
-    pub fn settles_key(&self) -> bool {
-        let unread = matches!(self.status, 0 | 401 | 503) || matches!(self.code.as_str(), "host_unproven" | "action_reservation_failed" | "action_receipt_invalid");
-        self.answered && !unread && (!self.maybe_delivered || self.outcome_unknown())
-    }
-
     fn from_transport(error: &ureq::Transport) -> Self {
         RespondError { message: transport_words(error).into(), code: String::new(), maybe_delivered: !unsent(error), reply: Value::Null, answered: false, status: 0 }
     }
@@ -896,13 +889,15 @@ pub struct Client {
     pub(crate) agent: ureq::Agent,
     picks: Option<std::collections::HashMap<String, crate::holders::Pin>>,
     until: Option<Instant>,
+    /// Where the core beside this app says it is.
+    pub(crate) door: Option<std::path::PathBuf>,
 }
 
 // A copy keeps the terminal picks of its moment, so work handed to a thread goes where the person pointed.
 impl Clone for Client {
     fn clone(&self) -> Self {
         let picks = self.picks.clone().unwrap_or_else(|| crate::holders::pins().all());
-        Client { base: self.base.clone(), token: self.token.clone(), agent: self.agent.clone(), picks: Some(picks), until: self.until }
+        Client { base: self.base.clone(), token: self.token.clone(), agent: self.agent.clone(), picks: Some(picks), until: self.until, door: self.door.clone() }
     }
 }
 
@@ -915,7 +910,19 @@ pub const STREAM_GAP: &str = "the chat stream no longer holds that position";
 impl Client {
     pub fn new(base: &str, token: &str) -> Self {
         let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).timeout(Duration::from_secs(30)).build();
-        Self { base: base.trim_end_matches('/').into(), token: token.into(), agent, picks: None, until: None }
+        Self { base: base.trim_end_matches('/').into(), token: token.into(), agent, picks: None, until: None, door: None }
+    }
+
+    /// Whether the person picked one of several terminals for this chat.
+    pub(crate) fn picked(&self, session: &str) -> bool {
+        match &self.picks {
+            Some(picks) => picks.contains_key(session),
+            None => crate::holders::pins().all().contains_key(session),
+        }
+    }
+
+    pub fn by_way_of(self, door: Option<std::path::PathBuf>) -> Self {
+        Self { door, ..self }
     }
 
     pub fn base(&self) -> &str {
@@ -928,7 +935,7 @@ impl Client {
 
     pub fn timed(&self, timeout: Duration) -> Client {
         let agent = ureq::AgentBuilder::new().timeout_connect(timeout.min(Duration::from_secs(5))).timeout(timeout).build();
-        Client { base: self.base.clone(), token: self.token.clone(), agent, picks: self.picks.clone(), until: None }
+        Client { base: self.base.clone(), token: self.token.clone(), agent, picks: self.picks.clone(), until: None, door: self.door.clone() }
     }
 
     pub fn until(&self, end: Instant) -> Client {
@@ -1122,6 +1129,12 @@ impl Client {
         }
     }
 
+    /// Whether the service takes both for the same one asking, about this chat: the same computer, token and terminal.
+    pub fn asks_as(&self, other: &Client, session: &str) -> bool {
+        let pin = |client: &Client| client.picks.as_ref().map_or_else(|| crate::holders::pins().get(session), |picks| picks.get(session).copied());
+        self.base == other.base && self.token == other.token && pin(self) == pin(other)
+    }
+
     pub fn action(&self, name: &str, payload: Value) -> std::result::Result<Value, RespondError> {
         self.action_keyed(name, payload, &request_key())
     }
@@ -1250,9 +1263,6 @@ mod respond_error_tests {
         let e = RespondError::from_status("send", 409, r#"{"error":{"code":"action_outcome_unknown","message":"This request was interrupted before its outcome was recorded, so it may have happened."},"sessionId":"s1"}"#);
         assert!(e.maybe_delivered && e.answered && e.outcome_unknown());
         assert_eq!(e.message, "This request was interrupted before its outcome was recorded, so it may have happened.");
-        let settles = |status, code: &str| RespondError::from_status("send", status, &format!(r#"{{"error":{{"code":"{code}","message":"x"}}}}"#)).settles_key();
-        assert!(e.settles_key() && settles(400, "invalid_request") && settles(500, "registry_error"), "the key gets the same reply from now on");
-        assert!(!settles(504, "timeout") && !settles(503, "unavailable") && !settles(401, "unauthorized") && !settles(403, "host_unproven") && !settles(500, "action_reservation_failed"), "an earlier try may have got there");
         let conflict = RespondError::from_status("send", 409, r#"{"error":{"code":"read_state_conflict","message":"moved on"}}"#);
         assert!(!conflict.maybe_delivered && !conflict.outcome_unknown());
         assert!(!RespondError::from_status("send", 502, r#"{"error":{"code":"action_outcome_unknown","message":"x"}}"#).outcome_unknown());

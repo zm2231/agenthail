@@ -50,7 +50,7 @@ fn held(s: &App, p: &Project, lead: &str, k: &Kit) -> Option<El> {
                 .py(space::S4)
                 .radius(radius::CONTROL)
                 .hover(theme::hover())
-                .on_press(move |s: &mut App| go(s, Route::Work { key: key.clone() }))
+                .on_press(move |s: &mut App| go(s, Route::work(key.clone())))
                 .child(parts::words(crate::over::plain(&w.text), META, theme::ink(), k).truncate().grow(1.0).min_w(0.0))
                 .child(parts::words(crate::over::ui::mini_shown(w).1, CAPTION, theme::ink3(), k)),
         );
@@ -128,8 +128,7 @@ pub fn agents(s: &App, p: &Project, k: &Kit) -> Option<El> {
     if list.len() > AGENTS_CAP {
         let key = p.key.clone();
         c = c.child(parts::text_button(&format!("All chats ({all}) →"), "agents-all".into(), k).on_press(move |s: &mut App| {
-            s.ov.sessions_project = Some(key.clone());
-            go(s, crate::over::sessions::route());
+            crate::over::sessions::open(s, |list| list.project = Some(key.clone()));
         }));
     }
     Some(c)

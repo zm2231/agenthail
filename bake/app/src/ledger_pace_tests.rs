@@ -122,7 +122,7 @@ fn the_overview_worker_hears_which_projects_are_on_screen_as_pages_change() {
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::project("p1")));
     rt.frame(DT);
     assert_eq!(shown(&asked), Some(OnScreen::of(&["p1"])), "a project page");
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: feed::derive::WorkKey { ledger: "k8".into(), id: "W1".into() } }));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::work(feed::derive::WorkKey { ledger: "k8".into(), id: "W1".into() })));
     rt.frame(DT);
     assert_eq!(shown(&asked), Some(OnScreen::of(&["k8"])), "a work item's ledger");
     rt.frame(DT);

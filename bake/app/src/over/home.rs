@@ -98,11 +98,11 @@ fn clause(label: String, color: rune::Color, key: &str, on: impl Fn(&mut App, &m
     row().key(key.to_string()).items_center().radius(radius::PILL).hover(theme::hover()).on_press(on).child(parts::words(label, META, color, k))
 }
 
-fn listed(s: &App) -> bool {
+pub fn listed(s: &App) -> bool {
     !s.ov.d.projects.is_empty() || s.ov.live.reads() > 0 || s.ov.live.kept() || s.fixtures.is_some()
 }
 
-fn working(s: &App) -> usize {
+pub fn working(s: &App) -> usize {
     s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None))
 }
 
@@ -118,8 +118,7 @@ fn sentence(s: &App, mine: Option<usize>, projects: usize, k: &Kit) -> El {
         theme::ink2(),
         "home-count-working",
         |s: &mut App, _: &mut Tx| {
-            s.ov.list.status = Some("working".into());
-            crate::over::nav::go(s, crate::over::sessions::route());
+            crate::over::sessions::open(s, |list| list.status = Some("working".into()));
         },
         k,
     );
@@ -141,7 +140,7 @@ fn sentence(s: &App, mine: Option<usize>, projects: usize, k: &Kit) -> El {
 }
 
 fn header(s: &App, mine: Option<usize>, projects: usize, k: &Kit) -> El {
-    col().key("home-header").w_full().gap(space::S4).child(parts::words("Home", PAGE, theme::ink(), k)).child(sentence(s, mine, projects, k)).on_layout_tx(height(HEADER_H.into()))
+    col().key("home-header").w_full().gap(space::S4).child(parts::words("Home", PAGE, theme::ink(), k)).child(sentence(s, mine, projects, k)).on_layout_tx(height(s, HEADER_H.into()))
 }
 
 fn more_button(key: &str, label: String, fold: &'static str, k: &Kit) -> El {
@@ -166,51 +165,32 @@ fn fitting(s: &App, moves: &[Move]) -> usize {
     cap
 }
 
-fn kept(s: &mut App, key: &str, v: f32) -> bool {
-    let changed = ui::fit_width(s, key).is_none_or(|w| (w - v).abs() > 0.5);
-    if changed {
-        s.ov.widths.insert(key.to_string(), v);
-    }
-    changed
-}
-
-fn height(key: String) -> impl Fn(&mut App, [f32; 4], &mut Tx) + 'static {
+fn height(s: &App, key: String) -> impl Fn(&mut App, [f32; 4], &mut Tx) + 'static {
+    let pane = s.chat().id;
     move |s: &mut App, r: [f32; 4], tx: &mut Tx| {
-        if !kept(s, &key, r[3]) {
+        if !ui::keep_width(s, pane, &key, r[3]) {
             tx.live_only();
         }
     }
 }
 
-fn measured_card(card: El, id: String) -> El {
-    col().key(format!("home-move-{id}")).w_full().child(card).on_layout_tx(height(format!("{CARD_H}{id}")))
+fn measured_card(s: &App, card: El, id: String) -> El {
+    col().key(format!("home-move-{id}")).w_full().child(card).on_layout_tx(height(s, format!("{CARD_H}{id}")))
 }
 
 fn looking(s: &App, moves: &[Move]) -> bool {
     s.ov.own() == Own::Looking && moves.is_empty() && s.hosts.client().is_some()
 }
 
-fn said_beside(s: &App) -> Vec<String> {
-    let unread = s.ov.own() == Own::Failed;
-    let here = agenthail_ui::form::touch().then(crate::pairing::here);
-    s.ov.inbox.inbox.iter().flat_map(|found| found.notes_beside(unread, here.as_deref())).collect()
-}
-
 fn notes(s: &App, k: &Kit) -> Vec<El> {
     said_beside(s).into_iter().enumerate().map(|(i, note)| parts::words(note, META, theme::ink2(), k).wrap().key(format!("home-note-{i}"))).collect()
-}
-
-/// That this computer's couldn't be read, if so.
-fn trouble(s: &App) -> Option<String> {
-    let again = if s.ov.inbox.reading() || s.link.opening() { " Trying again." } else { "" };
-    (s.ov.own() == Own::Failed).then(|| format!("Couldn't read what needs you on {}.{again}", crate::pairing::here()))
 }
 
 fn problem(s: &App, k: &Kit) -> Option<El> {
     trouble(s).map(|said| crate::over::decisions_page::problem(said, k))
 }
 
-fn nothing(s: &App) -> &'static str {
+pub fn nothing(s: &App) -> &'static str {
     let partial = s.ov.inbox.inbox.as_ref().is_some_and(|found| !found.notes.is_empty() || found.pending);
     if partial || agenthail_ui::form::touch() && !crate::pairing::covered(s) { "Nothing needs you on the computers that answered." } else { "Nothing needs you." }
 }
@@ -231,26 +211,22 @@ fn your_move(s: &App, moves: &[Move], k: &Kit, main_kit: &Kit) -> El {
         return c.child(parts::words(said, BODY, theme::ink2(), k).key("home-nothing")).children(notes);
     }
     let heading = row().w_full().gap(space::S8).items_center().child(parts::words("Your move", TITLE, theme::ink(), k)).children(crate::over::needs_count(s).map(|n| parts::words(n.to_string(), META, theme::you(), k).key("home-move-count")));
-    c = c.child(col().key("home-move-head").w_full().gap(space::S12).child(heading).children(problem).children(notes).on_layout_tx(height(MOVE_HEAD_H.into())));
+    c = c.child(col().key("home-move-head").w_full().gap(space::S12).child(heading).children(problem).children(notes).on_layout_tx(height(s, MOVE_HEAD_H.into())));
     let open = s.ov.open_lanes.contains(MORE_MOVES);
     let fit = fitting(s, moves);
     let shown = if open { moves.len() } else { fit };
     let cards = moves[..shown].iter().map(|m| {
-        let card = match m {
-            Move::Decision(d) => decision_card::card(s, d, Some(crate::ui::waiting::QUESTIONS_MAX), k, main_kit),
-            Move::Need(n) => overview::need_card(n, k),
-        };
-        measured_card(card, m.id())
+        measured_card(s, card(s, m, k, main_kit), m.id())
     });
     c = c.child(col().key("home-cards").w_full().gap(space::S12).children(cards));
     if moves.len() > fit {
         let label = if open { "Show fewer".to_string() } else { format!("Show {} more", moves.len() - fit) };
-        c = c.child(more_button("home-more-moves", label, MORE_MOVES, k).on_layout_tx(height(MORE_H.into())));
+        c = c.child(more_button("home-more-moves", label, MORE_MOVES, k).on_layout_tx(height(s, MORE_H.into())));
     }
     c
 }
 
-fn digest_line(s: &App, p: &Project) -> Vec<(String, Target)> {
+pub fn digest_line(s: &App, p: &Project) -> Vec<(String, Target)> {
     let lines = s.ov.d.digest(p, s.ov.d.window(s.ov.looked.get(&p.key).map(String::as_str)));
     let rows = digest_rows(&lines, false);
     rows.shown.iter().take(DIGEST_ITEMS).map(|l| (format!("{} \u{201c}{}\u{201d}", catchup::verb(l), ui::short_title(&l.text, 60)), l.target.clone())).collect()
@@ -347,7 +323,7 @@ fn no_projects(k: &Kit) -> El {
 }
 
 fn projects(s: &App, active: &[&Project], quiet: &[&Project], k: &Kit) -> El {
-    let mut c = col().key(PROJECTS).w_full().gap(space::S4).child(parts::heading("Projects", None, k).pb(space::S8).on_layout_tx(height(PROJECTS_HEAD_H.into())));
+    let mut c = col().key(PROJECTS).w_full().gap(space::S4).child(parts::heading("Projects", None, k).pb(space::S8).on_layout_tx(height(s, PROJECTS_HEAD_H.into())));
     if !listed(s) {
         return c.child(parts::skeleton_rows("home-projects", 4, k));
     }
@@ -403,9 +379,10 @@ fn talk(room: Room, k: &Kit) -> El {
 }
 
 fn title(s: &App, k: &Kit) -> El {
-    let leading = crate::over::nav::lead(s, k, el()).key("home-leading").on_layout(|s: &mut App, r: [f32; 4]| {
-        ui::keep_width(s, LEADING_START, r[0]);
-        ui::keep_width(s, LEADING_WIDTH, r[2]);
+    let pane = s.chat().id;
+    let leading = crate::over::nav::lead(s, k, el()).key("home-leading").on_layout(move |s: &mut App, r: [f32; 4]| {
+        ui::keep_width(s, pane, LEADING_START, r[0]);
+        ui::keep_width(s, pane, LEADING_WIDTH, r[2]);
     });
     match crate::ui::tabs::strip_part(s, k) {
         None => leading,
@@ -415,11 +392,11 @@ fn title(s: &App, k: &Kit) -> El {
 
 fn actions(s: &App, k: &Kit) -> El {
     let room = room(s, k);
-    let measure = trailing_key(room, k);
+    let (pane, measure) = (s.chat().id, trailing_key(room, k));
     let new = if room == Room::Labels { ui::new_session_button(None, k) } else { ui::new_session_icon(None, k) };
     row().key("home-trailing").gap(10.0).items_center().child(talk(room, k)).child(new).on_layout(move |s: &mut App, b: [f32; 4]| {
-        ui::keep_width(s, &measure, b[2]);
-        ui::keep_width(s, TRAILING_END, b[0] + b[2]);
+        ui::keep_width(s, pane, &measure, b[2]);
+        ui::keep_width(s, pane, TRAILING_END, b[0] + b[2]);
     })
 }
 
@@ -427,6 +404,7 @@ fn body(s: &App, k: &Kit, main_kit: &Kit) -> El {
     let moves = moves(s);
     let mine = crate::over::needs_count(s);
     let (active, quiet) = active(s);
+    let pane = s.chat().id;
     let body = col()
         .key("home-body")
         .w_full()
@@ -435,18 +413,54 @@ fn body(s: &App, k: &Kit, main_kit: &Kit) -> El {
         .px(space::S32)
         .pt(space::S24)
         .pb(space::S48)
-        .on_layout_tx(|s: &mut App, r: [f32; 4], tx: &mut Tx| {
-            let known = ui::fit_width(s, BODY_W).is_some();
-            if !kept(s, BODY_W, r[2]) {
+        .on_layout_tx(move |s: &mut App, r: [f32; 4], tx: &mut Tx| {
+            let known = s.chats.get(pane).is_some_and(|p| p.sizes.contains_key(BODY_W));
+            if !ui::keep_width(s, pane, BODY_W, r[2]) {
                 tx.live_only();
-            } else if known {
-                s.ov.widths.retain(|key, _| !key.starts_with(CARD_H));
+            } else if let Some(p) = s.chats.get_mut(pane).filter(|_| known) {
+                p.sizes.retain(|key, _| !key.starts_with(CARD_H));
             }
         })
         .child(header(s, mine, active.len(), k))
         .child(your_move(s, &moves, k, main_kit))
         .child(projects(s, &active, &quiet, k));
-    col().key("home-page").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).chain_on_layout_tx(height(VIEW_H.into())).child(body)
+    col().key("home-page").w_full().h_full().items_center().scroll(ScrollSpec { stick_bottom: false }).chain_on_layout_tx(height(s, VIEW_H.into())).child(body)
+}
+
+pub fn toolbar(s: &App, k: &Kit) -> (El, El) {
+    (title(s, k), actions(s, k))
+}
+
+/// What other computers said about what needs the person there.
+pub fn said_beside(s: &App) -> Vec<String> {
+    let here = agenthail_ui::form::touch().then(crate::pairing::here);
+    s.ov.inbox.inbox.iter().flat_map(|found| found.notes_beside(s.ov.own() == Own::Failed, here.as_deref())).collect()
+}
+
+/// That this computer's couldn't be read, if so.
+pub fn trouble(s: &App) -> Option<String> {
+    let again = if s.ov.inbox.reading() || s.link.opening() { " Trying again." } else { "" };
+    (s.ov.own() == Own::Failed).then(|| format!("Couldn't read what needs you on {}.{again}", crate::pairing::here()))
+}
+
+/// A move as a plugin reads it.
+pub fn about(s: &App, m: &Move) -> serde_json::Value {
+    match m {
+        Move::Decision(d) => serde_json::json!({ "id": m.id(), "title": decision_card::title_of(s, d), "who": decision_card::who(&s.ov.d, d), "project": decision_card::project_name(&s.ov.d, d), "since": d.since, "ago": s.ov.d.ago(&d.since) }),
+        Move::Need(n) => serde_json::json!({ "id": m.id(), "title": crate::over::preview(&n.title), "who": n.who, "project": n.project, "since": n.at, "ago": s.ov.d.ago(&n.at) }),
+    }
+}
+
+/// The card for the move with this id.
+pub fn card_of(s: &App, id: &str, k: &Kit, main_kit: &Kit) -> Option<El> {
+    moves(s).iter().find(|m| m.id() == id).map(|m| card(s, m, k, main_kit))
+}
+
+fn card(s: &App, m: &Move, k: &Kit, main_kit: &Kit) -> El {
+    match m {
+        Move::Decision(d) => decision_card::card(s, d, Some(crate::ui::waiting::QUESTIONS_MAX), k, main_kit),
+        Move::Need(n) => overview::need_card(n, k),
+    }
 }
 
 pub fn page(s: &App, cx: &mut Cx<App>, main_kit: &Kit) -> El {

@@ -28,6 +28,7 @@ pub fn run() {
     if !rune::single_instance(link::INSTANCE) || !instance::only_copy(link::LOCK, quiet) {
         return;
     }
+    super::core::keep();
     notify::listen();
     #[cfg(target_os = "macos")]
     crate::wheel::install();

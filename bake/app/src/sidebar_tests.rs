@@ -126,9 +126,9 @@ fn projects_start_closed_and_the_chevron_opens_one_without_leaving_the_page() {
     }
     let dir = Dir::new("sidebar-chevron");
     let mut rt = crowded(&dir);
-    assert!(rt.state.route() == Some(&Route::Home) && !shown(&rt, "asks") && !shown(&rt, "busy-1"), "a project starts closed even with chats working and waiting on you");
+    assert!(rt.state.route() == Some(&Route::home()) && !shown(&rt, "asks") && !shown(&rt, "busy-1"), "a project starts closed even with chats working and waiting on you");
     press(&mut rt, "chevron");
-    assert_eq!(rt.state.route(), Some(&Route::Home), "the chevron never navigates");
+    assert_eq!(rt.state.route(), Some(&Route::home()), "the chevron never navigates");
     assert!(shown(&rt, "asks") && shown(&rt, "busy-1"), "it opens the group");
     assert!(crate::over::layout::encode(&rt.state).contains(r#""sidebarGroups":{"p1":true}"#), "and a group you opened stays open next time");
     press(&mut rt, "chevron");
@@ -148,7 +148,7 @@ fn the_plus_on_a_project_starts_a_chat_in_that_project() {
     let dir = Dir::new("sidebar-new-chat");
     let mut rt = crowded(&dir);
     press(&mut rt, "new-chat");
-    assert!(matches!(rt.state.route(), Some(Route::NewSession { .. })), "+ opens a new chat");
+    assert!(rt.state.route().is_some_and(|r| r.is(agenthail_ui::nav::NEW)), "+ opens a new chat");
     assert_eq!(crate::ui::new_session::folder_for_test(&rt.state), Some("/w/alpha"), "in the project's folder");
 }
 
@@ -173,9 +173,9 @@ fn each_sidebar_row_opens_its_page_and_a_middle_click_opens_it_in_a_new_tab() {
     assert!(shown(&rt, "asks"), "and opens the group you are now in");
     press(&mut rt, &crate::shell::rows::chat_key("asks"));
     assert_eq!(rt.state.route(), Some(&Route::session("asks")), "a chat row opens the chat");
-    let tabs = rt.state.nav.ids().len();
+    let tabs = rt.state.chat().nav.ids().len();
     middle_press(&mut rt, &crate::shell::rows::chat_key("lead"));
-    assert_eq!(rt.state.nav.ids().len(), tabs + 1, "a middle click opens a new tab");
+    assert_eq!(rt.state.chat().nav.ids().len(), tabs + 1, "a middle click opens a new tab");
     assert_eq!(rt.state.route(), Some(&Route::session("lead")), "and shows the chat in it");
     rt.update(|s, _| {
         crate::over::nav::back(s);

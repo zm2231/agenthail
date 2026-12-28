@@ -2,6 +2,7 @@ pub mod go;
 pub mod pills;
 pub mod rows;
 pub mod sidebar;
+pub mod splits;
 pub mod status;
 pub mod beside;
 pub mod keep;

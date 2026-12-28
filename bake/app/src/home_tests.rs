@@ -112,12 +112,24 @@ fn opened_with(dir: &Dir, size: (f32, f32), dark: bool, ov: Overview, decisions:
     };
     let mut rt = rune::App::new(spec).init(move || app).headless_runtime(size, Env { system_dark: dark, scale: 1.0 });
     rt.frame(DT);
-    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::home()));
     rt.settle_all();
     for _ in 0..4 {
         rt.frame(DT);
     }
     rt
+}
+
+fn draw_as_a_plugin(rt: &mut Runtime<App>) {
+    rt.update(|s, _| crate::plugins::start(s, concat!(env!("CARGO_MANIFEST_DIR"), "/../plugins").into()));
+    let start = std::time::Instant::now();
+    while crate::plugins::get(&rt.state, "home").is_none() {
+        assert!(start.elapsed().as_secs() < 8, "the plugin loads");
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        rt.frame(DT);
+    }
+    rt.frame(DT);
+    assert!(rt.presented("plugin-page-home").is_some(), "the plugin draws Home");
 }
 
 fn press(rt: &mut Runtime<App>, key: &str) {
@@ -173,7 +185,7 @@ fn a_middle_click_on_a_project_row_opens_its_overview_in_a_new_tab() {
     }
     let dir = Dir::new("home-project-tab");
     let mut rt = opened(&dir, TALL, true, busy());
-    let tabs = rt.state.nav.ids().len();
+    let tabs = rt.state.chat().nav.ids().len();
     let (x, y) = rt.find("home-project-p3").expect("p3 is listed");
     rt.pointer_move(x, y);
     rt.frame(DT);
@@ -181,7 +193,7 @@ fn a_middle_click_on_a_project_row_opens_its_overview_in_a_new_tab() {
     rt.button_up(x, y, rune::PointerButton::Middle);
     rt.settle_all();
     rt.frame(DT);
-    assert_eq!(rt.state.nav.ids().len(), tabs + 1, "a middle click opens a new tab");
+    assert_eq!(rt.state.chat().nav.ids().len(), tabs + 1, "a middle click opens a new tab");
     assert_eq!(rt.state.route(), Some(&agenthail_ui::nav::Route::project("p3")), "showing the project's Overview");
 }
 
@@ -271,8 +283,8 @@ fn the_working_count_opens_the_working_chats() {
     let mut rt = opened(&dir, SIZE, true, busy());
     assert!(says(&rt, "4 working"));
     press(&mut rt, "home-count-working");
-    assert!(matches!(rt.state.route(), Some(agenthail_ui::nav::Route::Sessions { .. })), "the count opens the chat list");
-    assert_eq!(rt.state.ov.list.status.as_deref(), Some("working"), "filtered to the working ones");
+    assert!(rt.state.route().is_some_and(|r| r.is(agenthail_ui::nav::CHATS)), "the count opens the chat list");
+    assert_eq!(crate::over::listing::state(&rt.state).status.as_deref(), Some("working"), "filtered to the working ones");
 }
 
 #[test]
@@ -311,7 +323,7 @@ fn a_digest_line_on_a_project_row_opens_what_it_names() {
         .and_then(|e| e.key)
         .unwrap_or_else(|| panic!("p1's digest names what shipped as a link: {:?}", texts(&rt)));
     press(&mut rt, &link);
-    assert!(matches!(rt.state.route(), Some(agenthail_ui::nav::Route::Work { key }) if key.id == "W1"), "the line opens the item it names, not the project: {:?}", rt.state.route());
+    assert!(rt.state.route().and_then(|at| at.work_key()).is_some_and(|key| key.id == "W1"), "the line opens the item it names, not the project: {:?}", rt.state.route());
 }
 
 #[test]
@@ -345,7 +357,7 @@ fn a_chat_stopped_by_an_api_error_shows_a_plain_reason_with_the_full_text_on_hov
         let mut sessions = crew();
         sessions.push(stopped.clone());
         let mut rt = opened(&dir, SIZE, true, Scene { sessions, decisions: Some(decisions), ..busy() });
-        rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::Home));
+        rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::home()));
         rt.settle_all();
         rt.frame(DT);
         let shown = rt.elements().into_iter().filter(|e| !e.exiting).collect::<Vec<_>>();
@@ -357,6 +369,55 @@ fn a_chat_stopped_by_an_api_error_shows_a_plain_reason_with_the_full_text_on_hov
         rt.frame(DT);
         let second: Vec<String> = rt.elements().into_iter().filter(|e| !e.exiting && e.path.contains("s-x")).filter_map(|e| e.text).collect();
         assert!(second.iter().any(|t| t == short) && !second.iter().any(|t| t.starts_with("Claude API error")), "the sidebar row's second line says it plainly (from the daemon's list: {from_daemon}): {second:?}");
+    }
+}
+
+/// What the page says and where, right of the sidebar.
+fn laid(rt: &Runtime<App>) -> Vec<(String, [i32; 4])> {
+    let mut laid: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && !e.path.contains("sidebar")).filter_map(|e| Some((e.text?, e.rect.map(|v| (v * 2.0).round() as i32)))).collect();
+    laid.sort_by_key(|(text, at)| (at[1], at[0], text.clone()));
+    laid
+}
+
+fn press_words(rt: &mut Runtime<App>, words: &str) {
+    let [x, y, w, h] = rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref() == Some(words)).unwrap_or_else(|| panic!("{words:?} is on screen: {:?}", texts(rt))).rect;
+    rt.pointer_move(x + w / 2.0, y + h / 2.0);
+    rt.pointer_down(x + w / 2.0, y + h / 2.0);
+    rt.pointer_up(x + w / 2.0, y + h / 2.0);
+    rt.settle_all();
+    for _ in 0..4 {
+        rt.frame(DT);
+    }
+}
+
+#[test]
+fn a_plugin_draws_home_as_the_app_does_and_its_cards_are_answered_the_same() {
+    if !isolated("home::a_plugin_draws_home_as_the_app_does_and_its_cards_are_answered_the_same") {
+        return;
+    }
+    // The first window to draw a symbol the font lacks measures it before its fallback is in, so one goes first.
+    drop(opened(&Dir::new("home-same-first"), TALL, true, busy()));
+    let (dir, other) = (Dir::new("home-same-app"), Dir::new("home-same-plugin"));
+    let mut both = [opened(&dir, TALL, true, busy()), opened(&other, TALL, true, busy())];
+    draw_as_a_plugin(&mut both[1]);
+    let same = |both: &mut [Runtime<App>; 2], step: &str| {
+        for rt in both.iter_mut() {
+            rt.settle_all();
+            for _ in 0..6 {
+                rt.frame(DT);
+            }
+        }
+        let (app, plugin) = (laid(&both[0]), laid(&both[1]));
+        assert!(app.len() > 20, "{step}: {app:?}");
+        assert_eq!(app, plugin, "{step}");
+    };
+    same(&mut both, "as it opens");
+    for words in ["Show 2 more", "Quiet projects (2)", "Keep the test account", "Wait for Monday", "Send answers"] {
+        both.iter_mut().for_each(|rt| press_words(rt, words));
+        same(&mut both, words);
+    }
+    for rt in &both {
+        assert!(texts(rt).iter().any(|t| t.contains("Fixture mode")), "the answer reaches the app: {:?}", texts(rt));
     }
 }
 

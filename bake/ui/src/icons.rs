@@ -15,6 +15,7 @@ macro_rules! lucide {
 }
 
 lucide!(PANEL_RIGHT, "ah-panel-right", r#"<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M15 3v18"/>"#);
+lucide!(SPLIT_RIGHT, "ah-split-right", r#"<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M12 3v18"/>"#);
 lucide!(BRANCH, "ah-branch", r#"<circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="7" r="2.2"/><path d="M6 7.2v9.6"/><path d="M18 9.2c0 5-6 4-11.2 8"/>"#);
 lucide!(SERVER, "ah-server", r#"<rect x="3" y="4" width="18" height="7" rx="2"/><rect x="3" y="13" width="18" height="7" rx="2"/><path d="M7 7.5h.01M7 16.5h.01"/>"#);
 lucide!(TERMINAL, "ah-terminal", r#"<path d="m5 8 4 4-4 4"/><path d="M12 17h7"/>"#);

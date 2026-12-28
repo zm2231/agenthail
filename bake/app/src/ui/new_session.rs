@@ -132,6 +132,8 @@ pub struct Sheet {
     error: Option<String>,
     existing: Option<String>,
     attempt: Option<Attempt>,
+    /// The pane it was started from, to turn into the chat.
+    sent_from: Option<super::chat_pane::Id>,
     prefill: Prefill,
     filled: (Launch, String),
     held: bool,
@@ -171,6 +173,7 @@ impl Sheet {
             error: None,
             existing: None,
             attempt: None,
+            sent_from: None,
             held: form::touch() && prefill.from_project,
             prefill,
             offline: false,
@@ -418,11 +421,12 @@ impl Sheet {
 }
 
 pub fn prefill_for(s: &App) -> Prefill {
-    match s.route() {
-        Some(agenthail_ui::nav::Route::Project { key, .. } | agenthail_ui::nav::Route::NewSession { project: Some(key) }) => Prefill { from_project: false, ..project_prefill(s, key) },
-        Some(agenthail_ui::nav::Route::Session { id }) => session(s, id).map(|x| Prefill { host: host_of(x), folder: x.checkout_path().unwrap_or_default(), from_project: false }).unwrap_or_default(),
-        _ => Prefill::default(),
+    let Some(at) = s.route() else { return Prefill::default() };
+    if let Some(key) = at.project_key().or(at.new_chat_project()) {
+        return Prefill { from_project: false, ..project_prefill(s, key) };
     }
+    let here = at.session_id().and_then(|id| session(s, id));
+    here.map(|x| Prefill { host: host_of(x), folder: x.checkout_path().unwrap_or_default(), from_project: false }).unwrap_or_default()
 }
 
 fn host_of(x: &feed::catalog::Session) -> String {
@@ -462,7 +466,7 @@ fn show_with(s: &mut App, prefill: Prefill) {
         }
         Some(_) => {}
     }
-    crate::over::nav::go(s, agenthail_ui::nav::Route::NewSession { project: None });
+    crate::over::nav::go(s, agenthail_ui::nav::Route::new_chat(None));
 }
 
 fn start_form(s: &mut App, prefill: Prefill) {
@@ -534,22 +538,66 @@ pub fn reached(s: &mut App) {
     }
 }
 
+/// Opens the form for the chat or project on show.
+pub fn open_here(s: &mut App, tx: &mut Tx) {
+    crate::over::close_palette(s);
+    let prefill = prefill_for(s);
+    open(s, prefill, tx);
+}
+
 pub fn cancel(s: &mut App) {
     if form::touch() { go_back(s) } else { close(s) }
 }
 
 fn go_back(s: &mut App) {
     if !crate::over::nav::back(s) {
-        crate::over::nav::send(s, agenthail_ui::nav::Event::Replace(agenthail_ui::nav::Route::Home));
+        crate::over::nav::send(s, agenthail_ui::nav::Event::Replace(agenthail_ui::nav::Route::home()));
     }
 }
 
 fn showing(s: &App) -> bool {
-    matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. }))
+    s.route().is_some_and(|r| r.is(agenthail_ui::nav::NEW))
 }
 
 fn form_tabs(s: &App) -> Vec<agenthail_ui::nav::TabId> {
-    s.nav.tabs().iter().zip(s.nav.ids()).filter(|(t, _)| matches!(t.route(), Some(agenthail_ui::nav::Route::NewSession { .. }))).map(|(_, id)| *id).collect()
+    s.chat().nav.tabs().iter().zip(s.chat().nav.ids()).filter(|(t, _)| t.route().is_some_and(|r| r.is(agenthail_ui::nav::NEW))).map(|(_, id)| *id).collect()
+}
+
+fn has_form(p: &super::chat_pane::ChatPane) -> bool {
+    p.nav.tabs().iter().any(|t| t.route().is_some_and(|r| r.is(agenthail_ui::nav::NEW)))
+}
+
+/// Finishes the form in the pane it was sent from, else one showing it, whichever pane is in use by then, and closes
+/// any other copy of it.
+fn in_form<T>(s: &mut App, sent_from: Option<super::chat_pane::Id>, f: impl FnOnce(&mut App) -> T) -> T {
+    let shows = |p: &&super::chat_pane::ChatPane| p.nav.route().is_some_and(|r| r.is(agenthail_ui::nav::NEW));
+    let here = s.chat().id;
+    let sent = sent_from.and_then(|id| s.chats.get(id)).filter(|p| has_form(p));
+    let pane = sent.or(Some(s.chat()).filter(shows)).or(s.chats.iter().find(shows)).or(s.chats.iter().find(|p| has_form(p))).map_or(here, |p| p.id);
+    let out = super::chat_pane::within(s, pane, f).expect("the pane is open");
+    if s.new_session.is_none() {
+        // Closing a page takes down what's said over the window, which here is about the chat that just started.
+        let said = s.ov.notice.clone();
+        let rest: Vec<_> = s.chats.iter().filter(|p| p.id != pane).map(|p| p.id).collect();
+        for id in rest {
+            super::chat_pane::within(s, id, |s| {
+                for tab in form_tabs(s) {
+                    super::tabs::drop_tab(s, tab);
+                }
+            });
+        }
+        s.ov.notice = said;
+    }
+    out
+}
+
+/// Takes the cursor out of the form, for another pane to have it.
+pub fn put_down(s: &mut App) {
+    if let Some(sheet) = s.new_session.as_mut() {
+        for field in [&mut sheet.message, &mut sheet.folder, &mut sheet.branch, &mut sheet.base, &mut sheet.alias, &mut sheet.agent, &mut sheet.schema] {
+            field.focused = false;
+        }
+    }
 }
 
 pub fn arrived(s: &mut App) {
@@ -563,7 +611,7 @@ pub fn left(s: &mut App) {
     if let Some(sheet) = s.new_session.as_mut() {
         (sheet.panel, sheet.open) = (None, None);
     }
-    if !form_tabs(s).is_empty() || keep_started(s) {
+    if s.chats.iter().any(has_form) || keep_started(s) {
         return;
     }
     if s.new_session.as_ref().is_some_and(Sheet::untouched) {
@@ -572,24 +620,26 @@ pub fn left(s: &mut App) {
 }
 
 fn close_hidden_forms(s: &mut App) {
-    let active = s.nav.ids()[s.nav.active()];
+    let active = s.chat().nav.ids()[s.chat().nav.active()];
     for id in form_tabs(s).into_iter().filter(|id| *id != active) {
-        if let Some(i) = s.nav.index_of(id) {
-            crate::over::nav::send(s, agenthail_ui::nav::Event::CloseTab(i));
+        if let Some(i) = s.chat().nav.index_of(id) {
+            crate::over::nav::close_tab(s, i);
         }
     }
 }
 
 pub fn keep_started(s: &mut App) -> bool {
     let Some((session, error, words)) = s.new_session.as_ref().and_then(|x| Some((x.existing.clone()?, x.error.clone(), x.message.text.clone()))) else { return false };
-    s.new_session = None;
+    let from = s.new_session.take().and_then(|x| x.sent_from);
     put_in_box(s, &session, &words);
-    close_hidden_forms(s);
-    if showing(s) {
-        crate::over::nav::send(s, agenthail_ui::nav::Event::Replace(agenthail_ui::nav::Route::session(&session)));
-    } else {
-        crate::over::nav::send(s, agenthail_ui::nav::Event::OpenBehind(agenthail_ui::nav::Route::session(&session)));
-    }
+    in_form(s, from, |s| {
+        close_hidden_forms(s);
+        if showing(s) {
+            crate::over::nav::send(s, agenthail_ui::nav::Event::Replace(agenthail_ui::nav::Route::session(&session)));
+        } else {
+            crate::over::nav::send(s, agenthail_ui::nav::Event::OpenBehind(agenthail_ui::nav::Route::session(&session)));
+        }
+    });
     if error.is_some() {
         s.ov.notice = error;
     }
@@ -600,11 +650,7 @@ fn put_in_box(s: &mut App, session: &str, words: &str) {
     if words.trim().is_empty() {
         return;
     }
-    let both = feed::composer::put_back(&crate::shown_text(s, session), words);
-    if s.composer_for.as_deref() == Some(session) {
-        super::paste::set_composer(s, &both);
-    }
-    s.drafts.set(session, &both);
+    super::chat_pane::hand_back(s, session, words, false);
     crate::over::layout::save(s);
 }
 
@@ -612,11 +658,13 @@ fn close(s: &mut App) {
     if keep_started(s) {
         return;
     }
-    s.new_session = None;
-    close_hidden_forms(s);
-    if showing(s) {
-        go_back(s);
-    }
+    let from = s.new_session.take().and_then(|x| x.sent_from);
+    in_form(s, from, |s| {
+        close_hidden_forms(s);
+        if showing(s) {
+            go_back(s);
+        }
+    });
 }
 
 const MESSAGE_IN_DOUBT: &str = "The new chat started, but your message may not have arrived.";
@@ -773,7 +821,10 @@ fn created(s: &mut App, id: u64, outcome: Outcome, words: String) {
             if !arrived {
                 put_back_in_doubt(s, &session, &words);
             }
-            super::window::within(s, super::window::MAIN, |s| opened(s, &session, notice, arrived))
+            super::window::within(s, super::window::MAIN, |s| {
+                let from = s.new_session.as_ref().and_then(|x| x.sent_from);
+                in_form(s, from, |s| opened(s, &session, notice, arrived))
+            })
         }
         Next::Stay => {
             let said = match (&sheet.error, &sheet.existing, &sheet.submitted) {
@@ -783,7 +834,7 @@ fn created(s: &mut App, id: u64, outcome: Outcome, words: String) {
                 _ => None,
             };
             super::window::within(s, super::window::MAIN, |s| {
-                if !matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. })) {
+                if !s.chats.iter().any(|p| p.nav.route().is_some_and(|r| r.is(agenthail_ui::nav::NEW))) {
                     let more = if super::tabs::on() { "The New Chat tab has the details." } else { "New Chat still has the details." };
                     s.ov.notice = said.map(|said| format!("{}. {more}", said.trim_end_matches('.')));
                 }
@@ -834,6 +885,7 @@ fn check_again(s: &mut App) {
 }
 
 fn send(s: &mut App, ask: Ask) {
+    let pane = s.chat().id;
     let (Some(client), Some(sheet)) = (s.hosts.client().cloned(), s.new_session.as_mut()) else { return };
     let (launch, id) = (sheet.request(), sheet.id);
     let before = (sheet.attempt.clone(), sheet.submitted.take(), sheet.uncertain, sheet.running);
@@ -842,6 +894,7 @@ fn send(s: &mut App, ask: Ask) {
         _ => Attempt::new(&launch, feed::composer::now_ms()),
     };
     sheet.attempt = Some(attempt.clone());
+    sheet.sent_from = Some(pane);
     (sheet.starting, sheet.uncertain, sheet.running, sheet.error, sheet.existing) = (true, false, false, None, None);
     if let Err(error) = crate::over::layout::save_now(s) {
         eprintln!("agenthail: saving a new chat before it starts: {error}");
@@ -951,7 +1004,7 @@ fn sheet_mut(s: &mut App) -> &mut Sheet {
 }
 
 pub fn on_key(s: &mut App, ev: &KeyEvent) -> bool {
-    if !matches!(s.route(), Some(agenthail_ui::nav::Route::NewSession { .. })) || s.new_session.is_none() || super::window::open_in(s, s.windows.current()) {
+    if !s.route().is_some_and(|r| r.is(agenthail_ui::nav::NEW)) || s.new_session.is_none() || super::window::open_in(s, s.windows.current()) {
         return false;
     }
     match &ev.key {
@@ -1282,16 +1335,16 @@ mod tests {
     }
 
     fn activate(s: &mut App, i: usize) {
-        let tab = s.nav.ids()[i];
+        let tab = s.chat().nav.ids()[i];
         crate::ui::tabs::activate(s, tab);
     }
 
     fn form() -> Route {
-        Route::NewSession { project: None }
+        Route::new_chat(None)
     }
 
     fn routes(s: &App) -> Vec<Route> {
-        s.nav.tabs().iter().map(|t| t.route().cloned().unwrap()).collect()
+        s.chat().nav.tabs().iter().map(|t| t.route().cloned().unwrap()).collect()
     }
 
     fn started(session: &str) -> Outcome {
@@ -1309,7 +1362,7 @@ mod tests {
         assert_eq!(routes(&s), [form(), Route::session("b")]);
         let id = s.new_session.as_ref().unwrap().id;
         take(&mut s, Loaded::Created(id, started("c"), String::new()));
-        assert_eq!((routes(&s), s.nav.active(), s.selected()), (vec![Route::session("c"), Route::session("b")], 0, Some("c")));
+        assert_eq!((routes(&s), s.chat().nav.active(), s.selected()), (vec![Route::session("c"), Route::session("b")], 0, Some("c")));
         assert!(s.new_session.is_none());
         assert!(crate::over::nav::back(&mut s) && s.selected() == Some("a"), "back skips the form");
     }
@@ -1354,7 +1407,7 @@ mod tests {
         let second = s.new_session.as_ref().unwrap().id;
         take(&mut s, Loaded::Created(first, started("c"), String::new()));
         assert!(s.route() == Some(&form()) && s.new_session.as_ref().is_some_and(|x| x.id == second));
-        assert_eq!((routes(&s), s.nav.active()), (vec![form(), Route::session("c"), Route::session("b")], 0));
+        assert_eq!((routes(&s), s.chat().nav.active()), (vec![form(), Route::session("c"), Route::session("b")], 0));
         assert_eq!(s.ov.notice.as_deref(), Some("The new chat started."));
         activate(&mut s, 2);
         take(&mut s, Loaded::Created(first, started("d"), String::new()));
@@ -1422,7 +1475,7 @@ mod tests {
         take(&mut s, Loaded::Created(id, halted(), String::new()));
         assert_eq!(s.selected(), Some("b"));
         assert_eq!(s.ov.notice.as_deref(), Some("The chat started, but its first message failed: model refused. The New Chat tab has the details."));
-        let tab = s.nav.ids()[0];
+        let tab = s.chat().nav.ids()[0];
         crate::ui::tabs::close(&mut s, tab);
         assert_eq!(routes(&s), [Route::session("b"), Route::session("c")], "closing the form keeps the started session's tab");
         assert_eq!((s.selected(), s.ov.notice.as_deref()), (Some("b"), Some("The chat started, but its first message failed: model refused")));
@@ -1445,10 +1498,10 @@ mod tests {
     #[test]
     fn cancelling_leaves_the_strip_as_it_was() {
         let mut s = app();
-        let before = (routes(&s), s.nav.active());
+        let before = (routes(&s), s.chat().nav.active());
         show_with(&mut s, Prefill::default());
         close(&mut s);
-        assert_eq!((routes(&s), s.nav.active()), before);
+        assert_eq!((routes(&s), s.chat().nav.active()), before);
         assert!(s.selected() == Some("a") && s.new_session.is_none());
     }
 

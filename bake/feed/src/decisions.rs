@@ -400,11 +400,6 @@ impl Decision {
             || std::iter::once(self).chain(&self.covers).any(|c| !c.work_item.is_empty() && parked_hold(&c.host, &c.work_item) == key)
     }
 
-    /// Whether this holds one of its questions, and not the decision's state or its work.
-    pub fn asks(&self, key: &str) -> bool {
-        self.requests.iter().any(|r| request_hold(&self.session_id, &r.id) == key)
-    }
-
     pub fn named(&self) -> Option<String> {
         let alias = crate::search::one_line(&self.session_alias);
         if !alias.is_empty() {
@@ -538,6 +533,10 @@ pub fn parked_hold(host: &str, work_item: &str) -> String {
 
 pub fn request_hold(session: &str, request: &str) -> String {
     format!("{session}|{request}")
+}
+
+pub fn is_request_hold(hold: &str) -> bool {
+    hold.split('|').count() == 2
 }
 
 pub fn hold_host(hold: &str) -> &str {

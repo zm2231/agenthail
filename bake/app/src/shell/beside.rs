@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use agenthail_ui::form;
-use agenthail_ui::nav::{ProjectView, Route};
 use agenthail_ui::wake::{self, Window};
 use rune::{Drag, El, Phase, ScrollPos, Tx, col, el, row};
 
@@ -202,7 +201,7 @@ impl Slides for crate::settings::Prefs {}
 impl Slides for App {
     fn slide(&self, web: &Web, by: Slide) {
         match web {
-            Web::Page => self.ov.ext.web.slide(by),
+            Web::Page => self.chat().web.slide(by),
             Web::Panel => self.panel_web.slide(by),
             Web::View(key) => self.views.slide(key, by),
         }
@@ -351,24 +350,8 @@ pub fn page(s: &App) -> Option<Under> {
     if let Some(whole) = crate::ui::connect::whole_shown(s) {
         return Under::list(whole);
     }
-    match s.route() {
-        None | Some(Route::Home) => Under::list("home-page"),
-        Some(Route::Project { view: ProjectView::Overview, .. }) => Under::list("board"),
-        Some(Route::Project { view: ProjectView::Decisions, .. }) => Under::list("decisions-page"),
-        Some(Route::Project { view: ProjectView::Work, .. }) => Under::list("lanes"),
-        Some(Route::Project { view: ProjectView::Page(_), .. } | Route::Page { .. }) => Some(Under::Web(Web::Page)),
-        Some(Route::Work { key }) => Under::list(format!("work-{}-{}", key.ledger, key.id)),
-        Some(Route::Sessions { .. }) => Under::list("sessions"),
-        Some(Route::Apps) => Under::list("extensions"),
-        Some(Route::NewSession { .. }) => Under::list("new-session"),
-        Some(Route::Session { .. }) => {
-            let id = s.selected()?;
-            match crate::session(s, id).filter(|x| !x.archived) {
-                Some(_) => Under::list(format!("transcript-{id}")),
-                None => crate::ui::gone::list(s, id).and_then(Under::list),
-            }
-        }
-    }
+    let at = crate::kinds::drawn(&s.chat().nav)?;
+    crate::kinds::of(at).scrolls(s, at)
 }
 
 pub fn panel(s: &App) -> Option<Under> {
@@ -382,7 +365,7 @@ pub fn panel(s: &App) -> Option<Under> {
         id if id.starts_with(panel::EXTENSION) => Some(Under::Web(Web::Panel)),
         id => {
             let name = id.strip_prefix(panel_views::VIEW)?;
-            Some(Under::Web(Web::View(crate::views::Key::new(&x.id, name, crate::views::Place::Tab))))
+            Some(Under::Web(Web::View(crate::views::Key::new(&x.id, name, crate::views::Place::Tab).in_window(s.windows.current()))))
         }
     }
 }

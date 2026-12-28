@@ -119,13 +119,17 @@ fn end_line(line: &str, style: TextStyle, width: f32) -> String {
 }
 
 pub fn fit_width(s: &App, key: &str) -> Option<f32> {
-    s.ov.widths.get(key).copied()
+    s.chat().sizes.get(key).copied()
 }
 
-pub fn keep_width(s: &mut App, key: &str, v: f32) {
-    if s.ov.widths.get(key).is_none_or(|w| (w - v).abs() > 0.5) {
-        s.ov.widths.insert(key.to_string(), v);
+/// Keeps a size of pane `pane`'s, taken when its page was drawn. Whether it changed.
+pub fn keep_width(s: &mut App, pane: crate::ui::chat_pane::Id, key: &str, v: f32) -> bool {
+    let Some(pane) = s.chats.get_mut(pane) else { return false };
+    let changed = pane.sizes.get(key).is_none_or(|w| (w - v).abs() > 0.5);
+    if changed {
+        pane.sizes.insert(key.to_string(), v);
     }
+    changed
 }
 
 pub const TOOLBAR_TITLE_MIN: f32 = 96.0;
@@ -153,19 +157,18 @@ pub fn room(s: &App, free: f32, measured: impl Fn(Room) -> String) -> Room {
     Room::Icons
 }
 
-pub fn fitted(key: &str, t: &str, width: Option<f32>, style: TextStyle, color: Color, lines: usize, k: &Kit) -> El {
+pub fn fitted(s: &App, key: &str, t: &str, width: Option<f32>, style: TextStyle, color: Color, lines: usize, k: &Kit) -> El {
     let body = match width {
         Some(w) if w > 8.0 => text(fit_lines(t, k.text(style), w - 1.0, lines)).font(k.text(style)).color(color),
         _ => text(t.to_string()).font(k.text(style)).color(color).wrap_anywhere().max_lines(lines),
     };
-    measured(col().key(format!("fit-{key}")).w_full().min_w(0.0).shrink(), key.to_string()).child(body)
+    measured(s, col().key(format!("fit-{key}")).w_full().min_w(0.0).shrink(), key.to_string()).child(body)
 }
 
-pub fn measured(e: El, key: String) -> El {
+pub fn measured(s: &App, e: El, key: String) -> El {
+    let pane = s.chat().id;
     e.on_layout(move |s: &mut App, r: [f32; 4]| {
-        if s.ov.widths.get(&key).is_none_or(|w| (w - r[2]).abs() > 0.5) {
-            s.ov.widths.insert(key.clone(), r[2]);
-        }
+        keep_width(s, pane, &key, r[2]);
     })
 }
 
@@ -310,6 +313,9 @@ pub fn session_notice(message: &str, session: String, k: &Kit) -> El {
 }
 
 pub fn needs_button(s: &App, k: &Kit) -> Option<El> {
+    if crate::shell::splits::drawing(s) {
+        return None;
+    }
     let n = crate::over::needs_count(s);
     if form::one_page() {
         return n.filter(|n| *n > 0).map(|n| needs_labelled(n.to_string(), true, k).label(feed::derive::text::needs_you(n)));
@@ -338,6 +344,10 @@ pub fn project_for(s: &App, x: &feed::catalog::Session) -> Option<String> {
 }
 
 pub fn frame(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_kit: &Kit) -> El {
+    if crate::shell::splits::drawing(s) {
+        let k = cx.kit();
+        return crate::shell::splits::pane(s, sidebar, page, &k);
+    }
     if let Some(fold) = form::shape().fold {
         return crate::shell::narrow::half_open(cx, s, sidebar, page, fold, main_kit);
     }
@@ -358,6 +368,7 @@ const BAR_BOTTOM: f32 = FRAME + form::TARGET;
 pub fn split(cx: &mut Cx<App>, s: &App, sidebar: Option<El>, page: Page, main_kit: &Kit) -> El {
     let k = cx.kit();
     let Page { title, actions, body, detail } = page;
+    let body = crate::shell::splits::measured(s, body);
     let (has_side, has_rail) = (sidebar.is_some(), detail.is_some());
     let motion = PaneMotion::new().spring(Spring::new(0.3, 0.0));
     let spring = motion.spring_for(&k, if has_side { s.ov.sidebar.width() } else { s.ov.inspector.width() });

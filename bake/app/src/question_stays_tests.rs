@@ -41,10 +41,10 @@ fn there_and_back(kind: &str, secret: bool) {
     let answered = Arc::new(AtomicBool::new(false));
     let question = asked("q-1", kind, "Which colour?", secret);
     let mut rt = counting_with(&dir, Some(answered.clone()), question.clone());
-    go(&mut rt, Route::Home);
+    go(&mut rt, Route::home());
     list(&mut rt, vec![listing(json!([question]))]);
     let field = |rt: &Runtime<App>| shown(rt, "reveal-q-1|0");
-    for at in [Route::Home, Route::project("p1")] {
+    for at in [Route::home(), Route::project("p1")] {
         go(&mut rt, at.clone());
         assert_eq!(lead_needs(&rt.state), colour(), "{kind}: listed before its chat is opened");
         assert!(says(&rt, "Which colour?"), "{kind}: on {at:?} before");
@@ -164,7 +164,7 @@ fn a_listed_question_beside_an_ask_stays_as_listed() {
     list(&mut rt, vec![listing(json!([question]))]);
     read_chat(&mut rt, "lead", &[question, ask()]);
     assert_eq!(shown(&rt), [("Which colour?".to_string(), "Answer 2 questions".to_string())], "an ask the list hasn't caught up with counts too");
-    for from in [Route::Home, Route::project("p1")] {
+    for from in [Route::home(), Route::project("p1")] {
         go(&mut rt, from);
         rt.update(|s, tx| crate::over::open_need(s, &crate::over::Target::Session("lead".into()), tx));
         settle(&mut rt);

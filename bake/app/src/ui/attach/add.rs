@@ -13,7 +13,7 @@ pub(super) fn pressed(s: &mut App, tx: &mut Tx) {
         return files(session, tx);
     }
     tx.blur();
-    s.attach.menu = Some(Open { target: Target::New { session }, at: PointerPress { x: 0.0, y: 0.0 } });
+    s.chat_mut().attach_menu = Some(Open { target: Target::New { session }, at: PointerPress { x: 0.0, y: 0.0 } });
 }
 
 pub(super) fn ways(camera: bool) -> Vec<(&'static str, &'static str, bool)> {

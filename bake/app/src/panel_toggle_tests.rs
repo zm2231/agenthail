@@ -39,9 +39,13 @@ fn every_screen_with_a_side_panel_has_a_toolbar_button_and_shortcut_to_hide_and_
         }
         press(&mut rt, "inspector-toggle");
         assert!(open(&rt), "the button shows the panel again on {screen}");
-        rt.update(|s, tx| crate::ui::keys::run(s, crate::ui::keys::Act::ToggleInspector, tx));
+        rt.update(|s, tx| {
+            crate::commands::run(s, "toggleInspector", tx);
+        });
         assert!(!open(&rt), "the shortcut hides the panel on {screen}");
-        rt.update(|s, tx| crate::ui::keys::run(s, crate::ui::keys::Act::ToggleInspector, tx));
+        rt.update(|s, tx| {
+            crate::commands::run(s, "toggleInspector", tx);
+        });
         assert!(open(&rt), "the shortcut shows the panel again on {screen}");
         let sidebar_open = |rt: &Runtime<App>| rt.state.ov.sidebar.is_open();
         assert!(sidebar_open(&rt), "{screen} opens with its sidebar shown");

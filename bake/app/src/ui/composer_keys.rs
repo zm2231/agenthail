@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 use feed::catalog::Session;
-use rune::{Chord, Key, KeyEvent, Mods, Tx};
+use rune::{Key, KeyEvent, Mods, Tx};
 use serde_json::{Value, json};
 
 use crate::App;
@@ -31,21 +31,9 @@ pub enum Edit {
     SearchHistory,
 }
 
-pub const COMPOSER: [(Edit, &str); 9] = [
-    (Edit::Newline, "composerNewline"),
-    (Edit::DeleteToLineStart, "composerDeleteToLineStart"),
-    (Edit::DeleteWordBackward, "composerDeleteWordBackward"),
-    (Edit::Paste, "composerPaste"),
-    (Edit::SendNow, "composerSendNow"),
-    (Edit::CycleMode, "composerCycleMode"),
-    (Edit::Interrupt, "composerInterrupt"),
-    (Edit::Stash, "composerStash"),
-    (Edit::SearchHistory, "composerSearchHistory"),
-];
-
 #[derive(Default)]
 pub struct State {
-    escaped: Option<(String, Instant)>,
+    escaped: Option<(crate::transcript::Spot, String, Instant)>,
     stash: HashMap<String, String>,
 }
 
@@ -83,21 +71,13 @@ impl State {
     }
 }
 
-pub fn find(matches: impl Fn(&Chord) -> bool) -> Option<Edit> {
-    COMPOSER.iter().find(|(_, id)| super::bindings::chord(id).is_some_and(|c| matches(&c))).map(|(edit, _)| *edit)
-}
-
-pub fn key(s: &mut App, x: &Session, ev: &KeyEvent, tx: &mut Tx) -> bool {
-    if super::keys::in_field(s, ev, tx) {
-        return true;
-    }
-    let Some(edit) = find(|c| c.matches_tx(ev, tx)) else { return false };
+pub fn run(s: &mut App, x: &Session, edit: Edit, tx: &mut Tx) -> bool {
     if edit != Edit::Interrupt {
         s.complete.keys.escaped = None;
     }
     let id = x.id.as_str();
     match edit {
-        Edit::Newline => s.composer.insert("\n"),
+        Edit::Newline => s.chat_mut().composer.insert("\n"),
         Edit::DeleteToLineStart => edit_key(s, Mods { cmd: true, ..Mods::default() }),
         Edit::DeleteWordBackward => edit_key(s, Mods { alt: true, ..Mods::default() }),
         Edit::Paste => tx.request_paste(),
@@ -111,16 +91,15 @@ pub fn key(s: &mut App, x: &Session, ev: &KeyEvent, tx: &mut Tx) -> bool {
 }
 
 fn edit_key(s: &mut App, mods: Mods) {
-    s.composer.key(&KeyEvent { key: Key::Backspace, mods }, None);
+    s.chat_mut().composer.key(&KeyEvent { key: Key::Backspace, mods }, None);
 }
 
 fn send_now(s: &mut App, x: &Session, tx: &mut Tx) {
-    if s.composer.text.trim().is_empty() && !super::attach::has(s, &x.id) {
+    if s.chat().composer.text.trim().is_empty() && !super::attach::has(s, &x.id) {
         return;
     }
     if crate::busy_now(s, &x.id) && x.capabilities.steer {
-        let text = super::paste::draft(s);
-        crate::steer_text(s, &x.id, text, tx);
+        crate::steer_now(s, &x.id, tx);
     } else {
         super::complete::submit(s, &x.id, tx);
     }
@@ -139,9 +118,9 @@ fn interrupt(s: &mut App, id: &str) {
         crate::stop(s, id);
         return;
     }
-    let now = Instant::now();
-    if !s.complete.keys.escaped.take().is_some_and(|(at_id, at)| at_id == id && now.duration_since(at) < double_escape()) {
-        s.complete.keys.escaped = Some((id.to_string(), now));
+    let (now, spot) = (Instant::now(), crate::transcript::spot(s));
+    if !s.complete.keys.escaped.take().is_some_and(|(at_spot, at_id, at)| at_spot == spot && at_id == id && now.duration_since(at) < double_escape()) {
+        s.complete.keys.escaped = Some((spot, id.to_string(), now));
         return;
     }
     if !super::complete::clear_into_history(s, id) {
@@ -153,14 +132,17 @@ fn held(s: &App, id: &str) -> bool {
     s.complete.keys.stash.contains_key(id) || super::attach::stashing(s, id)
 }
 
+/// Swaps the unsent draft and its files with the ones put aside. An older prompt on show just closes.
 fn stash(s: &mut App, id: &str) -> bool {
+    let looking = super::paste::recalling(s);
+    super::paste::end_recall(s);
     super::paste::finish(s);
-    let empty = s.composer.text.is_empty() && !super::attach::has(s, id);
+    let empty = s.chat().composer.text.is_empty() && !super::attach::has(s, id);
     if empty && !held(s, id) {
-        return false;
+        return looking;
     }
     let back = s.complete.keys.stash.remove(id).unwrap_or_default();
-    if !s.composer.text.is_empty() {
+    if !s.chat().composer.text.is_empty() {
         s.complete.keys.stash.insert(id.to_string(), super::paste::draft(s));
     }
     super::attach::swap_stash(s, id);
@@ -169,7 +151,7 @@ fn stash(s: &mut App, id: &str) -> bool {
 }
 
 pub fn restore_after_send(s: &mut App, id: &str) {
-    if s.composer_for.as_deref() == Some(id) && s.composer.text.is_empty() && !super::attach::has(s, id) && held(s, id) {
+    if s.chat().composer_for.as_deref() == Some(id) && s.chat().composer.text.is_empty() && !super::attach::has(s, id) && held(s, id) {
         stash(s, id);
     }
 }
@@ -179,26 +161,28 @@ mod tests {
     use rune::{KeyPlatform, TextEdit};
 
     use super::*;
+    use crate::commands;
+    use crate::ui::keys::first;
 
-    fn press(key: Key, mods: Mods) -> Option<Edit> {
+    fn press(key: Key, mods: Mods) -> Option<&'static str> {
         let ev = KeyEvent { key, mods };
-        find(|c| c.matches_on(&ev, KeyPlatform::Mac))
+        first(commands::all().iter().copied().filter(|c| !c.works_anywhere()), |c| c.matches_on(&ev, KeyPlatform::Mac)).map(|c| c.id)
     }
 
     const CTRL: Mods = Mods { shift: false, cmd: false, alt: false, ctrl: true, logo: false };
 
     #[test]
     fn the_composer_takes_the_mac_apps_control_keys() {
-        assert_eq!(press(Key::Text("j".into()), CTRL), Some(Edit::Newline));
-        assert_eq!(press(Key::Text("u".into()), CTRL), Some(Edit::DeleteToLineStart));
-        assert_eq!(press(Key::Text("w".into()), CTRL), Some(Edit::DeleteWordBackward));
-        assert_eq!(press(Key::Text("v".into()), CTRL), Some(Edit::Paste));
-        assert_eq!(press(Key::Enter, CTRL), Some(Edit::SendNow));
-        assert_eq!(press(Key::Tab, Mods { shift: true, ..Mods::default() }), Some(Edit::CycleMode));
-        assert_eq!(press(Key::Escape, Mods::default()), Some(Edit::Interrupt));
-        assert_eq!(press(Key::Text("s".into()), CTRL), Some(Edit::Stash));
-        assert_eq!(press(Key::Text("r".into()), CTRL), Some(Edit::SearchHistory));
-        assert_eq!(press(Key::Command('r'), CTRL), Some(Edit::SearchHistory));
+        assert_eq!(press(Key::Text("j".into()), CTRL), Some("composerNewline"));
+        assert_eq!(press(Key::Text("u".into()), CTRL), Some("composerDeleteToLineStart"));
+        assert_eq!(press(Key::Text("w".into()), CTRL), Some("composerDeleteWordBackward"));
+        assert_eq!(press(Key::Text("v".into()), CTRL), Some("composerPaste"));
+        assert_eq!(press(Key::Enter, CTRL), Some("composerSendNow"));
+        assert_eq!(press(Key::Tab, Mods { shift: true, ..Mods::default() }), Some("composerCycleMode"));
+        assert_eq!(press(Key::Escape, Mods::default()), Some("composerInterrupt"));
+        assert_eq!(press(Key::Text("s".into()), CTRL), Some("composerStash"));
+        assert_eq!(press(Key::Text("r".into()), CTRL), Some("composerSearchHistory"));
+        assert_eq!(press(Key::Command('r'), CTRL), Some("composerSearchHistory"));
     }
 
     #[test]

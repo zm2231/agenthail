@@ -26,11 +26,11 @@ pub fn caught_up(s: &mut App, id: &str) {
     }
 }
 
-pub fn seen_rows(s: &mut App, id: &str, window: crate::ui::window::Id, rows: std::ops::Range<usize>) -> bool {
+pub fn seen_rows(s: &mut App, id: &str, at: crate::transcript::Spot, rows: std::ops::Range<usize>) -> bool {
     let Some(pane) = s.panes.get_mut(id) else { return false };
     pane.earlier.at_top = rows.start == 0;
     let shown = pane.blocks.get(rows.start.min(pane.blocks.len())..rows.end.min(pane.blocks.len())).unwrap_or_default().iter().map(|b| b.id.clone()).collect();
-    pane.rows.insert(window, shown);
+    pane.rows.insert(at, shown);
     pane.earlier.at_top && load_older(s, id)
 }
 
@@ -71,6 +71,7 @@ pub fn take_older(s: &mut App, id: String, generation: u64, result: Result<Older
     pane.earlier.loading = false;
     if std::mem::take(&mut pane.held) {
         (pane.blocks, pane.revs) = (Vec::new(), Vec::new());
+        pane.views.take();
         pane.rebuild(&mut counter);
         s.panes_moved = true;
     }
@@ -354,10 +355,9 @@ pub fn share(session: String, anchor: String, text: String) -> impl Fn(&mut App,
     }
 }
 
-pub fn edit(text: String) -> impl Fn(&mut App) + 'static {
-    move |s: &mut App| {
-        let merged = feed::composer::put_back(&crate::ui::paste::draft(s), &text);
-        crate::ui::paste::set_composer(s, &merged);
-        s.composer.focused = true;
-    }
+pub fn edit(pane: crate::ui::chat_pane::Id, text: String) -> impl Fn(&mut App, &mut Tx) + 'static {
+    crate::ui::chat_pane::act(pane, move |s, _| {
+        let Some(id) = s.chat().composer_for.clone() else { return };
+        crate::ui::chat_pane::hand_back(s, &id, &text, true);
+    })
 }

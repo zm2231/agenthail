@@ -176,7 +176,7 @@ fn folded(s: &App, id: &str, w: &Work, t: String, most: usize, k: &Kit) -> El {
         let key = key.clone();
         parts::text_button(if open { "Show less" } else { "Show all" }, format!("work-show-{id}"), k).ml(-space::S4).on_press(move |s: &mut App| flip(s, &key))
     });
-    ui::measured(col().key(format!("fold-{id}")).w_full(), key.clone()).child(body).children(button.map(|b| row().child(b)))
+    ui::measured(s, col().key(format!("fold-{id}")).w_full(), key.clone()).child(body).children(button.map(|b| row().child(b)))
 }
 
 fn head(s: &App, w: &Work, quiet: bool, k: &Kit) -> El {
@@ -203,7 +203,7 @@ fn steps(s: &App, w: &Work, quiet: bool, k: &Kit) -> Option<El> {
     } else {
         row().gap(space::S12).items_center().child(crate::over::work_row::phase_meter(Some(at), step.color(), k)).child(text(w.steps.name(at).to_string()).font(k.text(BODY_STRONG)).color(theme::ink()))
     };
-    Some(ui::measured(col().key("work-steps").w_full(), "work-steps".into()).child(shown))
+    Some(ui::measured(s, col().key("work-steps").w_full(), "work-steps".into()).child(shown))
 }
 
 fn since(s: &App, at: &str) -> String {
@@ -300,7 +300,7 @@ fn review(s: &App, w: &Work, d: &Decision, k: &Kit) -> El {
         .child(if w.proof.is_empty() { checks } else { labelled("Checks", checks, k) })
         .children((!raised.is_empty()).then(|| labelled("Raised since it was sent", col().w_full().gap(space::S8).children(raised.into_iter().map(|t| words(t, k))), k)))
         .child(verdict_buttons(s, d, v.label, v.ready, k))
-        .children(note.map(|n| text(n).font(k.text(META)).color(theme::you()).wrap()))
+        .children(note.map(|n| crate::ui::answers::saying(s, &[&d.id()], &n, false, text(n.clone()).font(k.text(META)).color(theme::you()).wrap())))
         .child(text("Covers only what was sent. Newer work asks you again. This doesn't merge it.".to_string()).font(k.text(META)).color(theme::ink2()).wrap())
 }
 
@@ -317,7 +317,7 @@ fn verdict_buttons(s: &App, d: &Decision, label: Option<&'static str>, ready: bo
     } else {
         col().w_full().gap(space::S8).child(a.w_full()).child(c.w_full())
     };
-    ui::measured(col().key("work-verdict-row").w_full(), "work-verdict-row".into()).child(buttons)
+    ui::measured(s, col().key("work-verdict-row").w_full(), "work-verdict-row".into()).child(buttons)
 }
 
 fn waiting(s: &App, w: &Work, k: &Kit) -> El {
@@ -523,7 +523,7 @@ fn more_button(key: &WorkKey, k: &Kit) -> El {
 }
 
 fn menu_acts(s: &App) -> Option<(WorkKey, Vec<Move>)> {
-    let key = s.ov.work.menu.as_ref().filter(|key| form::touch() && matches!(s.route(), Some(Route::Work { key: shown }) if shown == *key))?;
+    let key = s.ov.work.menu.as_ref().filter(|key| form::touch() && s.route().and_then(|at| at.work_key()).as_ref() == Some(*key))?;
     let more = Acts::of(s.ov.d.work.get(key)?).more;
     (!more.is_empty()).then(|| (key.clone(), more))
 }

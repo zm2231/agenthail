@@ -112,7 +112,7 @@ fn a_long_group_shows_five_and_opens_the_rest_and_comes_back() {
         assert!(queued(&rt) > 5 && said(&rt, "40"), "{at}");
         assert!(rt.scroll_offset_f64("lanes").is_none_or(|o| o.1 < 1.0), "{at}: the longer list starts at its top");
         press(&mut rt, "work-row-shared:p1-p1-W139");
-        assert_eq!(rt.state.route(), Some(&Route::Work { key: WorkKey::new(LEDGER, "p1-W139") }), "{at}: the last one is there");
+        assert_eq!(rt.state.route(), Some(&Route::work(WorkKey::new(LEDGER, "p1-W139"))), "{at}: the last one is there");
         rt.update(|s, _| {
             crate::over::nav::back(s);
         });
@@ -131,7 +131,7 @@ fn back_from_an_item_returns_to_the_same_filter_and_row() {
         let mut rt = page(dir, screen, Some(listed(Item::Building, 40)), Some(2));
         let row = "work-row-shared:p1-p1-W125";
         press(&mut rt, row);
-        assert!(matches!(rt.state.route(), Some(Route::Work { .. })), "{at}");
+        assert!(rt.state.route().is_some_and(|r| r.is(agenthail_ui::nav::WORK)), "{at}");
         rt.update(|s, _| {
             crate::over::nav::back(s);
         });
@@ -483,10 +483,10 @@ fn an_item_that_is_gone_offers_all_work_and_one_that_failed_offers_retry() {
         let (mut rt, _) = unread_item(dir, screen, true, false);
         assert!(said(&rt, "This item isn't here any more.") && !holds(&rt, "p1-W404"), "{at}: {:?}", words(&rt));
         press(&mut rt, "work-all");
-        assert!(matches!(rt.state.route(), Some(Route::Project { view: ProjectView::Work, .. })), "{at}");
+        assert!(rt.state.route().and_then(|at| at.view()) == Some(ProjectView::Work), "{at}");
         let mut rt = started(dir, screen.size(), |rt| screen.shape(rt), true, Item::Building, Some(listed(Item::Building, 8)));
         rt.update(|s, _| s.hosts.connected(answering("503 Busy", r#"{"error":{"code":"busy","message":"the work store is busy"}}"#)));
-        rt.update(|s, _| crate::over::nav::go(s, Route::Work { key: WorkKey::new(LEDGER, "p1-W404") }));
+        rt.update(|s, _| crate::over::nav::go(s, Route::work(WorkKey::new(LEDGER, "p1-W404"))));
         for _ in 0..60 {
             std::thread::sleep(std::time::Duration::from_millis(5));
             rt.frame(DT);

@@ -84,51 +84,43 @@ fn icon_button(key: impl Into<String>, glyph: &'static Icon, name: &str, k: &Kit
 }
 
 struct Head {
-    id: &'static str,
-    words: &'static str,
+    id: String,
+    words: String,
     glyph: &'static Icon,
     hint: Option<String>,
     working: bool,
     on: bool,
-    pick: fn(&mut App, &mut Tx),
     route: Option<Route>,
 }
 
 fn head_part<'a>(h: Head, k: &'a Kit) -> Part<'a> {
-    Part::row(h.id, (h.words, h.hint.clone(), h.working, h.on), move || {
-        let r = line(h.id, HEAD_H, CHILD, h.on, k).gap(k.text_size(space::S8)).label(h.words).child(leading(h.glyph, h.on, k));
+    Part::row(h.id.clone(), (h.words.clone(), h.hint.clone(), h.working, h.on), move || {
+        let r = line(h.id.clone(), HEAD_H, CHILD, h.on, k).gap(k.text_size(space::S8)).label(h.words.clone()).child(leading(h.glyph, h.on, k));
         let mark = h.working.then(|| marks::glyph(Mark::Working, k));
         let r = match &h.hint {
-            Some(words) if form::touch() => r.child(hint_if_it_fits(h.words, words, h.on, mark, k)),
-            words => r.child(label(h.words, h.on, k)).children(mark).children(words.as_ref().map(|words| hint(words, k))),
+            Some(words) if form::touch() => r.child(hint_if_it_fits(&h.words, words, h.on, mark, k)),
+            words => r.child(label(&h.words, h.on, k)).children(mark).children(words.as_ref().map(|words| hint(words, k))),
         };
-        let pick = h.pick;
-        let r = r.on_press(move |s: &mut App, tx: &mut Tx| pick(s, tx));
         match h.route.clone() {
-            Some(route) => opens_tabs(r, route),
-            None => r,
+            Some(route) => {
+                let to = route.clone();
+                opens_tabs(r.on_press(move |s: &mut App| crate::over::nav::go(s, to.clone())), route)
+            }
+            None => r.on_press(go::jump),
         }
     })
 }
 
-fn home_keys() -> Option<String> {
-    if form::touch() {
-        return None;
-    }
-    crate::ui::bindings::read(|sc| sc.command_on(feed::shortcuts::NOW)).is_none().then(|| "⌘⇧N".to_string())
-}
-
 fn heads<'a>(s: &'a App, k: &'a Kit) -> Vec<Part<'a>> {
-    let working = s.ov.d.working(&feed::derive::needs::needy(&s.ov.needs, None));
-    let mut out = vec![
-        head_part(Head { id: "jump", words: "Jump to", glyph: &icons::MAGNIFYING_GLASS, hint: (!form::touch()).then(|| "⌘K".into()), working: false, on: false, pick: go::jump, route: None }, k),
-        head_part(Head { id: "home", words: "Home", glyph: &agenthail_ui::icons::HOME, hint: home_keys(), working: false, on: s.route() == Some(&Route::Home), pick: go::home, route: Some(Route::Home) }, k),
-        head_part(Head { id: "chats", words: "Chats", glyph: &agenthail_ui::icons::MESSAGE, hint: if working > 0 { Some(format!("{working} working")) } else { (!form::touch()).then(|| "⇧⌘S".into()) }, working: working > 0, on: matches!(s.route(), Some(Route::Sessions { .. })), pick: go::chats, route: Some(crate::over::sessions::route()) }, k),
-        head_part(Head { id: "apps", words: "Apps", glyph: &icons::EXTENSIONS, hint: None, working: false, on: s.route() == Some(&Route::Apps), pick: go::apps, route: Some(Route::Apps) }, k),
-    ];
+    let jump = Head { id: "jump".into(), words: "Jump to".into(), glyph: &icons::MAGNIFYING_GLASS, hint: crate::kinds::hint("goToSession"), working: false, on: false, route: None };
+    let pages = crate::kinds::listed(s).into_iter().map(|row| {
+        let id = std::iter::once(row.at.kind()).chain(row.at.parts().iter().map(String::as_str)).collect::<Vec<_>>().join("-");
+        Head { id, words: row.words, glyph: row.icon, hint: row.hint, working: row.working, on: s.route() == Some(&row.at), route: Some(row.at) }
+    });
+    let mut out: Vec<Part> = std::iter::once(jump).chain(pages).map(|h| head_part(h, k)).collect();
     for entry in crate::over::extensions::pinned(s) {
         let id = format!("pin-{}", entry.id());
-        let on = s.route().and_then(Route::page).is_some_and(|slot| crate::over::nav::entry_of(slot) == entry.id());
+        let on = s.route().and_then(|at| at.page()).is_some_and(|slot| crate::over::nav::entry_of(&slot) == entry.id());
         out.push(Part::row(id.clone(), (format!("{entry:?}"), on), move || {
             let mut r = line(id.clone(), HEAD_H, CHILD, on, k).gap(k.text_size(space::S8)).label(entry.label.clone()).child(leading(crate::over::extensions::entry_icon(&entry), on, k)).child(label(&entry.label, on, k));
             if let Some(b) = entry.badge.clone() {
@@ -365,6 +357,9 @@ fn group_part<'a>(g: Group, k: &'a Kit) -> Part<'a> {
 }
 
 pub fn sidebar(s: &App, current_project: Option<&str>, selected: Option<&str>, k: &Kit) -> El {
+    if super::splits::aside(s) {
+        return col();
+    }
     sidebar_part(s, current_project, selected, k).el()
 }
 

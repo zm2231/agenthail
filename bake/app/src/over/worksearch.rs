@@ -352,7 +352,7 @@ pub fn read_back(s: &mut App, key: &WorkKey) {
 
 pub fn open(s: &mut App, key: &WorkKey) {
     let key = s.ov.worksearch.retired.get(&key.ledger).map_or_else(|| key.clone(), |now| WorkKey::new(now, &key.id));
-    crate::over::nav::go(s, agenthail_ui::nav::Route::Work { key: key });
+    crate::over::nav::go(s, agenthail_ui::nav::Route::work(key));
 }
 
 pub fn reread(s: &mut App, key: &WorkKey) {
@@ -363,7 +363,7 @@ pub fn reread(s: &mut App, key: &WorkKey) {
 
 pub fn ledger_changed(s: &mut App, ledger: Option<&str>) {
     requery(s);
-    let Some(agenthail_ui::nav::Route::Work { key }) = s.route().cloned() else { return };
+    let Some(key) = s.route().and_then(|at| at.work_key()) else { return };
     if ledger.is_none_or(|l| l == key.ledger) {
         reread(s, &key);
     }
