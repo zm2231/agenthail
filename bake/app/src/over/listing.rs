@@ -242,7 +242,7 @@ fn take(s: &mut App, read: Read, request: Request, got: Result<Got, String>) {
                     st.projects.push((p.id.clone(), p.name.clone()));
                 }
             }
-            if read == Read::First {
+            if read == Read::First || st.shown.as_ref() != Some(&request) {
                 st.expanded.clear();
             }
             if read != Read::More {
@@ -317,6 +317,10 @@ pub fn poll(s: &mut App) -> bool {
         return true;
     }
     let st = &s.ov.list;
+    // One that failed to change stays as it was read: what's asked for now isn't more of it.
+    if st.shown.as_ref() != Some(&want) {
+        return changed;
+    }
     let short = st.listing.as_ref().map(Listing::short).unwrap_or_default();
     let paged = st.listing.as_ref().is_some_and(|l| l.next.is_some());
     if let Some(project) = short.into_iter().find(|p| st.expanded.contains(p) && !st.filled.contains(p) && (!p.is_empty() || paged)) {

@@ -798,7 +798,7 @@ fn settle_request(s: &mut App, session: &str, request: &str, run: impl FnOnce(&C
         note(s, &id, "Fixture mode: not sent".into());
         return;
     };
-    if s.answering.is_some() || s.is_settled(request) {
+    if s.answering.is_some() || s.is_settled(request) || over::inbox::sending(s, session, request) || over::inbox::unsure(s, session, request) {
         return;
     }
     s.answering = Some(request.to_string());

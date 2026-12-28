@@ -190,15 +190,24 @@ fn looking(s: &App, moves: &[Move]) -> bool {
     s.ov.own() == Own::Looking && moves.is_empty() && s.hosts.client().is_some()
 }
 
-fn notes(s: &App, k: &Kit) -> Vec<El> {
+fn said_beside(s: &App) -> Vec<String> {
     let unread = s.ov.own() == Own::Failed;
     let here = agenthail_ui::form::touch().then(crate::pairing::here);
-    s.ov.inbox.inbox.iter().flat_map(|found| found.notes_beside(unread, here.as_deref())).enumerate().map(|(i, note)| parts::words(note, META, theme::ink2(), k).wrap().key(format!("home-note-{i}"))).collect()
+    s.ov.inbox.inbox.iter().flat_map(|found| found.notes_beside(unread, here.as_deref())).collect()
+}
+
+fn notes(s: &App, k: &Kit) -> Vec<El> {
+    said_beside(s).into_iter().enumerate().map(|(i, note)| parts::words(note, META, theme::ink2(), k).wrap().key(format!("home-note-{i}"))).collect()
+}
+
+/// That this computer's couldn't be read, if so.
+fn trouble(s: &App) -> Option<String> {
+    let again = if s.ov.inbox.reading() || s.link.opening() { " Trying again." } else { "" };
+    (s.ov.own() == Own::Failed).then(|| format!("Couldn't read what needs you on {}.{again}", crate::pairing::here()))
 }
 
 fn problem(s: &App, k: &Kit) -> Option<El> {
-    let again = if s.ov.inbox.reading() || s.link.opening() { " Trying again." } else { "" };
-    (s.ov.own() == Own::Failed).then(|| crate::over::decisions_page::problem(format!("Couldn't read what needs you on {}.{again}", crate::pairing::here()), k))
+    trouble(s).map(|said| crate::over::decisions_page::problem(said, k))
 }
 
 fn nothing(s: &App) -> &'static str {

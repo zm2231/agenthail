@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::cmp::Reverse;
 use std::rc::Rc;
 
-use rune::{El, GrowthSpec, ScrollSpec, Tx, col, el, icon, row};
+use rune::{El, GrowthSpec, ScrollSource, ScrollSpec, Tx, col, el, icon, row};
 use rune_kit::Kit;
 use rune_theme_opencode::icons;
 
@@ -43,6 +43,10 @@ pub struct Showing {
     decision: String,
     asked: Option<String>,
     said: Option<String>,
+    /// What the page says above it, which can come later and push it down.
+    above: Vec<String>,
+    /// The person scrolled since it said that, so the page stays where they put it.
+    scrolled: Rc<Cell<bool>>,
 }
 
 impl Default for Opened {
@@ -83,6 +87,10 @@ fn settles(s: &App, e: El) -> El {
 }
 
 fn watched(s: &App, scroller: El) -> El {
+    if let Opened::Settled(_, Some(showing)) = &s.ov.home {
+        let scrolled = showing.scrolled.clone();
+        return scroller.chain_scroll_offset(move |at| scrolled.set(scrolled.get() || at.source == ScrollSource::Direct));
+    }
     let Opened::Arriving { scrolled } = &s.ov.home else { return scroller };
     if crate::shell::swipe::peeking(s) {
         return scroller;
@@ -191,18 +199,27 @@ fn show_note(left: u8, typed: Option<String>, tx: &mut Tx) {
     });
 }
 
+/// What's said over the cards of what the lists couldn't be read of.
+fn above(s: &App) -> Vec<String> {
+    if crate::ui::connect::unreached(s) { Vec::new() } else { super::trouble(s).into_iter().chain(super::said_beside(s)).collect() }
+}
+
 fn follows(s: &App, d: &Decision) -> El {
-    let now = Showing { decision: d.id(), asked: decision_card::asked(s, d).map(str::to_string), said: crate::over::inbox::note_of(&s.ov.inbox, d) };
-    let end = el().key(format!("home-showing-{}-{}", now.asked.as_deref().unwrap_or_default(), now.said.as_deref().unwrap_or_default())).w_full();
+    let now = Showing { decision: d.id(), asked: decision_card::asked(s, d).map(str::to_string), said: crate::over::inbox::note_of(&s.ov.inbox, d), above: above(s), scrolled: Rc::default() };
+    let end = el().key(format!("home-showing-{}-{}-{}", now.asked.as_deref().unwrap_or_default(), now.said.as_deref().unwrap_or_default(), now.above.join(" "))).w_full();
     if crate::shell::swipe::peeking(s) {
         return end;
     }
     end.on_mount(move |s: &mut App, tx: &mut Tx| {
         let Opened::Settled(_, showing) = &mut s.ov.home else { return };
-        let was = showing.replace(now.clone()).filter(|was| was.decision == now.decision);
+        let was = showing.take().filter(|was| was.decision == now.decision);
+        // One that says the same as before goes on as it was.
+        let same = was.as_ref().filter(|was| was.said == now.said).map(|was| was.scrolled.clone());
+        let left = same.as_ref().is_some_and(|scrolled| scrolled.get());
+        *showing = Some(Showing { scrolled: same.unwrap_or_default(), ..now.clone() });
         match was {
             Some(was) if was.asked != now.asked => reveal_top(tx),
-            Some(was) if was.said != now.said && now.said.is_some() => reveal_note(SETTLES, tx),
+            Some(was) if now.said.is_some() && (was.said != now.said || was.above != now.above && !left) => reveal_note(SETTLES, tx),
             _ => {}
         }
     })

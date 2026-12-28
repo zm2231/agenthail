@@ -213,6 +213,15 @@ fn send_settings(s: &mut App, busy: &str, rekeyed: HashMap<String, String>, queu
     moved || !left.is_empty()
 }
 
+/// Drops what was said of an answer that never got there.
+pub(crate) fn unsay(s: &mut App, id: &str, request: &str) {
+    if let Some(said) = s.answer_status.remove(request)
+        && s.status_line.get(id) == Some(&said)
+    {
+        s.status_line.remove(id);
+    }
+}
+
 fn take_requests(s: &mut App, id: String, requests: Vec<OpenRequest>, fetched_at: std::time::Instant) -> bool {
     if s.requests_at.get(&id).is_some_and(|newest| *newest > fetched_at) {
         return false;
@@ -222,12 +231,9 @@ fn take_requests(s: &mut App, id: String, requests: Vec<OpenRequest>, fetched_at
     let reopened = s.reopen_undelivered(&requests, fetched_at);
     let mut moved = !reopened.is_empty() || over::request_led(s, &id) != led;
     for request in reopened {
-        if let Some(said) = s.answer_status.remove(&request)
-            && s.status_line.get(&id) == Some(&said)
-        {
-            s.status_line.remove(&id);
-        }
+        unsay(s, &id, &request);
     }
+    moved |= over::inbox::still_asked(s, &id, &requests, fetched_at);
     if requests.iter().any(|r| !s.is_settled(&r.id) && !s.answer_status.contains_key(&r.id)) && s.status_line.get(&id).is_some_and(|l| s.answer_status.values().any(|a| a == l)) {
         moved |= s.status_line.remove(&id).is_some();
     }
@@ -270,6 +276,7 @@ fn answered(s: &mut App, id: String, request: String, result: Result<(), feed::c
             format!("Not answered: {}", error.message)
         }
     };
+    over::inbox::tell_elsewhere(s, &id, &status);
     note(s, &id, status.clone());
     s.answer_status.insert(request, status);
     fetch_requests_at(s, &id, &[0, 2000, 6000, 9000]);

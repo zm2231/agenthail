@@ -185,7 +185,7 @@ fn state_lines(s: &App, d: &Decision, k: &Kit) -> Vec<El> {
     match inbox::note_of(st, d).map(named) {
         Some(note) if note.starts_with("Sent, not confirmed") || note.starts_with("Fixture mode") => out.push(text(note).font(k.text(META)).color(agenthail_ui::theme::ink2()).wrap()),
         Some(note) => out.push(text(note).font(k.text(META)).color(agenthail_ui::theme::fail()).wrap()),
-        None if st.unconfirmed.contains(&d.hold_key()) => out.push(text("Sent, not confirmed".to_string()).font(k.text(META)).color(agenthail_ui::theme::ink2())),
+        None if st.unconfirmed.contains(&d.hold_key()) || d.requests.iter().any(|r| s.is_settled(&r.id) && s.answer_status.get(&r.id).is_some_and(|said| said.starts_with("Sent, not confirmed"))) => out.push(text("Sent, not confirmed".to_string()).font(k.text(META)).color(agenthail_ui::theme::ink2())),
         None => {}
     }
     out
@@ -193,6 +193,9 @@ fn state_lines(s: &App, d: &Decision, k: &Kit) -> Vec<El> {
 
 pub fn card(s: &App, d: &Decision, questions_max: Option<f32>, k: &Kit, main_kit: &Kit) -> El {
     let id = d.id();
+    if !crate::shell::keep::is_under() {
+        s.ov.inbox.cards.borrow_mut().entry(s.windows.current()).or_default().insert(id.clone());
+    }
     let tag = format!("ask-card-{id}");
     let kind = kind(s, d);
     let title = heading(&s.ov.d, d, if let Kind::Question(request, _) = &kind { Some(*request) } else { None });

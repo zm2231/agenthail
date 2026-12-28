@@ -44,8 +44,8 @@ impl Route {
 
     fn sending(&self, s: &App, request: &str) -> bool {
         match self {
-            Route::Session(_) => s.answering.as_deref() == Some(request),
-            Route::Decision(d) => s.ov.inbox.acting.contains(&d.id()),
+            Route::Session(id) => s.answering.as_deref() == Some(request) || crate::over::inbox::sending(s, id, request),
+            Route::Decision(d) => s.ov.inbox.acting.contains(&d.id()) || s.answering.as_deref() == Some(request),
         }
     }
 }
@@ -595,11 +595,18 @@ pub(crate) fn choice_el(i: usize, c: Choice, busy: bool, route: &Route, k: &Kit)
     card_el.on_press(move |s: &mut App| route.answer(s, &request, Response::picks(choices.clone(), Default::default())))
 }
 
+/// Whether the chat's own card can't answer it now. Its decision's card may have.
+fn busy_here(s: &App, chat: &str, request: &str) -> bool {
+    s.answering.is_some() || crate::over::inbox::sending(s, chat, request) || crate::over::inbox::unsure(s, chat, request)
+}
+
 fn pager_target(s: &App, route: &Route) -> Option<(Route, OpenRequest, bool)> {
     let (route, request, busy) = match route {
         Route::Session(owner) => {
             let x = session(s, owner).filter(|x| !x.archived)?;
-            (Route::Session(x.id.clone()), open_request(s, x)?.clone(), s.answering.is_some())
+            let request = open_request(s, x)?.clone();
+            let busy = busy_here(s, &x.id, &request.id);
+            (Route::Session(x.id.clone()), request, busy)
         }
         Route::Decision(d) => {
             let d = s.ov.inbox.inbox.as_ref()?.decisions.iter().find(|x| x.id() == d.id())?.clone();
@@ -681,7 +688,7 @@ pub(crate) fn questions(open: &[&OpenRequest]) -> usize {
 pub(crate) fn waiting_card(s: &App, x: &Session, pick: fn(&OpenRequest) -> bool, roomy: bool, k: &Kit) -> El {
     let open: Vec<&OpenRequest> = open_requests(s, x).into_iter().filter(|r| pick(r)).collect();
     let shown = shown_of(s, &x.id, &open);
-    let busy = s.answering.is_some();
+    let busy = shown.map_or(s.answering.is_some(), |r| busy_here(s, &x.id, &r.id));
     if let Some(place) = shown.is_none().then(|| feed::inspect::unreached(x)).flatten() {
         return unreached_card(s, x, place, roomy, k);
     }

@@ -661,6 +661,13 @@ impl RespondError {
         self.status == 409 && self.code == OUTCOME_UNKNOWN
     }
 
+    /// Whether this is what became of the request's key, which every later try under it is told too. One that never got
+    /// there, or was turned away before its key was looked at, says nothing of an earlier try.
+    pub fn settles_key(&self) -> bool {
+        let unread = matches!(self.status, 0 | 401 | 503) || matches!(self.code.as_str(), "host_unproven" | "action_reservation_failed" | "action_receipt_invalid");
+        self.answered && !unread && (!self.maybe_delivered || self.outcome_unknown())
+    }
+
     fn from_transport(error: &ureq::Transport) -> Self {
         RespondError { message: transport_words(error).into(), code: String::new(), maybe_delivered: !unsent(error), reply: Value::Null, answered: false, status: 0 }
     }
@@ -1243,6 +1250,9 @@ mod respond_error_tests {
         let e = RespondError::from_status("send", 409, r#"{"error":{"code":"action_outcome_unknown","message":"This request was interrupted before its outcome was recorded, so it may have happened."},"sessionId":"s1"}"#);
         assert!(e.maybe_delivered && e.answered && e.outcome_unknown());
         assert_eq!(e.message, "This request was interrupted before its outcome was recorded, so it may have happened.");
+        let settles = |status, code: &str| RespondError::from_status("send", status, &format!(r#"{{"error":{{"code":"{code}","message":"x"}}}}"#)).settles_key();
+        assert!(e.settles_key() && settles(400, "invalid_request") && settles(500, "registry_error"), "the key gets the same reply from now on");
+        assert!(!settles(504, "timeout") && !settles(503, "unavailable") && !settles(401, "unauthorized") && !settles(403, "host_unproven") && !settles(500, "action_reservation_failed"), "an earlier try may have got there");
         let conflict = RespondError::from_status("send", 409, r#"{"error":{"code":"read_state_conflict","message":"moved on"}}"#);
         assert!(!conflict.maybe_delivered && !conflict.outcome_unknown());
         assert!(!RespondError::from_status("send", 502, r#"{"error":{"code":"action_outcome_unknown","message":"x"}}"#).outcome_unknown());
