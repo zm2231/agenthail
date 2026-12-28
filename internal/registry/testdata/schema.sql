@@ -56,6 +56,7 @@
 -- migration 2026-12-17-computers-form-one-network
 -- migration 2026-12-19-agents-launch-servers-through-agenthail
 -- migration 2026-12-22-a-phone-asleep-keeps-its-place
+-- migration 2026-12-23-the-ledger-log-is-read-by-owner-position
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -144,6 +145,9 @@ CREATE INDEX idle_compactions_queue ON idle_compactions(queue_id) WHERE queue_id
 
 -- index ledger_events_origin
 CREATE UNIQUE INDEX ledger_events_origin ON ledger_events(project_key, actor_host_id, origin_seq) WHERE origin_seq > 0;
+
+-- index ledger_events_owner
+CREATE INDEX ledger_events_owner ON ledger_events(project_key, owner_seq) WHERE owner_seq > 0;
 
 -- index ledger_events_project
 CREATE INDEX ledger_events_project ON ledger_events(project_key, seq);

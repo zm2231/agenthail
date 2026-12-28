@@ -336,11 +336,13 @@ func TestLogsThatAgreeAgainByTheTimeTheyAreReadTellNobody(t *testing.T) {
 		if _, err := s.mac.reg.WriteDB().Exec(changed+`owner_seq=?`, widgetKey, head); err != nil {
 			t.Error(err)
 		}
+		s.mac.daemon.ledgerStore().Forget(widgetKey)
 	}
 	s.owner.gate.beforeLedgerRead.Store(&read)
 	if _, err := s.owner.reg.WriteDB().Exec(changed+`seq=?`, widgetKey, head); err != nil {
 		t.Fatal(err)
 	}
+	s.owner.daemon.ledgerStore().Forget(widgetKey)
 	s.sync(t)
 	if s.owner.gate.beforeLedgerRead.Load() != nil {
 		t.Fatal("this host never read the owner's events to explain the difference")
@@ -363,6 +365,7 @@ func TestTheLeadHearsOfAStopAfterAHoldAtTheSamePosition(t *testing.T) {
 	if _, err := s.owner.reg.WriteDB().Exec(`UPDATE ledger_events SET ref='changed' WHERE project_key=? AND seq=3`, widgetKey); err != nil {
 		t.Fatal(err)
 	}
+	s.owner.daemon.ledgerStore().Forget(widgetKey)
 	s.sync(t)
 	if view := syncViewOf(t, s.mac); view.Held == "" || view.FirstDiff != 3 {
 		t.Fatalf("sync status: %+v", view)
@@ -403,6 +406,7 @@ func ageLastEvent(t *testing.T, s sharedLedger) {
 			if _, err := node.reg.WriteDB().Exec(`UPDATE ledger_events SET created_at=? WHERE project_key=? AND `+column+`=?`, old, widgetKey, head); err != nil {
 				t.Fatal(err)
 			}
+			node.daemon.ledgerStore().Forget(widgetKey)
 		}
 	})
 }
@@ -435,6 +439,7 @@ func TestTheSameEventWithOtherContentIsReportedAndNothingChanges(t *testing.T) {
 	if _, err := s.mac.reg.WriteDB().Exec(`UPDATE ledger_events SET payload=CAST(payload AS TEXT)||' ' WHERE project_key=? AND owner_seq=?`, widgetKey, changed); err != nil {
 		t.Fatal(err)
 	}
+	s.mac.daemon.ledgerStore().Forget(widgetKey)
 	before, _ := eventLog(t, widgetKey, s.mac.reg, "owner_seq")
 	words := capturePrompt(t, s.mac, "local-a", "p-held", "words while they differ")
 	s.sync(t)

@@ -72,7 +72,7 @@ func (d Divergence) hidden() Hidden {
 }
 
 func (s *Store) SendHiddenAgain(projectKey, owner string, h Hidden) error {
-	return s.syncWrite(projectKey, true, func(tx *sql.Tx) error {
+	err := s.syncWrite(projectKey, true, func(tx *sql.Tx) error {
 		if current, err := currentOwner(tx, projectKey); err != nil {
 			return err
 		} else if current != owner {
@@ -93,6 +93,8 @@ func (s *Store) SendHiddenAgain(projectKey, owner string, h Hidden) error {
 		_, err = tx.Exec(`UPDATE ledger_state SET owner_cursor=MIN(owner_cursor,?) WHERE project_key=?`, h.First-1, projectKey)
 		return err
 	})
+	s.digests.forget([]string{projectKey})
+	return err
 }
 
 func sameLog(a, b []Event) bool {
