@@ -733,8 +733,3 @@ mod tests {
         assert!(offered_icon("puzzlepiece.extension").is_none());
     }
 }
-
-#[cfg(test)]
-pub fn current_entry_in(s: &App, pane: crate::ui::chat_pane::Id) -> Option<Entry> {
-    crate::ui::chat_pane::draw(s, pane, || current_entry(s))
-}

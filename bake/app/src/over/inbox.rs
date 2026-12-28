@@ -380,11 +380,6 @@ pub fn parked_for_test(s: &mut crate::App, d: &Decision, result: Result<(), Resp
     let _ = s.ov.inbox.tx.send(Done::Acted(Box::new(sending), Came::default(), result.map(|()| None).map_err(|e| (e, d.hold_key()))));
 }
 
-#[cfg(test)]
-pub fn failed_for_test(s: &mut crate::App, started: Instant) {
-    let _ = s.ov.inbox.tx.send(Done::Inbox(started, feed::decisions::Read::Part(feed::decisions::Part::of("", "", "", Err(feed::decisions::Unread::Failed)))));
-}
-
 pub fn rev_seen(s: &mut crate::App, rev: &str) {
     if rev_moved(&mut s.ov.inbox.rev, rev) {
         changed(s);

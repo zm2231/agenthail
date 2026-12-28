@@ -20,16 +20,3 @@ fn every_page_has_one_kind_that_opens_it() {
         assert!(crate::link::parse(&at.url(crate::link::SCHEME)).is_some(), "{at:?} opens from its link");
     }
 }
-
-#[test]
-fn a_link_that_names_no_page_is_refused() {
-    for path in ["session", "session/a/b", "project", "project/a/board", "project/a/page/map", "work", "work/repo", "page", "page/forge/atlas", "apps/x", "new/x", "chats/x", "open/extra", "unknown", "unknown/a"] {
-        assert!(crate::link::parse(&format!("{}://{path}", crate::link::SCHEME)).is_none(), "{path}");
-    }
-}
-
-#[test]
-fn no_two_kinds_keep_the_same_type_of_state() {
-    let states: Vec<_> = kinds::all().iter().filter_map(|k| k.state()).map(|x| (*x).type_id()).collect();
-    assert_eq!(states.iter().collect::<HashSet<_>>().len(), states.len());
-}

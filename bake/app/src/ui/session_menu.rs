@@ -260,11 +260,6 @@ fn close_at(s: &mut App) -> bool {
     open
 }
 
-#[cfg(test)]
-pub fn refreshed_a_while_ago(s: &mut App, id: &str) {
-    s.menus.refreshed.insert(id.to_string(), Instant::now().checked_sub(RETRY).unwrap());
-}
-
 fn failed_now(s: &mut App, id: &str) {
     if super::window::shown_sessions(s).iter().any(|x| x == id) {
         s.menus.refreshed.insert(id.to_string(), Instant::now());
@@ -728,10 +723,4 @@ pub fn drain(s: &mut App) -> bool {
     }
     refresh_shown(s);
     changed
-}
-
-#[cfg(test)]
-pub fn archived_for_test(s: &mut App, id: &str, order: &[&str]) {
-    s.menus.leaving.insert(id.to_string(), order.iter().map(|x| x.to_string()).collect());
-    leave_archived(s, id);
 }

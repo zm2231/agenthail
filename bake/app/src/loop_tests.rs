@@ -251,6 +251,60 @@ pub(crate) fn alone(test: &str) -> bool {
     false
 }
 
+/// What a pretend server is asked: its path, and what's sent with it.
+struct Ask {
+    path: String,
+    body: serde_json::Value,
+}
+
+/// A pretend server, each request on a thread of its own. Gives its address.
+fn pretend(answer: impl Fn(Ask) -> (u16, serde_json::Value) + Send + Sync + 'static) -> String {
+    use std::io::{BufRead, Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let answer = std::sync::Arc::new(answer);
+    std::thread::spawn(move || {
+        for mut stream in listener.incoming().flatten() {
+            let answer = answer.clone();
+            std::thread::spawn(move || {
+                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
+                let (mut first, mut line, mut length) = (String::new(), String::new(), 0);
+                let _ = reader.read_line(&mut first);
+                while reader.read_line(&mut line).unwrap_or(0) > 2 {
+                    if let Some((_, n)) = line.trim_end().split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("content-length")) {
+                        length = n.trim().parse().unwrap_or(0);
+                    }
+                    line.clear();
+                }
+                let mut body = vec![0; length];
+                let _ = reader.read_exact(&mut body);
+                let (status, reply) = answer(Ask { path: first.split_whitespace().nth(1).unwrap_or_default().into(), body: serde_json::from_slice(&body).unwrap_or_default() });
+                let reply = reply.to_string();
+                let _ = write!(stream, "HTTP/1.1 {status} X\r\nX-Agenthail-View-Version: 2\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+            });
+        }
+    });
+    base
+}
+
+/// The app's connection to a server that takes every message, and what it's sent.
+fn takes_messages(rt: &mut Runtime<App>) -> std::sync::mpsc::Receiver<serde_json::Value> {
+    let (heard, messages) = std::sync::mpsc::channel();
+    let base = pretend(move |ask| {
+        if ask.body.to_string().contains("\"message\"") {
+            let _ = heard.send(ask.body);
+        }
+        (200, json!({}))
+    });
+    rt.update(move |s, _| {
+        let endpoint = feed::host::Endpoint::new(&base, feed::host::TokenSource::Given("t".into()));
+        let client = endpoint.client().unwrap();
+        s.hosts = feed::host::Hosts::at(endpoint);
+        s.hosts.connected(client);
+    });
+    messages
+}
+
 fn app(sessions: Vec<Session>, dir: &Dir) -> App {
     let mut app = crate::empty(Overview::recorded(recorded(1, sessions)), false);
     app.sessions = app.ov.d.sessions.clone();

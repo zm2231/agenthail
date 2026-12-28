@@ -92,9 +92,3 @@ fn settle(s: &mut App, found: Found) {
         }
     }
 }
-
-#[cfg(test)]
-pub fn found_for_test(s: &mut App, session: feed::catalog::Session) {
-    let want = s.chats.iter().find_map(|p| p.nav.tabs().iter().find_map(|t| if let State::Resolving { want, .. } = t { Some(want.clone()) } else { None })).expect("a link is waiting");
-    found(s, Found { want, result: Ok(session) });
-}

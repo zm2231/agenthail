@@ -1327,11 +1327,6 @@ fn said(titles: &[String], waits: &[bool]) -> Option<String> {
     (!said.is_empty()).then(|| said.join(" "))
 }
 
-#[cfg(test)]
-pub fn said_for_test(titles: &[&str], waits: &[bool]) -> Option<String> {
-    said(&titles.iter().map(|x| x.to_string()).collect::<Vec<_>>(), waits)
-}
-
 /// Runs a command a plugin declared.
 pub fn call(s: &mut App, plugin: &str, function: &str) -> bool {
     if s.windows.current() != crate::ui::window::MAIN {

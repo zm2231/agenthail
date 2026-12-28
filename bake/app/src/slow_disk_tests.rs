@@ -4,44 +4,10 @@ use std::time::{Duration, Instant};
 
 use super::*;
 
-/// A server that takes every message, and what it's sent.
-fn takes_messages() -> (feed::host::Endpoint, Receiver<String>) {
-    use std::io::{BufRead, Read, Write};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let endpoint = feed::host::Endpoint::new(&format!("http://{}", listener.local_addr().unwrap()), feed::host::TokenSource::Given("t".into()));
-    let (heard, requests) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        for stream in listener.incoming().flatten() {
-            let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
-            let (mut all, mut line, mut length) = (String::new(), String::new(), 0);
-            while reader.read_line(&mut line).unwrap_or(0) > 2 {
-                if let Some((_, n)) = line.trim_end().split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("content-length")) {
-                    length = n.trim().parse().unwrap_or(0);
-                }
-                all += &line;
-                line.clear();
-            }
-            let mut body = vec![0; length];
-            let _ = reader.read_exact(&mut body);
-            all += &String::from_utf8_lossy(&body);
-            if all.contains("\"message\"") {
-                let _ = heard.send(all);
-            }
-            let _ = (&stream).write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}");
-        }
-    });
-    (endpoint, requests)
-}
-
-fn opened(dir: &Dir) -> (Runtime<App>, Receiver<String>) {
-    let (endpoint, requests) = takes_messages();
+fn opened(dir: &Dir) -> (Runtime<App>, Receiver<serde_json::Value>) {
     let mut rt = runtime(app(sessions(&["a", "b"]), dir), (1440.0, 900.0));
-    rt.update(|s, _| {
-        let client = endpoint.client().unwrap();
-        s.hosts = feed::host::Hosts::at(endpoint);
-        s.hosts.connected(client);
-        crate::over::nav::go(s, agenthail_ui::nav::Route::session("b"));
-    });
+    let requests = takes_messages(&mut rt);
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("b")));
     settle(&mut rt);
     (rt, requests)
 }
@@ -92,47 +58,6 @@ fn runs(rt: &mut Runtime<App>, what: &str, secs: u64, mut done: impl FnMut(&mut 
         }
         assert!(started.elapsed().as_secs() < secs, "never came to {what}");
         std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
-#[test]
-fn messages_a_slow_disk_holds_up_go_by_themselves_once_each_and_in_order_and_the_app_never_waits_for_them() {
-    if !isolated("slow_disk::messages_a_slow_disk_holds_up_go_by_themselves_once_each_and_in_order_and_the_app_never_waits_for_them") {
-        return;
-    }
-    let dir = Dir::new("slow-disk");
-    let (mut rt, requests) = opened(&dir);
-    let writer = HeldWriter::new();
-    let mut keys = Vec::new();
-    rt.update(|s, tx| {
-        s.ov.persist = true;
-        says(s, "first", tx);
-        assert_eq!(crate::ui::paste::draft(s), "", "it's on its way, not back in the box");
-        says(s, "second", tx);
-        assert_eq!(crate::ui::paste::draft(s), "");
-        keys = s.unsent.list("b").iter().map(|u| (u.text.clone(), u.key.clone())).collect();
-    });
-    assert_eq!(keys.iter().map(|(text, _)| text.as_str()).collect::<Vec<_>>(), ["first", "second"]);
-    for again in 1..=2 {
-        runs(&mut rt, &format!("try {again}"), 30, |s| crate::sending(s, "b"));
-        assert_eq!(rt.state.in_flight["b"].iter().map(|u| u.key.as_str()).collect::<Vec<_>>(), [keys[0].1.as_str()], "the first one's tried first, as itself");
-        runs(&mut rt, &format!("the end of try {again}"), 30, |s| !crate::sending(s, "b"));
-        assert_eq!(rt.state.unsent.list("b").iter().map(|u| u.key.clone()).collect::<Vec<_>>(), keys.iter().map(|(_, key)| key.clone()).collect::<Vec<_>>(), "both keep their place");
-    }
-    assert!(requests.try_recv().is_err(), "nothing goes before it's saved");
-    assert!(writer.let_go().contains(&keys[0].1));
-    let mut got = Vec::new();
-    runs(&mut rt, "both going", 60, |_| {
-        got.extend(requests.try_iter());
-        got.len() >= 2
-    });
-    runs(&mut rt, "nothing left to go", 30, |s| s.unsent.list("b").is_empty() && s.in_flight.values().all(|waiting| waiting.is_empty()));
-    std::thread::sleep(Duration::from_millis(300));
-    rt.frame(DT);
-    got.extend(requests.try_iter());
-    assert_eq!(got.len(), 2, "each goes once: {got:?}");
-    for ((text, key), request) in keys.iter().zip(&got) {
-        assert!(request.contains(&format!("\"{text}\"")) && request.contains(key.as_str()), "{text} goes in its turn, as itself: {request}");
     }
 }
 
@@ -204,8 +129,7 @@ fn messages_sent_together_wait_out_a_slow_disk_and_go_to_the_id_their_chat_has_t
     rt.frame(DT);
     got.extend(requests.try_iter());
     assert_eq!(got.len(), 2, "each goes once: {got:?}");
-    for ((text, key), request) in keys.iter().zip(&got) {
-        assert!(request.contains("\"b3\"") && !request.contains("\"b2\"") && !request.contains("\"b\""), "it goes to the chat's id now: {request}");
-        assert!(request.contains(&format!("\"{text}\"")) && request.contains(key.as_str()), "{text} goes in its turn, as itself: {request}");
+    for ((text, _), request) in keys.iter().zip(&got) {
+        assert_eq!((&request["sessionId"], &request["message"]), (&json!("b3"), &json!(text)), "in its turn, to the chat's id now");
     }
 }

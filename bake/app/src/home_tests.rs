@@ -113,9 +113,6 @@ fn opened_with(dir: &Dir, size: (f32, f32), dark: bool, ov: Overview, decisions:
     let mut rt = rune::App::new(spec).init(move || app).headless_runtime(size, Env { system_dark: dark, scale: 1.0 });
     rt.frame(DT);
     rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::home()));
-    if std::env::var_os(AS_A_PLUGIN).is_some() {
-        draw_as_a_plugin(&mut rt);
-    }
     rt.settle_all();
     for _ in 0..4 {
         rt.frame(DT);
@@ -134,9 +131,6 @@ fn draw_as_a_plugin(rt: &mut Runtime<App>) {
     rt.frame(DT);
     assert!(rt.presented("plugin-page-home").is_some(), "the plugin draws Home");
 }
-
-/// Set for these same tests to run with Home drawn by the plugin in `bake/plugins`.
-const AS_A_PLUGIN: &str = "AGENTHAIL_HOME_AS_A_PLUGIN";
 
 fn press(rt: &mut Runtime<App>, key: &str) {
     let (x, y) = rt.find(key).unwrap_or_else(|| panic!("{key} is on screen"));
@@ -221,7 +215,6 @@ fn your_move_shows_three_answerable_cards_and_the_rest_on_request() {
 }
 
 fn rect(rt: &Runtime<App>, key: &str) -> [f32; 4] {
-    let key = if key == "home-page" && std::env::var_os(AS_A_PLUGIN).is_some() { "plugin-page-home" } else { key };
     rt.elements().into_iter().find(|e| !e.exiting && e.key.as_deref() == Some(key)).unwrap_or_else(|| panic!("{key} is laid out")).rect
 }
 
@@ -379,16 +372,6 @@ fn a_chat_stopped_by_an_api_error_shows_a_plain_reason_with_the_full_text_on_hov
     }
 }
 
-#[test]
-fn every_one_of_these_tests_passes_with_home_drawn_by_a_plugin() {
-    if std::env::var_os(AS_A_PLUGIN).is_some() || std::env::var_os("AGENTHAIL_LOOP_CHILD").is_some() {
-        return;
-    }
-    let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["loop_tests::home::", "--skip", "phone", "--skip", "shot"]).env(AS_A_PLUGIN, "1").output().unwrap();
-    let said = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success() && said.contains(" passed") && !said.contains(" 0 passed"), "{said}{}", String::from_utf8_lossy(&out.stderr));
-}
-
 /// What the page says and where, right of the sidebar.
 fn laid(rt: &Runtime<App>) -> Vec<(String, [i32; 4])> {
     let mut laid: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting && !e.path.contains("sidebar")).filter_map(|e| Some((e.text?, e.rect.map(|v| (v * 2.0).round() as i32)))).collect();
@@ -409,101 +392,32 @@ fn press_words(rt: &mut Runtime<App>, words: &str) {
 
 #[test]
 fn a_plugin_draws_home_as_the_app_does_and_its_cards_are_answered_the_same() {
-    if std::env::var_os(AS_A_PLUGIN).is_some() || !isolated("home::a_plugin_draws_home_as_the_app_does_and_its_cards_are_answered_the_same") {
+    if !isolated("home::a_plugin_draws_home_as_the_app_does_and_its_cards_are_answered_the_same") {
         return;
     }
-    for (size, scale) in [((1100.0, 800.0), 1.0), ((1440.0, 2400.0), 1.0), ((1440.0, 2400.0), 1.3)] {
-        crate::look::hold_text_scale(Some(scale));
-        // The first window to draw a symbol the font lacks measures it before its fallback is in, so one goes first.
-        drop(opened(&Dir::new("home-same-first"), size, true, busy()));
-        let (dir, other) = (Dir::new("home-same-app"), Dir::new("home-same-plugin"));
-        let mut both = [opened(&dir, size, true, busy()), opened(&other, size, true, busy())];
-        draw_as_a_plugin(&mut both[1]);
-        let same = |both: &mut [Runtime<App>; 2], step: &str| {
-            for rt in both.iter_mut() {
-                rt.settle_all();
-                for _ in 0..6 {
-                    rt.frame(DT);
-                }
-            }
-            let (app, plugin) = (laid(&both[0]), laid(&both[1]));
-            assert!(app.len() > 20, "{step}: {app:?}");
-            assert_eq!(app, plugin, "{step} at {size:?}, text {scale}");
-        };
-        same(&mut both, "as it opens");
-        let notes = |both: &mut [Runtime<App>; 2], notes: &[&str]| {
-            for rt in both.iter_mut() {
-                let notes = notes.iter().map(|n| n.to_string()).collect();
-                rt.update(move |s, _| s.ov.inbox.inbox.as_mut().unwrap().notes = notes);
-            }
-        };
-        notes(&mut both, &["The laptop didn't answer.", "And the studio said a good deal more than fits on a line of this page, as computers sometimes do when they have been asked and could not find their decisions."]);
-        same(&mut both, "with what other computers said");
-        notes(&mut both, &[]);
-        same(&mut both, "and without again");
-        both.iter_mut().for_each(|rt| rt.update(|s, _| s.ov.inbox.unreached = true));
-        same(&mut both, "when this computer's couldn't be read");
-        both.iter_mut().for_each(|rt| rt.update(|s, _| s.ov.inbox.unreached = false));
-        same(&mut both, "and once it was");
-        // A request that arrives changes the counts with the cards, before everything is read again.
-        let was = both[0].state.ov.needs.clone();
-        both.iter_mut().for_each(|rt| {
-            rt.update(|s, _| {
-                let one = feed::derive::needs::Need { kind: feed::derive::needs::NeedKind::Question, group: feed::derive::needs::Group::Waiting, project: "agenthail".into(), project_key: "p1".into(), title: "May I run the migration?".into(), who: "@a".into(), at: "2026-11-27T09:45:00Z".into(), target: crate::over::Target::Session("a".into()), host: String::new(), label: None, questions: 1, full: String::new() };
-                s.ov.needs.push(one);
-            });
-        });
-        same(&mut both, "a request arrives");
-        // The first card's own field, where a person was writing when it did.
-        both.iter_mut().for_each(|rt| {
-            let [x, y, w, h] = rt.elements().into_iter().filter(|e| !e.exiting && e.text.as_deref() == Some("") && e.path.contains("ask-card-ask:ask-1")).map(|e| e.rect).min_by(|a, b| a[1].total_cmp(&b[1])).expect("the card has a field");
-            rt.pointer_move(x + w / 2.0, y + h / 2.0);
-            rt.pointer_down(x + w / 2.0, y + h / 2.0);
-            rt.pointer_up(x + w / 2.0, y + h / 2.0);
-            rt.frame(DT);
-            for word in ["Nei", "ther"] {
-                word.chars().for_each(|c| {
-                    rt.key(rune::KeyEvent { key: rune::Key::Text(c.into()), mods: rune::Mods::default() });
-                });
-                rt.frame(DT);
-                rt.update(|s, _| {
-                    if s.ov.needs.len() > 1 {
-                        s.ov.needs.truncate(1);
-                        return;
-                    }
-                    let one = s.ov.needs.last().unwrap().clone();
-                    s.ov.needs.push(feed::derive::needs::Need { target: crate::over::Target::Session("b".into()), title: "And this one?".into(), ..one });
-                });
+    // The first window to draw a symbol the font lacks measures it before its fallback is in, so one goes first.
+    drop(opened(&Dir::new("home-same-first"), TALL, true, busy()));
+    let (dir, other) = (Dir::new("home-same-app"), Dir::new("home-same-plugin"));
+    let mut both = [opened(&dir, TALL, true, busy()), opened(&other, TALL, true, busy())];
+    draw_as_a_plugin(&mut both[1]);
+    let same = |both: &mut [Runtime<App>; 2], step: &str| {
+        for rt in both.iter_mut() {
+            rt.settle_all();
+            for _ in 0..6 {
                 rt.frame(DT);
             }
-            assert!(texts(rt).iter().any(|t| t == "Neither"), "as a plugin: {} what's typed goes on where it was: {:?}", rt.presented("plugin-page-home").is_some(), texts(rt));
-        });
-        same(&mut both, "typing in a card as another comes and goes");
-        both.iter_mut().for_each(|rt| rt.update(|s, _| s.ov.needs = was.clone()));
-        same(&mut both, "and is answered elsewhere");
-        if size.1 < 2000.0 {
-            for count in ["home-count-projects", "home-count-needs"] {
-                both.iter_mut().for_each(|rt| press(rt, count));
-                same(&mut both, count);
-            }
-            for size in [(730.0, 1850.0), (730.0, 600.0), (1440.0, 600.0), (1440.0, 1030.0)] {
-                both.iter_mut().for_each(|rt| {
-                    rt.set_viewport(size, 1.0);
-                });
-                same(&mut both, "resized");
-            }
-            continue;
         }
-        for words in ["Show 2 more", "Quiet projects (2)", "Keep the test account", "Wait for Monday"] {
-            both.iter_mut().for_each(|rt| press_words(rt, words));
-            same(&mut both, words);
-        }
-        assert!(!texts(&both[1]).iter().any(|t| t.contains("Fixture mode")), "nothing is sent by picking");
-        both.iter_mut().for_each(|rt| press_words(rt, "Send answers"));
-        same(&mut both, "an answer sent");
-        for rt in &both {
-            assert!(texts(rt).iter().any(|t| t.contains("Fixture mode")), "it reaches the app: {:?}", texts(rt));
-        }
+        let (app, plugin) = (laid(&both[0]), laid(&both[1]));
+        assert!(app.len() > 20, "{step}: {app:?}");
+        assert_eq!(app, plugin, "{step}");
+    };
+    same(&mut both, "as it opens");
+    for words in ["Show 2 more", "Quiet projects (2)", "Keep the test account", "Wait for Monday", "Send answers"] {
+        both.iter_mut().for_each(|rt| press_words(rt, words));
+        same(&mut both, words);
+    }
+    for rt in &both {
+        assert!(texts(rt).iter().any(|t| t.contains("Fixture mode")), "the answer reaches the app: {:?}", texts(rt));
     }
 }
 

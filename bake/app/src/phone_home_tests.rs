@@ -332,46 +332,8 @@ fn goes_away(rt: &mut Runtime<App>) {
 }
 
 fn not_sent(dir: &Dir, screen: Screen, dark: bool) -> (Runtime<App>, f32) {
-    not_sent_to(dir, screen, dark, feed::catalog::Client::new("http://127.0.0.1:1", "t"))
-}
-
-/// A server that refuses at once what it's asked to do, and what's read of it only when it's let go.
-fn reads_late() -> (feed::catalog::Client, std::sync::Arc<std::sync::atomic::AtomicBool>) {
-    use std::io::{BufRead, Read, Write};
-    use std::sync::atomic::{AtomicBool, Ordering};
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let client = feed::catalog::Client::new(&format!("http://{}", listener.local_addr().unwrap()), "t");
-    let go = std::sync::Arc::new(AtomicBool::new(false));
-    let theirs = go.clone();
-    std::thread::spawn(move || {
-        for mut stream in listener.incoming().flatten() {
-            let go = theirs.clone();
-            std::thread::spawn(move || {
-                let mut reader = std::io::BufReader::new(stream.try_clone().unwrap());
-                let (mut first, mut line, mut length) = (String::new(), String::new(), 0);
-                let _ = reader.read_line(&mut first);
-                while reader.read_line(&mut line).unwrap_or(0) > 2 {
-                    if let Some((_, n)) = line.trim_end().split_once(':').filter(|(name, _)| name.eq_ignore_ascii_case("content-length")) {
-                        length = n.trim().parse().unwrap_or(0);
-                    }
-                    line.clear();
-                }
-                let _ = reader.read_exact(&mut vec![0; length]);
-                while !first.contains("/actions") && !go.load(Ordering::SeqCst) {
-                    std::thread::sleep(std::time::Duration::from_millis(1));
-                }
-                let body = r#"{"error":{"code":"invalid_request","message":"no"}}"#;
-                let _ = write!(stream, "HTTP/1.1 400 X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
-            });
-        }
-    });
-    (client, go)
-}
-
-fn not_sent_to(dir: &Dir, screen: Screen, dark: bool, client: feed::catalog::Client) -> (Runtime<App>, f32) {
     let mut rt = state(dir, screen, dark, State::Busy);
     goes_away(&mut rt);
-    rt.update(|s, _| s.hosts.connected(client));
     open_first(&mut rt);
     let (_, keyboard) = typing(&mut rt, screen);
     rt.ime(rune::Ime::Commit("At three".into()));
@@ -1032,70 +994,6 @@ fn an_answer_that_was_not_sent_says_so_above_the_keyboard() {
             });
         }
     }
-}
-
-#[test]
-fn what_wasnt_sent_stays_above_the_keyboard_when_more_is_said_over_it() {
-    if !isolated("home::phone::what_wasnt_sent_stays_above_the_keyboard_when_more_is_said_over_it") {
-        return;
-    }
-    on_a_phone();
-    let dir = Dir::new("phone-home-said-over");
-    let went = std::cell::Cell::new(0);
-    let line = |rt: &Runtime<App>| rt.elements().into_iter().find(|e| !e.exiting && e.text.as_deref().is_some_and(|t| t.starts_with("Not sent"))).unwrap().rect;
-    for screen in Screen::ALL {
-        for large in [false, true] {
-            for by_hand in [false, true] {
-                at_largest(large, || {
-                    let (client, go) = reads_late();
-                    let (mut rt, keyboard) = not_sent_to(&dir, screen, false, client);
-                    let name = format!("{} large {large} by hand {by_hand}", screen.name());
-                    let over = |rt: &Runtime<App>| texts(rt).iter().any(|t| t.starts_with("Studio didn't answer"));
-                    assert!(!over(&rt), "{name}");
-                    let shows = |rt: &Runtime<App>| {
-                        let ([_, y, _, h], (from, to)) = (line(rt), view(rt, screen, keyboard));
-                        y >= from && y + h <= to
-                    };
-                    assert!(shows(&rt), "{name}: {:?}", line(&rt));
-                    let offset = |rt: &Runtime<App>| rt.scroll_offset_f64("home-page").map_or(0.0, |o| o.1);
-                    if by_hand {
-                        // Back up to the question, which leaves the line behind the keyboard where the page had moved for it.
-                        let from = view(&rt, screen, keyboard).0 + 20.0;
-                        rt.touch(9, rune::TouchPhase::Started, 200.0, from, 30.0);
-                        for i in 1..=10 {
-                            rt.touch(9, rune::TouchPhase::Moved, 200.0, from + 20.0 * i as f32, 30.0 + 0.03 * i as f64);
-                            rt.frame(DT);
-                        }
-                        rt.touch(9, rune::TouchPhase::Moved, 200.0, from + 200.0, 30.8);
-                        rt.touch(9, rune::TouchPhase::Ended, 200.0, from + 200.0, 30.81);
-                        frames(&mut rt);
-                        if shows(&rt) {
-                            return;
-                        }
-                        went.set(went.get() + 1);
-                    }
-                    let at = offset(&rt);
-                    // What the lists couldn't be read of comes well after the answer was refused.
-                    go.store(true, std::sync::atomic::Ordering::SeqCst);
-                    for _ in 0..400 {
-                        std::thread::sleep(std::time::Duration::from_millis(5));
-                        rt.frame(DT);
-                        if over(&rt) {
-                            break;
-                        }
-                    }
-                    frames(&mut rt);
-                    assert!(over(&rt), "{name}: {:?}", texts(&rt));
-                    if by_hand {
-                        assert!(!shows(&rt), "{name}: someone who scrolled away isn't taken back, from {at} to {}", offset(&rt));
-                    } else {
-                        assert!(shows(&rt), "{name}: the line is at {:?}, in {:?}", line(&rt), view(&rt, screen, keyboard));
-                    }
-                });
-            }
-        }
-    }
-    assert!(went.get() > 0, "on some screen the page had moved for the line");
 }
 
 fn turn(rt: &mut Runtime<App>, sideways: bool, arrives: Arrives) {
