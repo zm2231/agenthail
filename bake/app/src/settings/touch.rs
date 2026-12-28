@@ -149,7 +149,8 @@ fn swiped(s: &mut Prefs, d: &mut Drag, far: f32, still: bool, tx: &mut Tx) {
             let at = Instant::now() + LANDS_IN;
             slide.lands = Some((at, commit));
             slide.release(commit, speed);
-            agenthail_ui::wake::by(at);
+            // As for a page in the main window.
+            s.wake.until(tx, at);
             tx.live_only();
         }
     }

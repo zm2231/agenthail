@@ -400,8 +400,9 @@ impl Decision {
             || std::iter::once(self).chain(&self.covers).any(|c| !c.work_item.is_empty() && parked_hold(&c.host, &c.work_item) == key)
     }
 
-    pub fn asks_secret(&self, key: &str) -> bool {
-        self.requests.iter().any(|r| r.asks_secret() && request_hold(&self.session_id, &r.id) == key)
+    /// Whether this holds one of its questions, and not the decision's state or its work.
+    pub fn asks(&self, key: &str) -> bool {
+        self.requests.iter().any(|r| request_hold(&self.session_id, &r.id) == key)
     }
 
     pub fn named(&self) -> Option<String> {

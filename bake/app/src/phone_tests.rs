@@ -126,6 +126,36 @@ pub(super) fn frames<S: 'static>(rt: &mut Runtime<S>) {
     }
 }
 
+/// Until a swipe let go of has landed. It lands by the real clock, so no number of frames is sure to be enough.
+pub(super) fn landed(rt: &mut Runtime<App>) {
+    // The app hears that the finger lifted with this one.
+    rt.frame(DT);
+    let started = std::time::Instant::now();
+    while crate::shell::swipe::sliding(&rt.state) {
+        assert!(started.elapsed() < WAIT, "the swipe never landed");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        rt.frame(DT);
+    }
+    frames(rt);
+}
+
+/// Runs a window in real time as a phone does, with a frame only when something moves, its bell rings or a wake is due,
+/// until `done`.
+pub(super) fn left_alone<S: 'static>(rt: &mut Runtime<S>, bell: &feed::wake::Bell, what: &str, done: impl Fn(&Runtime<S>) -> bool) {
+    let started = std::time::Instant::now();
+    let mut last = started;
+    while !done(rt) {
+        // Sooner than anything else would wake it.
+        assert!(started.elapsed() < WAIT / 2, "{what}: nothing wakes the app");
+        std::thread::sleep(std::time::Duration::from_millis(4));
+        let since = last.elapsed().as_secs_f64();
+        if rt.animating() || rt.wake_deadline().is_some_and(|due| due <= rt.clock() + since) || bell.rung() {
+            rt.frame(since);
+            last = std::time::Instant::now();
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Arrives {
     Together,

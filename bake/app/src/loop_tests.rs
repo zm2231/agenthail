@@ -84,6 +84,8 @@ mod phone_pages;
 mod phone_frame;
 #[path = "home_tests.rs"]
 mod home;
+#[path = "answers_tests.rs"]
+mod answers;
 #[path = "need_count_tests.rs"]
 mod need_count;
 #[path = "panel_tabs_tests.rs"]
