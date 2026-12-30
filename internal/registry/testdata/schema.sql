@@ -56,6 +56,7 @@
 -- migration 2026-12-17-computers-form-one-network
 -- migration 2026-12-19-agents-launch-servers-through-agenthail
 -- migration 2026-12-22-a-phone-asleep-keeps-its-place
+-- migration 2026-12-23-project-ledger-keys-are-kept
 
 -- index action_receipts_updated
 CREATE INDEX action_receipts_updated ON action_receipts(updated_at) WHERE status='completed';
@@ -391,6 +392,12 @@ CREATE TABLE catalog_events (
 
 -- table catalog_presentation_version
 CREATE TABLE catalog_presentation_version (
+	id INTEGER PRIMARY KEY CHECK (id=1),
+	version INTEGER NOT NULL
+);
+
+-- table catalog_project_version
+CREATE TABLE catalog_project_version (
 	id INTEGER PRIMARY KEY CHECK (id=1),
 	version INTEGER NOT NULL
 );
@@ -2084,6 +2091,32 @@ BEGIN
 	UPDATE catalog_presentation_version SET version=version+1;
 	DELETE FROM catalog_row_changes WHERE session_id IN (SELECT id FROM (SELECT NEW.session_id AS id UNION SELECT OLD.session_id) WHERE id<>'');
 	INSERT INTO catalog_row_changes(session_id) SELECT id FROM (SELECT NEW.session_id AS id UNION SELECT OLD.session_id) WHERE id<>'';
+END;
+
+-- trigger catalog_project_version_added
+CREATE TRIGGER catalog_project_version_added AFTER INSERT ON catalog_sessions
+BEGIN
+	UPDATE catalog_project_version SET version=version+1;
+END;
+
+-- trigger catalog_project_version_changed
+CREATE TRIGGER catalog_project_version_changed AFTER UPDATE OF session_id,host_project ON catalog_sessions
+WHEN NEW.session_id IS NOT OLD.session_id OR NEW.host_project IS NOT OLD.host_project
+BEGIN
+	UPDATE catalog_project_version SET version=version+1;
+END;
+
+-- trigger catalog_project_version_host
+CREATE TRIGGER catalog_project_version_host AFTER UPDATE OF id,host_id ON sessions
+WHEN (NEW.id IS NOT OLD.id OR NEW.host_id IS NOT OLD.host_id) AND EXISTS (SELECT 1 FROM catalog_sessions WHERE session_id IN (OLD.id,NEW.id))
+BEGIN
+	UPDATE catalog_project_version SET version=version+1;
+END;
+
+-- trigger catalog_project_version_removed
+CREATE TRIGGER catalog_project_version_removed AFTER DELETE ON catalog_sessions
+BEGIN
+	UPDATE catalog_project_version SET version=version+1;
 END;
 
 -- trigger catalog_retired_version_archived
