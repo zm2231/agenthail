@@ -110,11 +110,11 @@ export async function startKernel(options: {
 		return mine;
 	};
 	const allow = async (home: Place, name: string, on: boolean) => {
-		const plugin = here.plugins().find((one) => one.name === name && one.home === home);
-		if (!plugin) throw Object.assign(new Error(`there is no plugin ${name} there`), { code: "not_found" });
+		const named = here.plugins().filter((one) => one.name === name && one.home === home);
+		if (named.length === 0) throw Object.assign(new Error(`there is no plugin ${name} there`), { code: "not_found" });
+		if (on && named.length > 1) throw Object.assign(new Error(`${named.length} plugins there are called ${name}; rename one first`), { code: "invalid" });
 		const allowed = await readAllowed(allowedFile);
-		const key = allowedKey(home, name, plugin.folder);
-		on ? allowed.add(key) : allowed.delete(key);
+		for (const { folder } of named) on ? allowed.add(allowedKey(home, name, folder)) : allowed.delete(allowedKey(home, name, folder));
 		await writeAllowed(allowedFile, allowed);
 		return apply();
 	};
