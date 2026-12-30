@@ -6,7 +6,6 @@ use rune_theme_opencode::icons;
 
 use agenthail_ui::form::{self, Form};
 use agenthail_ui::page::Page;
-use crate::over::PHASES;
 use crate::over::next_need;
 use crate::App;
 
@@ -212,18 +211,40 @@ impl Step {
     }
 }
 
-pub fn stepper(w: &feed::derive::Work, step: &Step, k: &Kit) -> El {
-    match feed::derive::phase::shown_step(&w.phase, &w.state) {
-        Some(phase) => steps(phase, step, &w.steps, k),
-        None => step_word(w, k),
+pub const STEPS: &str = "work-steps";
+/// The narrowest a step's name can be and still be read.
+const STEP_MIN: f32 = 56.0;
+
+/// Every step with its name, which takes two lines or is cut where there are many. Too narrow for that, only the one it's
+/// on is named.
+pub fn stepper(s: &App, w: &feed::derive::Work, step: &Step, k: &Kit) -> El {
+    let Some(at) = w.shown_step() else { return step_word(w, k) };
+    let its = w.shown_steps();
+    if its.is_default() {
+        return steps(at, step, &its, None, k);
     }
+    let cell = fit_width(s, STEPS).map(|width| width / its.count() as f32);
+    let shown = if cell.is_some_and(|cell| cell < k.text_size(STEP_MIN)) { short_steps(&its, at, step, k) } else { steps(at, step, &its, cell, k) };
+    measured(s, col().key(STEPS).w_full(), STEPS.into()).child(shown)
+}
+
+pub fn short_steps(its: &feed::derive::phase::Steps, at: usize, step: &Step, k: &Kit) -> El {
+    let name = text(its.name(at).to_string()).font(k.text(BODY_STRONG)).color(agenthail_ui::theme::ink()).truncate().shrink().min_w(0.0);
+    row().w_full().gap(12.0).items_center().child(super::work_row::phase_meter(Some(at), its.count(), step.color(), k)).child(name)
+}
+
+/// Whether every step's name has room in `cell` on a line of its own.
+pub fn steps_fit(names: &feed::derive::phase::Steps, at: usize, cell: f32, k: &Kit) -> bool {
+    names.names().enumerate().all(|(i, n)| rune::text::advance(n, k.text(if i == at { BODY_STRONG } else { META })) + 4.0 <= cell)
 }
 
 pub fn step_word(w: &feed::derive::Work, k: &Kit) -> El {
-    text(feed::derive::phase::step_word(&w.phase, &w.state, &w.steps)).font(k.text(META)).color(weak(k))
+    text(w.step_word()).font(k.text(META)).color(weak(k))
 }
 
-fn steps(phase: usize, step: &Step, names: &feed::derive::phase::Steps, k: &Kit) -> El {
+/// `cell` is the room each has, where the names may need more.
+pub fn steps(phase: usize, step: &Step, names: &feed::derive::phase::Steps, cell: Option<f32>, k: &Kit) -> El {
+    let cell = cell.filter(|cell| !steps_fit(names, phase, *cell, k));
     let mut r = row().w_full().items_start();
     let dot_size = k.text_size(16.0);
     for (i, name) in names.names().enumerate() {
@@ -238,24 +259,28 @@ fn steps(phase: usize, step: &Step, names: &feed::derive::phase::Steps, k: &Kit)
             row().size(dot_size, dot_size).radius(dot_size / 2.0).center().border(1.0, agenthail_ui::theme::line())
         };
         let line_l = el().h(1.0).grow(1.0).fill(if i == 0 { Color::TRANSPARENT } else if done || current { agenthail_ui::theme::ink3() } else { agenthail_ui::theme::line() });
-        let line_r = el().h(1.0).grow(1.0).fill(if i + 1 == PHASES.len() { Color::TRANSPARENT } else if done { agenthail_ui::theme::ink3() } else { agenthail_ui::theme::line() });
+        let line_r = el().h(1.0).grow(1.0).fill(if i + 1 == names.count() { Color::TRANSPARENT } else if done { agenthail_ui::theme::ink3() } else { agenthail_ui::theme::line() });
+        let font = k.text(if current { BODY_STRONG } else { META });
+        let said = text(name.to_string()).font(font).color(if current { agenthail_ui::theme::ink() } else if done { agenthail_ui::theme::ink2() } else { agenthail_ui::theme::ink3() });
+        let said = match cell {
+            None => said,
+            Some(cell) if name.split_whitespace().all(|word| rune::text::advance(word, font) + 4.0 <= cell) => said.max_w(cell - 4.0).align(rune::Align::Center).wrap().max_lines(2).help(name.to_string()),
+            Some(cell) => said.max_w(cell - 4.0).truncate().help(name.to_string()),
+        };
         let step = col()
             .grow(1.0)
             .w(1.0)
             .items_center()
             .gap(8.0)
             .child(row().w_full().items_center().child(line_l).child(dot).child(line_r))
-            .child(text(name.to_string()).font(k.text(if current { BODY_STRONG } else { META })).color(if current { agenthail_ui::theme::ink() } else if done { agenthail_ui::theme::ink2() } else { agenthail_ui::theme::ink3() }));
+            .child(said);
         r = r.child(step);
     }
     r
 }
 
 pub fn mini_shown(w: &feed::derive::Work) -> (Option<usize>, String) {
-    match feed::derive::phase::shown_step(&w.phase, &w.state) {
-        Some(phase) => (Some(phase), w.steps.name(phase).to_string()),
-        None => (None, feed::derive::phase::step_word(&w.phase, &w.state, &w.steps)),
-    }
+    (w.shown_step(), w.step_word())
 }
 
 pub fn section_head(title: &str, count: Option<usize>, trailing: Option<El>, k: &Kit) -> El {

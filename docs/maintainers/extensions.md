@@ -47,6 +47,7 @@ the API and may return a cleanup function, called before the next reload.
 | `ah.badge(value, {mount})` | Sets the badge the apps show on the extension's entry, or with `mount` on that mount's entry. `value` is a whole number (0 clears it, above 9999 shows `9999+`), text of up to 8 characters, or `null` to clear it. Returns the badge as shown, or throws an error with `code` and `message`. The daemon keeps the latest value at once and publishes `extension.badge` `{id}` at most once every 2 seconds per extension, the last change always included. |
 | `ah.db` | The shared SQLite store (`node:sqlite` `DatabaseSync`, WAL), `~/.agenthail/extensions-data/store.db` |
 | `ah.table(name)` | `<id>_<name>` with dashes as underscores: the name an extension's own tables use |
+| `ah.change(part, make, {project})` | Changes a named part of Agenthail, such as `'agenthail.ledger.steps'`: `make` gets it as it is and returns it as it should be. With `project`, a ledger key, only there. The person turns an extension's changes off with `agenthail plugins off <id>` (see [plugins](../../extension-host/README.md)). |
 | `ah.log(...)` | A line in the extension host's log |
 
 Register actions, sources, jobs and handlers while the default export runs;

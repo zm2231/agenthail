@@ -38,7 +38,7 @@ use rune_kit::shell::{self, PaneState};
 
 pub use feed::derive::text::{plain, preview, short_id};
 pub use feed::derive::live::Overview;
-pub use feed::derive::{Happened, Line, Need, NeedKind, PHASES, Project, Target, Work, WorkKey, World};
+pub use feed::derive::{Happened, Line, Need, NeedKind, Project, Target, Work, WorkKey, World};
 
 use agenthail_ui::nav::{ProjectView, Route};
 

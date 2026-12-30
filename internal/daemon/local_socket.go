@@ -39,6 +39,7 @@ func (d *Daemon) startLocalSocket() (func(time.Duration), error) {
 	mux.HandleFunc("/api/v1/agents", d.localAgentRolesHandler)
 	mux.HandleFunc(daemonapi.IdentitySettingsPath, d.localIdentitySettingsHandler)
 	mux.HandleFunc(daemonapi.CodexDesktopForwardPath, d.localCodexDesktopForwardHandler)
+	mux.HandleFunc(daemonapi.PluginsPath, d.localPluginsHandler)
 	mux.HandleFunc(daemonapi.LedgerAcceptOwnerPath, d.localLedgerAcceptOwnerHandler)
 	server := httpdrain.New(&http.Server{
 		Handler:           mux,

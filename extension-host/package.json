@@ -3,6 +3,15 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test test/*.test.mjs"
+    "check": "tsc --noEmit",
+    "test": "node --no-warnings --import ./test/register.mjs --test test/*.test.*"
+  },
+  "dependencies": {
+    "@earendil-works/chord": "1.11.0",
+    "@earendil-works/pi-schema": "1.11.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "typescript": "7.1.2"
   }
 }

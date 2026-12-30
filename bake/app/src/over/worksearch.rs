@@ -426,7 +426,7 @@ mod tests {
 
     fn word(d: &World, key: WorkKey) -> String {
         let w = &d.work[&key];
-        feed::derive::phase::step_word(&w.phase, &w.state, &w.steps)
+        w.step_word()
     }
 
     #[test]

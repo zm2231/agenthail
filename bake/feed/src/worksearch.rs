@@ -34,6 +34,8 @@ pub struct Found {
     #[serde(default)]
     pub phase: String,
     #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
     pub assignee_alias: String,
     #[serde(default)]
     pub snippet: Option<String>,
@@ -147,7 +149,7 @@ impl World {
             .iter()
             .filter(|f| !listed(f))
             .map(|f| {
-                let mut status = vec![crate::derive::phase::step_word(&f.phase, &f.state, &self.steps_of(&f.key().ledger))];
+                let mut status = vec![crate::derive::phase::step_word(&f.phase, &f.state, &f.labels, &self.steps_of(&f.key().ledger))];
                 let alias = f.assignee_alias.trim().trim_start_matches('@');
                 if !alias.is_empty() {
                     status.push(format!("@{alias}"));

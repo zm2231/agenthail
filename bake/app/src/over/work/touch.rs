@@ -191,19 +191,15 @@ fn head(s: &App, w: &Work, quiet: bool, k: &Kit) -> El {
 }
 
 fn steps(s: &App, w: &Work, quiet: bool, k: &Kit) -> Option<El> {
-    let at = feed::derive::phase::shown_step(&w.phase, &w.state)?;
+    let at = w.shown_step()?;
     let mut step = ui::Step::of(s, w);
     step.yours &= !quiet;
     step.working &= !step.shipped;
-    let width = ui::fit_width(s, "work-steps").unwrap_or(form::column() - form::beside_clock() - 2.0 * form::gutter(space::S24));
-    let names = feed::derive::phase::PHASES.len();
-    let fits = w.steps.names().enumerate().all(|(i, n)| rune::text::advance(n, k.text(if i == at { BODY_STRONG } else { META })) + space::S4 <= width / names as f32);
-    let shown = if fits {
-        ui::stepper(w, &step, k)
-    } else {
-        row().gap(space::S12).items_center().child(crate::over::work_row::phase_meter(Some(at), step.color(), k)).child(text(w.steps.name(at).to_string()).font(k.text(BODY_STRONG)).color(theme::ink()))
-    };
-    Some(ui::measured(s, col().key("work-steps").w_full(), "work-steps".into()).child(shown))
+    let width = ui::fit_width(s, ui::STEPS).unwrap_or(form::column() - form::beside_clock() - 2.0 * form::gutter(space::S24));
+    let its = w.shown_steps();
+    let fits = ui::steps_fit(&its, at, width / its.count() as f32, k);
+    let shown = if fits { ui::steps(at, &step, &its, None, k) } else { ui::short_steps(&its, at, &step, k) };
+    Some(ui::measured(s, col().key(ui::STEPS).w_full(), ui::STEPS.into()).child(shown))
 }
 
 fn since(s: &App, at: &str) -> String {

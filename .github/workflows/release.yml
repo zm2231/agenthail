@@ -130,11 +130,13 @@ jobs:
         run: |
           npm ci --prefix claude-host --omit=optional --ignore-scripts --no-audit --no-fund
           npm ci --prefix browser-host --omit=optional --ignore-scripts --no-audit --no-fund
+          npm ci --prefix extension-host --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund
       - name: Node host tests
         if: matrix.suite == 'rest'
         run: |
           npm test --prefix claude-host
           npm test --prefix browser-host
+          npm test --prefix extension-host
       - name: Stage the shipped Node
         run: scripts/fetch-node.sh
       - name: Test source
@@ -190,6 +192,7 @@ jobs:
           cache-dependency-path: |
             claude-host/package-lock.json
             browser-host/package-lock.json
+            extension-host/package-lock.json
       - name: Import Developer ID certificates
         env:
           APPLICATION_P12: ${{ secrets.APPLE_DEVELOPER_ID_APPLICATION_P12_BASE64 }}
@@ -298,6 +301,7 @@ jobs:
           cache-dependency-path: |
             claude-host/package-lock.json
             browser-host/package-lock.json
+            extension-host/package-lock.json
       - uses: actions/cache@v5
         with:
           path: ~/.cache/agenthail-build/playwright
@@ -306,11 +310,13 @@ jobs:
         run: |
           npm ci --prefix claude-host --omit=optional --ignore-scripts --no-audit --no-fund
           npm ci --prefix browser-host --omit=optional --ignore-scripts --no-audit --no-fund
+          npm ci --prefix extension-host --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund
       - name: Node host tests
         if: matrix.suite == 'rest'
         run: |
           npm test --prefix claude-host
           AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" npm test --prefix browser-host
+          npm test --prefix extension-host
       - name: Stage the shipped Node
         run: scripts/fetch-node.sh
       - name: Test source on Linux
@@ -356,6 +362,7 @@ jobs:
           cache-dependency-path: |
             claude-host/package-lock.json
             browser-host/package-lock.json
+            extension-host/package-lock.json
       - name: Build Linux archive
         env:
           GOOS: linux

@@ -1,5 +1,12 @@
-// Every module an extension imports from its own folder is loaded fresh on each reload.
+// Every module an extension or plugin imports from its own folder is loaded fresh on each reload. What it imports of
+// Agenthail is the one copy the host runs.
+const OURS = {
+  '@agenthail/api': new URL('./core/api/index.ts', import.meta.url).href,
+  '@agenthail/kernel': new URL('./core/here.ts', import.meta.url).href,
+};
+
 export async function resolve(specifier, context, next) {
+  if (Object.hasOwn(OURS, specifier)) return { url: OURS[specifier], shortCircuit: true };
   const resolved = await next(specifier, context);
   const parent = context.parentURL ? new URL(context.parentURL) : null;
   const generation = parent?.searchParams.get('agenthail-load');

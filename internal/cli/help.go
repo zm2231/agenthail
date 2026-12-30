@@ -363,6 +363,11 @@ Other:
   triggers retry <run-id> [--json]
                                 Run a finished run again
   triggers reload [--json]      Read triggers.json again
+  plugins [list] [--json]       Plugins that change parts of Agenthail, everywhere or in one project
+  plugins allow|disallow <plugin> --project <project> [--json]
+                                Let the code of a project's plugin run, or stop it
+  plugins on|off <plugin> [--project <project>] [--json]
+                                Turn a plugin or an extension's changes on or off, there or everywhere
   extensions [list] [--json]    Extensions in ~/.agenthail/extensions, their state and pages
   extensions build "<what it should do>" [--agent claude|codex] [--json]
                                 Start a session that builds or changes extensions

@@ -14,6 +14,7 @@ const { values: args } = parseArgs({
     socket: { type: 'string' },
     version: { type: 'string' },
     store: { type: 'string' },
+    plugins: { type: 'string' },
   },
 });
 for (const name of ['socket', 'version', 'store']) {
@@ -23,7 +24,32 @@ for (const name of ['socket', 'version', 'store']) {
   }
 }
 
-const extensions = new Extensions({ store: args.store });
+// Plugins are extra, and load beside the extensions: however slow or broken they are, extensions run as ever.
+let plugins = null;
+let running = null;
+if (args.plugins) {
+  try {
+    const { run, makeChange } = await import('./core/run.ts');
+    let changes = [];
+    running = run(args.plugins, words => process.stderr.write(`${words}\n`)).then(host => {
+      host.extensions(changes);
+      return host;
+    });
+    running.catch(error => process.stderr.write(`extension host: plugins couldn't start: ${error?.stack ?? error}\n`));
+    plugins = {
+      makeChange,
+      extensions(all) {
+        changes = all;
+        running.then(host => host.extensions(all), () => {});
+      },
+    };
+  } catch (error) {
+    process.stderr.write(`extension host: plugins couldn't start: ${error?.stack ?? error}\n`);
+  }
+}
+const PLUGIN_METHODS = ['plugins', 'pluginsWait', 'pluginProjects', 'ledgerSteps', 'pluginSwitch', 'pluginAllow'];
+const pluginMethods = plugins ? Object.fromEntries(PLUGIN_METHODS.map(name => [name, async params => (await running).methods[name](params)])) : {};
+const extensions = new Extensions({ store: args.store, plugins });
 
 const methods = {
   hello: () => ({ protocol: PROTOCOL, hostVersion: args.version, pid: process.pid }),
@@ -34,6 +60,7 @@ const methods = {
   sources: params => extensions.sources(params),
   tool: params => extensions.tool(params),
   events: params => extensions.deliver(params),
+  ...pluginMethods,
 };
 
 async function answer(socket, line) {
@@ -83,6 +110,7 @@ async function stop() {
   stopping = true;
   server.close();
   await extensions.close();
+  await Promise.race([running?.then(host => host.close()).catch(() => {}), new Promise(done => setTimeout(done, 3000).unref())]);
   fs.rmSync(args.socket, { force: true });
   process.exit(0);
 }

@@ -108,7 +108,9 @@ func (d *Daemon) SetExtensionHost(home string, launch func() (nodehost.Launch, e
 		Socket:   filepath.Join(home, ".agenthail", "extension-host.sock"),
 		Protocol: extensionHostProtocol,
 		Launch:   launch,
-		Args:     func() []string { return []string{"--store", extension.StorePath(home)} },
+		Args: func() []string {
+			return []string{"--store", extension.StorePath(home), "--plugins", filepath.Join(home, ".agenthail", "core")}
+		},
 		Ready: func(ctx context.Context, _ nodehost.Client) error {
 			return d.loadExtensions(ctx)
 		},
@@ -148,6 +150,7 @@ func (d *Daemon) superviseExtensions(ctx context.Context) {
 	loops.Go(func() { d.runExtensionMounts(ctx) })
 	loops.Go(func() { d.pumpExtensionEvents(ctx) })
 	loops.Go(func() { d.pumpExtensionLedgerChanges(ctx) })
+	loops.Go(func() { d.followPlugins(ctx) })
 	d.extensions.host.Run(ctx)
 	loops.Wait()
 }

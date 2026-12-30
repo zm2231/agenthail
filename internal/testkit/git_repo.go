@@ -1,16 +1,73 @@
 package testkit
 
 import (
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sync"
 	"testing"
+	"testing/fstest"
 	"time"
 )
+
+// Making a repository starts git five times, which was most of what a daemon
+// test waited for, so each process makes one and copies it. A test's second
+// repository has another root commit than its first, as two projects do.
+var madeRepos = struct {
+	sync.Mutex
+	bases []fstest.MapFS
+	given map[testing.TB]int
+}{given: map[testing.TB]int{}}
 
 func GitRepo(t testing.TB) string {
 	t.Helper()
 	repo := filepath.Join(t.TempDir(), "widget")
+	madeRepos.Lock()
+	defer madeRepos.Unlock()
+	nth := madeRepos.given[t]
+	madeRepos.given[t]++
+	if nth == 0 {
+		t.Cleanup(func() {
+			madeRepos.Lock()
+			defer madeRepos.Unlock()
+			delete(madeRepos.given, t)
+		})
+	}
+	if nth < len(madeRepos.bases) {
+		if err := os.CopyFS(repo, madeRepos.bases[nth]); err != nil {
+			t.Fatal(err)
+		}
+		return repo
+	}
+	makeGitRepo(t, repo, nth)
+	base := fstest.MapFS{}
+	err := fs.WalkDir(os.DirFS(repo), ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return err
+		}
+		file := &fstest.MapFile{Mode: info.Mode()}
+		if !entry.IsDir() {
+			if file.Data, err = os.ReadFile(filepath.Join(repo, path)); err != nil {
+				return err
+			}
+		}
+		base[path] = file
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	madeRepos.bases = append(madeRepos.bases, base)
+	return repo
+}
+
+func makeGitRepo(t testing.TB, repo string, nth int) {
+	t.Helper()
 	if err := os.MkdirAll(filepath.Join(repo, "src", "lib"), 0700); err != nil {
 		t.Fatal(err)
 	}
@@ -21,8 +78,7 @@ func GitRepo(t testing.TB) string {
 		t.Fatal(err)
 	}
 	Git(t, repo, "add", "README.md")
-	Git(t, repo, "commit", "-m", "base")
-	return repo
+	Git(t, repo, "commit", "-m", "base", "--date", time.Now().Add(-time.Duration(nth)*time.Hour).Format(time.RFC3339))
 }
 
 // SettleGitFiles moves every file under repo's .git an hour back, as for a

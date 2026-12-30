@@ -1,0 +1,16 @@
+{
+	"compilerOptions": {
+		"target": "ESNext",
+		"module": "Preserve",
+		"moduleResolution": "Bundler",
+		"allowImportingTsExtensions": true,
+		"noEmit": true,
+		"strict": true,
+		"exactOptionalPropertyTypes": true,
+		"noUncheckedIndexedAccess": true,
+		"skipLibCheck": true,
+		"types": ["node"],
+		"paths": { "@agenthail/api": ["./core/api/index.ts"], "@agenthail/kernel": ["./core/here.ts"] }
+	},
+	"include": ["core", "plugins", "test"]
+}

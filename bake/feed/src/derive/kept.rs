@@ -69,7 +69,7 @@ impl Kept {
             "hosts": hosts,
             "tileOrder": tile_order,
             "rekeyed": rekeyed,
-            "phaseLabels": self.steps.iter().map(|(k, s)| (k, s.labels())).collect::<BTreeMap<_, _>>(),
+            "phaseLabels": self.steps.iter().map(|(k, s)| (k, s.to_json())).collect::<BTreeMap<_, _>>(),
             "actors": self.actors,
             "said": self.said.iter().collect::<BTreeMap<_, _>>(),
         });

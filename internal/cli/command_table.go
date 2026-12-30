@@ -275,6 +275,10 @@ var commandTree = func() map[string]*command {
 			"call":  cmd("--input= --json"),
 			"key":   cmd(keyFlags + "--clear --json"),
 		}),
+		"plugins": cmd("--json", subcommands{
+			"list": cmd("--json"), "allow": cmd("--project= --json"), "disallow": cmd("--project= --json"),
+			"on": cmd("--project= --json"), "off": cmd("--project= --json"),
+		}),
 		"permissions": cmd("--json", subcommands{"request": cmd("")}),
 		"person":      cmd("", subcommands{"name": cmd("--reset --json")}),
 		"ledger":      ledgerCommand,

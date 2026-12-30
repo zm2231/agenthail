@@ -116,6 +116,7 @@ jobs:
             push-relay/package-lock.json
             claude-host/package-lock.json
             browser-host/package-lock.json
+            extension-host/package-lock.json
             sidecar/package-lock.json
       - uses: actions/cache@v5
         if: runner.environment != 'self-hosted'
@@ -127,6 +128,7 @@ jobs:
         run: |
           npm ci --prefix claude-host --omit=optional --ignore-scripts --no-audit --no-fund
           npm ci --prefix browser-host --omit=optional --ignore-scripts --no-audit --no-fund
+          npm ci --prefix extension-host --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund
           npm ci --prefix scripts/dashboard-guard --ignore-scripts --no-audit --no-fund
       - name: Cookie bridge dependencies
         working-directory: sidecar
@@ -320,6 +322,7 @@ jobs:
           cache-dependency-path: |
             claude-host/package-lock.json
             browser-host/package-lock.json
+            extension-host/package-lock.json
       - uses: actions/cache@v5
         with:
           path: ~/.cache/agenthail-build/playwright
@@ -328,6 +331,7 @@ jobs:
         run: |
           npm ci --prefix claude-host --omit=optional --ignore-scripts --no-audit --no-fund
           npm ci --prefix browser-host --omit=optional --ignore-scripts --no-audit --no-fund
+          npm ci --prefix extension-host --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund
       - uses: actions/cache@v5
         with:
           path: ~/.cache/agenthail-build/node-v*.tar.gz
@@ -383,6 +387,7 @@ jobs:
           cache-dependency-path: |
             claude-host/package-lock.json
             browser-host/package-lock.json
+            extension-host/package-lock.json
       - uses: actions/cache@v5
         with:
           path: ~/.cache/agenthail-build/playwright
@@ -392,7 +397,9 @@ jobs:
           npm ci --prefix claude-host --omit=optional --ignore-scripts --no-audit --no-fund
           npm test --prefix claude-host
           npm ci --prefix browser-host --omit=optional --ignore-scripts --no-audit --no-fund
+          npm ci --prefix extension-host --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund
           AGENTHAIL_BROWSER_TEST_BROWSERS="$HOME/.cache/agenthail-build/playwright" npm test --prefix browser-host
+          npm test --prefix extension-host
       - uses: actions/cache@v5
         with:
           path: ~/.cache/agenthail-build/node-v*.tar.gz
@@ -428,6 +435,7 @@ jobs:
           cache-dependency-path: |
             claude-host/package-lock.json
             browser-host/package-lock.json
+            extension-host/package-lock.json
       - uses: actions/cache@v5
         with:
           path: ~/.cache/agenthail-build/playwright
@@ -436,6 +444,7 @@ jobs:
         run: |
           npm ci --prefix claude-host --omit=optional --ignore-scripts --no-audit --no-fund
           npm ci --prefix browser-host --omit=optional --ignore-scripts --no-audit --no-fund
+          npm ci --prefix extension-host --omit=dev --omit=optional --ignore-scripts --no-audit --no-fund
       - uses: actions/cache@v5
         with:
           path: ~/.cache/agenthail-build/node-v*.tar.gz

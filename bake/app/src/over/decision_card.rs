@@ -73,11 +73,6 @@ fn asks_only(request: &OpenRequest, title: &str) -> bool {
     request.uses_pager() && matches!(request.questions.as_deref(), Some([q]) if plain(&q.question) == plain(title))
 }
 
-fn phase_word(phase: &str) -> String {
-    let mut c = phase.chars();
-    c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
-}
-
 fn chats(n: usize) -> String {
     if n == 1 { "1 chat".into() } else { format!("{n} chats") }
 }
@@ -91,14 +86,11 @@ pub fn work_line(d: &Decision) -> Option<String> {
         return (held > 0).then(|| format!("Holds up {}", chats(held)));
     }
     let item = crate::over::short_id(&d.work_item);
-    let mut said = match held {
+    let said = match held {
         0 => item,
         1 => format!("Holds up {item}"),
         n => format!("Holds up {item} and {}", chats(n)),
     };
-    if !d.phase.is_empty() {
-        said = format!("{said} · {}", phase_word(&d.phase));
-    }
     Some(said)
 }
 
@@ -134,9 +126,13 @@ fn head(s: &App, d: &Decision, id: &str, switcher: Option<El>, k: &Kit) -> El {
     row().w_full().gap(8.0).items_center().child(crate::marks::glyph(crate::marks::Mark::YourMove, k)).child(facts).child(crate::over::ui::spacer()).children(switcher).child(more)
 }
 
-fn work_link(d: &Decision, k: &Kit) -> Option<El> {
-    let said = work_line(d)?;
+fn work_link(s: &App, d: &Decision, k: &Kit) -> Option<El> {
+    let mut said = work_line(d)?;
     let key = WorkKey::new(&d.ledger_key, &d.work_item);
+    if !d.phase.is_empty() && !d.work_item.is_empty() {
+        let labels = s.ov.d.work.get(&key).map(|w| w.labels.as_slice()).unwrap_or_default();
+        said = format!("{said} · {}", feed::derive::phase::step_word(&d.phase, "", labels, &s.ov.d.steps_of(&d.ledger_key)));
+    }
     let line = text(said).font(k.text(META)).color(agenthail_ui::theme::ink2()).truncate();
     Some(if d.ledger_key.is_empty() || d.work_item.is_empty() { line } else { line.on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::work(key.clone()))) })
 }
@@ -232,7 +228,7 @@ pub fn card(s: &App, d: &Decision, questions_max: Option<f32>, k: &Kit, main_kit
                 None => shown,
             }
         }))
-        .children(work_link(d, k))
+        .children(work_link(s, d, k))
         .children(covers(d, k));
     let body = match kind {
         Kind::Question(request, _) => {

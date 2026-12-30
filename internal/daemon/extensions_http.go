@@ -38,6 +38,7 @@ func (d *Daemon) registerExtensionRoutes(mux *http.ServeMux, dashboard *dashboar
 		}
 		d.apiV1Guard(dashboard, scope, d.localExtensionsOr(d.apiExtensionsHandler, d.remoteExtensionsList))(w, r)
 	})
+	mux.HandleFunc("GET /api/v1/plugins", d.apiV1Guard(dashboard, "read", d.servePlugins))
 	mux.HandleFunc("GET /api/v1/extensions/history", d.apiV1Guard(dashboard, "read", d.hostRouted("", d.apiExtensionHistoryHandler)))
 	mux.HandleFunc("GET /api/v1/extensions/history/{rev}", d.apiV1Guard(dashboard, "read", d.hostRouted("", d.apiExtensionChangeHandler)))
 	mux.HandleFunc("POST /api/v1/extensions/history/{rev}/undo", d.apiV1Guard(dashboard, "control", d.hostRouted("", d.apiExtensionUndoHandler)))
