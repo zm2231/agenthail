@@ -1,18 +1,40 @@
-# Agenthail core
+# Extension host
 
-The start of Agenthail rebuilt on plugins. The kernel (`src/kernel.ts`) starts a host and loads plugin folders; it knows no feature and no agent. Runs on Bun.
+One supervised Node process beside the background service. It runs extensions (`docs/maintainers/extensions.md`) and
+plugins, which change named parts of Agenthail.
 
-```sh
-cd core
-bun install
-bun test
-bun start   # prints your live sessions, read from the Agenthail you run now
+- `core/api/`: all a plugin may import (`@agenthail/api`). Chord stays behind it.
+- `core/kernel.ts`: loads plugin folders, and takes up edits within a second. It knows no feature.
+- `core/run.ts`: what the service asks of it.
+- `plugins/`: the built-in ones. All but `parts` are off until the app's lists come from here (`NOT_YET` in `core/run.ts`).
+
+`npm test` runs the tests, `npm run check` the types. Nothing here may be native code: one tree ships to every platform.
+
+## Plugins, places and parts
+
+A plugin is a folder with a `plugin.json` and a `server.ts`:
+
+- `~/.agenthail/plugins/<name>/` counts everywhere.
+- `<project>/.agenthail/plugins/<name>/` counts in that project alone. Its code isn't run until you allow it.
+
+Places go everywhere → project → chat. A setting or an on/off switch applies where it's set and below; the nearest wins.
+
+A **part** is a named piece of a feature that others may change. A change gets the part as it is and returns it as it
+should be, so adding, adjusting and replacing are the same thing:
+
+```ts
+import { LedgerSteps, plugin } from "@agenthail/api";
+export default plugin("acme.qa").server((ah) =>
+	ah.change(LedgerSteps, (steps) => steps.toSpliced(4, 0, { id: "qa", label: "Ready for QA", phase: "verify", tag: "qa" })),
+);
 ```
 
-- `src/api/`: all a plugin may import (`@agenthail/api`). Chord stays behind it.
-- `plugins/sessions/`: the session list, made of what agent plugins contribute.
-- `plugins/needs-you/`: every session waiting on a person.
-- `plugins/agenthail-today/`: reads `agenthail list --json`. It can't change a session.
+Changes apply widest place first, then by plugin name. One that throws, returns nothing or fails the part's own check is
+left out and told of; the part stays as it was. Edits are taken up as they're saved.
+`agenthail plugins` lists them, allows a project's, and turns any on or off, everywhere or in one project.
+
+Extensions run in the same process and change parts the same way, with `ah.change('agenthail.ledger.steps', make)`.
+The parts there are so far are in `core/api`: `LedgerSteps`, the steps a project's work goes through.
 
 ## Questions and permissions
 
@@ -36,31 +58,3 @@ Not there yet: work waiting for review, and permission modes.
 
 - `GET /requests?book=&after=&sources=` answers as soon as there is something newer than the caller has, or after 25 s.
 - `POST /requests/answer` takes `{ key, answer }` and says what became of it: `taken`, `refused`, `gone` or `unsure`.
-
-## With the app
-
-The Mac app runs `~/.agenthail/core/start` for as long as it is open, if there is one. While the core has a question, the
-app's answer to it goes through the core; otherwise straight to the service. An answer for a chat whose terminal you
-picked always goes straight there. A phone, or an app pointed at another computer, doesn't use this core.
-
-## Plugins, places and parts
-
-A plugin is a folder with a `plugin.json` and a `server.ts`:
-
-- `~/.agenthail/plugins/<name>/` counts everywhere.
-- `<project>/.agenthail/plugins/<name>/` counts in that project alone. Its code isn't run until you allow it.
-
-Places go everywhere → project → chat. A setting or an on/off switch applies where it's set and below; the nearest wins.
-
-A **part** is a named piece of a feature that others may change. A change gets the part as it is and returns it as it
-should be, so adding, adjusting and replacing are the same thing:
-
-```ts
-import { plugin } from "@agenthail/api";
-const Steps = plugin("agenthail.ledger").part<readonly string[]>("steps");
-export default plugin("acme.qa").server((ah) => ah.change(Steps, (steps) => [...steps, "Ready for QA"]));
-```
-
-Changes apply widest place first, then by plugin name. One that throws, returns nothing or fails the part's own check is
-left out and told of; the part stays as it was. Edits are taken up as they're saved.
-`GET /plugins`, `POST /plugins/switch` and `POST /plugins/allow` list and control them.
