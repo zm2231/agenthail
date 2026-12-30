@@ -1,5 +1,4 @@
 use agenthail_ui::theme::{space, radius};
-use feed::derive::PHASES;
 use rune_kit::Kit;
 use super::*;
 use super::chat_look as look;
@@ -14,13 +13,16 @@ pub(crate) fn rail_section_with(title: &str, trailing: Vec<El>, body: El, k: &Ki
     col().key(format!("section-{title}")).w_full().gap(space::S12).pt(space::S24).child(head).child(col().w_full().child(body))
 }
 
-pub(crate) fn phase_stepper(phase: &str, state: &str, steps: &feed::derive::phase::Steps, step: &crate::over::ui::Step, k: &Kit) -> El {
-    let Some(current) = feed::derive::phase::shown_step(phase, state) else {
-        return row().w_full().child(text(feed::derive::phase::step_word(phase, state, steps)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()));
+const BAR: &str = "phase-stepper";
+
+pub(crate) fn phase_stepper(s: &App, (phase, state, labels): (&str, &str, &[String]), steps: &feed::derive::phase::Steps, step: &crate::over::ui::Step, k: &Kit) -> El {
+    let Some(current) = feed::derive::phase::shown_step(phase, state, labels, steps) else {
+        return row().w_full().child(text(feed::derive::phase::step_word(phase, state, labels, steps)).font(k.text(agenthail_ui::theme::META)).color(agenthail_ui::theme::ink2()));
     };
+    let steps = &steps.for_labels(labels);
     let now = step.color();
     let mut nodes = row().w_full().items_center();
-    for i in 0..PHASES.len() {
+    for i in 0..steps.count() {
         let size = if i == current { 10.0 } else { 6.0 };
         let fill = match i.cmp(&current) {
             std::cmp::Ordering::Less => agenthail_ui::theme::ink2(),
@@ -28,20 +30,28 @@ pub(crate) fn phase_stepper(phase: &str, state: &str, steps: &feed::derive::phas
             std::cmp::Ordering::Greater => agenthail_ui::theme::line(),
         };
         nodes = nodes.child(col().size(10.0, 10.0).items_center().justify_center().child(el().size(size, size).radius(size / 2.0).fill(fill)));
-        if i + 1 < PHASES.len() {
+        if i + 1 < steps.count() {
             nodes = nodes.child(el().grow(1.0).h(1.0).fill(if i < current { agenthail_ui::theme::ink3() } else { agenthail_ui::theme::line() }));
         }
+    }
+    let bar = crate::over::ui::measured(s, col().key("phase-stepper").w_full().gap(space::S4).child(nodes), BAR.into());
+    let fits = |width: f32| steps.names().map(|n| rune::text::advance(n, k.text(agenthail_ui::theme::CAPTION)) + space::S8).sum::<f32>() <= width;
+    if !steps.is_default() && !crate::over::ui::fit_width(s, BAR).is_some_and(fits) {
+        // Only the one it's on is named, with how far along that is.
+        let name = text(steps.name(current).to_string()).font(k.text(agenthail_ui::theme::CAPTION)).color(agenthail_ui::theme::ink()).truncate().shrink().min_w(0.0);
+        let far = text(format!("{} of {}", current + 1, steps.count())).font(k.text(agenthail_ui::theme::CAPTION)).color(agenthail_ui::theme::ink3());
+        return bar.child(row().w_full().gap(space::S8).child(name).child(spacer()).child(far));
     }
     let names = row().w_full().children(steps.names().enumerate().map(|(i, name)| {
         let t = text(name.to_string()).font(k.text(agenthail_ui::theme::CAPTION)).color(if i == current { agenthail_ui::theme::ink() } else { agenthail_ui::theme::ink3() });
         let cell = col().grow(1.0);
         match i {
             0 => cell.items_start().child(t),
-            n if n + 1 == PHASES.len() => cell.items_end().child(t),
+            n if n + 1 == steps.count() => cell.items_end().child(t),
             _ => cell.items_center().child(t),
         }
     }));
-    col().key("phase-stepper").w_full().gap(space::S4).child(nodes).child(names)
+    bar.child(names)
 }
 
 pub(crate) fn note(title: &str, body: String, k: &Kit) -> El {
@@ -62,6 +72,7 @@ fn on_this_work(s: &App, x: &Session, work: &feed::catalog::HeldWork, yours: boo
     let loaded = s.ov.d.work.get(&key);
     let state = item.map(|i| i.state.clone()).unwrap_or_else(|| work.state.clone());
     let phase = item.map(|i| i.phase.as_str()).or(loaded.map(|w| w.phase.as_str())).unwrap_or_default();
+    let labels = item.map(|i| i.labels.as_slice()).or(loaded.map(|w| w.labels.as_slice())).unwrap_or_default();
     let steps = s.ov.d.steps_for(&work.project_key).or(item.map(|i| &i.steps)).cloned().unwrap_or_default();
     let mut facts = vec![feed::derive::text::short_id(&work.item_id)];
     if let Some(i) = item {
@@ -74,7 +85,7 @@ fn on_this_work(s: &App, x: &Session, work: &feed::catalog::HeldWork, yours: boo
     }
     let open = key.clone();
     meta = meta.child(spacer()).child(link_text("open-work-page".into(), "Open work page".into(), k).on_press(move |s: &mut App| crate::over::nav::go(s, agenthail_ui::nav::Route::work(open.clone()))));
-    let mut body = col().w_full().gap(space::S12).child(text(work.text.clone()).font(k.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink()).wrap_anywhere().max_lines(3)).child(phase_stepper(phase, &state, &steps, &crate::over::ui::Step { yours, working: x.state(s.ov.d.shown) == State::Working, shipped: state == "done" }, k)).child(meta);
+    let mut body = col().w_full().gap(space::S12).child(text(work.text.clone()).font(k.text(agenthail_ui::theme::BODY_STRONG)).color(agenthail_ui::theme::ink()).wrap_anywhere().max_lines(3)).child(phase_stepper(s, (phase, &state, labels), &steps, &crate::over::ui::Step { yours, working: x.state(s.ov.d.shown) == State::Working, shipped: state == "done" }, k)).child(meta);
     if let Some(i) = item.filter(|i| !i.acceptance.is_empty()) {
         body = body.child(note("Expected", i.acceptance.clone(), k));
     }

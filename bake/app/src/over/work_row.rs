@@ -1,8 +1,6 @@
 use rune::{El, col, el, row, text};
 use rune_kit::Kit;
 
-use feed::derive::phase::PHASES;
-
 use agenthail_ui::theme::{self, BODY, CAPTION, META, radius, space};
 use crate::over::{Work, plain};
 use crate::over::ui;
@@ -11,16 +9,18 @@ use crate::App;
 const SEGMENT: (f32, f32) = (10.0, 3.0);
 pub const TABULAR: &str = "'tnum' 1";
 
-pub fn phase_meter(phase: Option<usize>, now: rune::Color, _k: &Kit) -> El {
+pub fn phase_meter(phase: Option<usize>, count: usize, now: rune::Color, _k: &Kit) -> El {
     let mut r = row().gap(space::S2).items_center();
     let Some(phase) = phase else { return r };
-    for i in 0..PHASES.len() {
+    // More steps than six share the room six have.
+    let wide = (SEGMENT.0 * 6.0 / count as f32).clamp(4.0, SEGMENT.0);
+    for i in 0..count {
         let color = match i.cmp(&phase) {
             std::cmp::Ordering::Less => theme::ink2(),
             std::cmp::Ordering::Equal => now,
             std::cmp::Ordering::Greater => theme::line(),
         };
-        r = r.child(el().size(SEGMENT.0, SEGMENT.1).radius(2.0).fill(color));
+        r = r.child(el().size(wide, SEGMENT.1).radius(2.0).fill(color));
     }
     r
 }
@@ -47,13 +47,14 @@ pub fn work_row(s: &App, w: &Work, meter: bool, k: &Kit) -> El {
     let taken = meter || w.assignee.as_deref().is_some_and(|a| !a.trim().is_empty());
     let who = if yours { "Your move".to_string() } else if whose == "Anyone" || whose == "You" || !taken { String::new() } else { ui::short_title(&whose, 22) };
     let (phase, label) = ui::mini_shown(w);
+    let (count, own_steps) = (w.shown_steps().count(), !w.steps.is_default());
     let label = if !meter && matches!(w.state.as_str(), "open" | "ready" | "done") { String::new() } else { label };
     let fit = format!("work-row-{}-{}", w.ledger_key(), w.id);
     let width = ui::fit_width(s, &fit);
     let title = plain(&w.text);
     let age = s.ov.d.ago(w.last_at());
     let lines = if meter { 2 } else { crate::over::overview::parts::title_lines(k) };
-    let shows = (&key, phase, &label, yours, now, &who, &title, &age, width.map(f32::to_bits), k.text_size(1.0).to_bits(), lines, meter);
+    let shows = (&key, (phase, count, own_steps), &label, yours, now, &who, &title, &age, width.map(f32::to_bits), k.text_size(1.0).to_bits(), lines, meter);
     agenthail_ui::rows::memo(s.chat().key(&fit), shows, || {
         let open = key.clone();
         let named = [title.as_str(), label.as_str(), who.as_str(), age.as_str()].into_iter().filter(|p| !p.is_empty()).collect::<Vec<_>>().join(", ");
@@ -77,8 +78,11 @@ pub fn work_row(s: &App, w: &Work, meter: bool, k: &Kit) -> El {
                     .w_full()
                     .gap(space::S8)
                     .items_center()
-                    .children(meter.then(|| phase_meter(phase, now, k)))
-                    .children((!label.is_empty()).then(|| text(label.clone()).font(k.text(META)).color(theme::ink2())))
+                    .children(meter.then(|| phase_meter(phase, count, now, k)))
+                    .children((!label.is_empty()).then(|| {
+                        let said = text(label.clone()).font(k.text(META)).color(theme::ink2());
+                        if own_steps { said.truncate().shrink().min_w(0.0) } else { said }
+                    }))
                     .child(ui::spacer())
                     .children((!who.is_empty()).then(|| text(who.clone()).font(k.text(META)).color(if yours { theme::you() } else { theme::ink3() }).truncate().shrink().min_w(0.0)))
                     .children((!age.is_empty()).then(|| text(age.clone()).font(k.text(CAPTION.features(TABULAR))).color(theme::ink3())))
