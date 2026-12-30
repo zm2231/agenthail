@@ -1,10 +1,10 @@
-import { afterEach, expect, test } from "bun:test";
-import { chmod, cp, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { afterEach, expect, test, sleep } from "./kit.ts";
+import { chmod, cp, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { NeedsYou, Sessions } from "../src/api/index.ts";
-import { type Problem, startKernel } from "../src/kernel.ts";
+import { NeedsYou, Plugins, Sessions } from "../core/api/index.ts";
+import { type Problem, startKernel } from "../core/kernel.ts";
 
 const ROWS = [
 	{ id: "a", surface: "claude", alias: "lead", status: "busy", lastActive: "2026-12-23T10:00:00Z", project: { displayName: "rune" } },
@@ -31,7 +31,7 @@ async function start(off: readonly string[] = []) {
 	process.env.AGENTHAIL_URL = "http://127.0.0.1:1";
 	process.env.AGENTHAIL_CORE_HOME = dir;
 	const problems: Problem[] = [];
-	const kernel = await startKernel({ roots: [root], home: dir, off, onProblem: (problem) => problems.push(problem) });
+	const kernel = await startKernel({ builtIn: root, home: dir, off, onProblem: (problem) => problems.push(problem) });
 	cleanups.push(() => kernel.close());
 	return { kernel, root, problems };
 }
@@ -40,7 +40,7 @@ async function until(ready: () => boolean): Promise<void> {
 	const end = Date.now() + 10_000;
 	while (!ready()) {
 		if (Date.now() > end) throw new Error("timed out");
-		await Bun.sleep(5);
+		await sleep(5);
 	}
 }
 
@@ -62,9 +62,8 @@ test("a changed plugin takes over while its readers stay connected", async () =>
 	const needs = await kernel.host.get(NeedsYou, {}, kernel.context);
 	await until(() => needs.waiting.value.length === 1);
 	const file = join(root, "needs-you", "server.ts");
-	const source = await Bun.file(file).text();
+	const source = await readFile(file, "utf8");
 	await writeFile(file, source.replace("session.request !== null", 'session.state === "working"'));
-	await until(() => kernel.changed().includes("needs-you"));
 	expect(needs.waiting.value[0]?.title).toBe("Fix the build");
 	await kernel.apply();
 	await until(() => needs.waiting.value[0]?.title === "@lead");
@@ -76,10 +75,10 @@ test("a plugin that breaks keeps running its old code", async () => {
 	const needs = await kernel.host.get(NeedsYou, {}, kernel.context);
 	await until(() => needs.waiting.value.length === 1);
 	await writeFile(join(root, "needs-you", "server.ts"), "export default nonsense(");
-	await until(() => kernel.changed().includes("needs-you"));
 	await kernel.apply();
 	expect(needs.waiting.value.map(({ title }) => title)).toEqual(["Fix the build"]);
-	expect(kernel.changed()).toContain("needs-you");
+	const plugins = await kernel.host.get(Plugins, {}, kernel.context);
+	expect(plugins.all.value.find(({ name }) => name === "agenthail.needs-you")?.problem === null).toBe(false);
 });
 
 test("the core runs with every optional plugin off", async () => {

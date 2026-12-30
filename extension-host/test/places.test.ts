@@ -1,11 +1,11 @@
 // A built-in feature changed everywhere and in one project, by folders alone.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, test, sleep } from "./kit.ts";
 import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Kept, type Part, Parts, pathTo, Plugins, projectPlace, switchName } from "../src/api/index.ts";
-import { startKernel } from "../src/kernel.ts";
+import { Kept, type Part, Parts, pathTo, Plugins, projectPlace, switchName } from "../core/api/index.ts";
+import { startKernel } from "../core/kernel.ts";
 
 const cleanups: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
@@ -33,7 +33,7 @@ export default acme.server((ah) => ah.change(Steps, ${make}));`,
 	};
 	const boot = async () => {
 		const kernel = await startKernel({
-			roots: [fileURLToPath(new URL("../plugins", import.meta.url))],
+			builtIn: fileURLToPath(new URL("../plugins", import.meta.url)),
 			off: ["agenthail-today", "requests", "sessions", "needs-you", "door"],
 			home, own: join(home, "own"), projects: async () => projects, onProblem: () => {},
 		});
@@ -78,15 +78,13 @@ test("a change that breaks is left out and told of, and mending it brings it bac
 	const { kernel, steps, kept } = await boot();
 	await kernel.allow(projectPlace("one"), "acme.qa", true);
 	expect(await steps("one")).toBe("Build Review Ship Sign off");
-	while (kept.skipped.value.length === 0) await Bun.sleep(2);
+	while (kept.skipped.value.length === 0) await sleep(2);
 	expect(kept.skipped.value).toEqual([{ plugin: "acme.qa", part: Steps.name, why: "there has to be a step" }]);
 
 	await put("one/.agenthail/plugins", "qa", `(steps) => { (steps as string[]).pop(); return steps; }`);
-	while (kernel.changed().length === 0) await Bun.sleep(5);
 	await kernel.apply();
 	expect(await steps("one")).toBe("Build Review Ship Sign off");
 	await put("one/.agenthail/plugins", "qa", QA);
-	while (kernel.changed().length === 0) await Bun.sleep(5);
 	await kernel.apply();
 	expect(await steps("one")).toBe("Build Review QA Ship Sign off");
 });

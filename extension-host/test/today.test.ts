@@ -1,11 +1,11 @@
 // The bridge to today's service, against a stand-in for it.
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, test, serve, sleep } from "./kit.ts";
 import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { answerWith, Requests } from "../src/api/index.ts";
-import { startKernel } from "../src/kernel.ts";
+import { answerWith, Requests } from "../core/api/index.ts";
+import { startKernel } from "../core/kernel.ts";
 
 type Row = Record<string, unknown>;
 const ask = (sessionId: string, id: string): Row => ({
@@ -30,15 +30,12 @@ async function start() {
 		hang: false,
 		fail: "",
 	};
-	const server = Bun.serve({
-		hostname: "127.0.0.1",
-		port: 0,
-		async fetch(request) {
+	const server = await serve(async (request) => {
 			const url = new URL(request.url);
 			if (url.pathname === "/api/v1/hosts") return Response.json({ host: { id: "me", name: "mini" }, hosts: service.hosts });
 			if (url.pathname === "/api/v1/decisions") {
 				const host = url.searchParams.get("host") ?? "";
-				if (host && service.hang) await Bun.sleep(3_000);
+				if (host && service.hang) await sleep(3_000);
 				return Response.json({ decisions: service.lists[host] });
 			}
 			if (url.pathname === "/api/v1/requests") {
@@ -48,30 +45,29 @@ async function start() {
 			}
 			service.acts.push({ ...((await request.json()) as Row), key: request.headers.get("idempotency-key") });
 			return service.fail ? Response.json({ error: { code: "bad_gateway", message: service.fail } }, { status: 502 }) : Response.json({ ok: true });
-		},
 	});
 	const dir = await realpath(await mkdtemp(join(tmpdir(), "agenthail-core-")));
 	await writeFile(join(dir, "token"), "test");
 	await writeFile(join(dir, "agenthail"), '#!/bin/sh\ncat "$(dirname "$0")/sessions.json"\n', { mode: 0o755 });
 	const sessions = (rows: Row[]) => writeFile(join(dir, "sessions.json"), JSON.stringify({ sessions: rows }));
 	await sessions([]);
-	const env = { AGENTHAIL_CORE_HOME: dir, AGENTHAIL_URL: server.url.origin, AGENTHAIL_TOKEN_FILE: join(dir, "token"), AGENTHAIL_BIN: join(dir, "agenthail"), AGENTHAIL_READ_EVERY_MS: "20" };
+	const env = { AGENTHAIL_CORE_HOME: dir, AGENTHAIL_URL: server.url, AGENTHAIL_TOKEN_FILE: join(dir, "token"), AGENTHAIL_BIN: join(dir, "agenthail"), AGENTHAIL_READ_EVERY_MS: "20" };
 	Object.assign(process.env, env);
 	const kernel = await startKernel({
-		roots: [fileURLToPath(new URL("../plugins", import.meta.url))],
+		builtIn: fileURLToPath(new URL("../plugins", import.meta.url)),
 		home: dir,
 		onProblem: ({ message }) => console.error(message),
 	});
 	cleanups.push(async () => {
 		await kernel.close();
-		await server.stop(true);
+		await server.close();
 		await rm(dir, { recursive: true, force: true });
 		for (const name of Object.keys(env)) delete process.env[name];
 	});
 	const requests = await kernel.host.get(Requests, {}, kernel.context);
 	const shown = () => requests.open.value.map(({ request }) => `${request.chat} ${request.kind}`).sort();
 	const settle = async (want: string[]) => {
-		for (let i = 0; i < 400 && JSON.stringify(shown()) !== JSON.stringify(want); i++) await Bun.sleep(5);
+		for (let i = 0; i < 400 && JSON.stringify(shown()) !== JSON.stringify(want); i++) await sleep(5);
 		expect(shown()).toEqual(want);
 	};
 	return { service, kernel, requests, settle, sessions };
@@ -82,10 +78,10 @@ test("shows what every paired computer asks, and says which can't be reached", a
 	service.lists[""] = [ask("a", "1")];
 	service.lists.forge = [ask("forge::b", "2"), stop("forge::c", "t1")];
 	await settle(["a question", "forge::b question", "forge::c stop"]);
-	while (requests.sources.value[0]?.problem !== null) await Bun.sleep(5);
+	while (requests.sources.value[0]?.problem !== null) await sleep(5);
 	expect(requests.sources.value.map(({ name, problem }) => [name, problem])).toEqual([["mini", null], ["forge", null]]);
 	service.hosts[0]!.state = "unreachable";
-	while (requests.sources.value[1]?.problem === null) await Bun.sleep(5);
+	while (requests.sources.value[1]?.problem === null) await sleep(5);
 	await settle(["a question", "forge::b question", "forge::c stop"]);
 	service.hosts = [];
 	await settle(["a question"]);
@@ -98,7 +94,7 @@ test("a question missing from the list stays until its own chat says it's gone",
 	service.own.a = { requests: [], providerError: "timed out" };
 	await settle(["a question"]);
 	service.lists[""] = [];
-	while (requests.sources.value[0]?.problem !== "timed out") await Bun.sleep(5);
+	while (requests.sources.value[0]?.problem !== "timed out") await sleep(5);
 	await settle(["a question"]);
 	service.own.a = { requests: [] };
 	await settle([]);
@@ -143,7 +139,7 @@ test("a chat that stops again under the same key is another stop", async () => {
 	service.lists[""] = [failed("2026-12-26T09:30:00Z")];
 	expect((await requests.answer({ key, answer: answerWith({ offer: "dismiss" }) }, kernel.context)).kind).toBe("gone");
 	expect(service.acts).toEqual([]);
-	while (requests.open.value[0]?.key === key || !requests.open.value[0]) await Bun.sleep(5);
+	while (requests.open.value[0]?.key === key || !requests.open.value[0]) await sleep(5);
 	await settle(["a stop"]);
 });
 
@@ -169,7 +165,7 @@ test("a prompt only its terminal can answer is shown, and says so", async () => 
 test("a slow computer holds up no other", async () => {
 	const { service, settle } = await start();
 	service.hang = true;
-	await Bun.sleep(50);
+	await sleep(50);
 	service.lists[""] = [ask("a", "1")];
 	await settle(["a question"]);
 });
@@ -178,7 +174,7 @@ test("a chat that is asking something nobody can read is said to be", async () =
 	const { service, requests, settle, sessions } = await start();
 	service.own["forge::a"] = { requests: [], providerError: "Codex didn't say what it asks" };
 	await sessions([{ id: "forge::a", surface: "codex", status: "busy", lastActive: "", attention: { kind: "request", reason: "Answer in Agenthail" } }]);
-	while (!requests.sources.value.some(({ name, problem }) => name === "forge" && problem?.includes("Codex"))) await Bun.sleep(5);
+	while (!requests.sources.value.some(({ name, problem }) => name === "forge" && problem?.includes("Codex"))) await sleep(5);
 	service.own["forge::a"] = { requests: [{ id: "9", kind: "approval", tool: "Bash", createdAt: "" }] };
 	await settle(["forge::a approval"]);
 });
@@ -186,11 +182,11 @@ test("a chat that is asking something nobody can read is said to be", async () =
 test("a chat list that can't be read isn't taken for nothing waiting", async () => {
 	const { requests, sessions } = await start();
 	const problem = () => requests.sources.value[0]?.problem;
-	while (problem() !== null) await Bun.sleep(5);
+	while (problem() !== null) await sleep(5);
 	await sessions(null as never);
-	while (problem() !== "The list of chats couldn't be read.") await Bun.sleep(5);
+	while (problem() !== "The list of chats couldn't be read.") await sleep(5);
 	await sessions([]);
-	while (problem() !== null) await Bun.sleep(5);
+	while (problem() !== null) await sleep(5);
 });
 
 test("an answer nobody confirmed is free again when its question is still asked", async () => {

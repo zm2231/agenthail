@@ -9,8 +9,8 @@
 		"exactOptionalPropertyTypes": true,
 		"noUncheckedIndexedAccess": true,
 		"skipLibCheck": true,
-		"types": ["bun"],
-		"paths": { "@agenthail/api": ["./src/api/index.ts"], "@agenthail/kernel": ["./src/here.d.ts"] }
+		"types": ["node"],
+		"paths": { "@agenthail/api": ["./core/api/index.ts"], "@agenthail/kernel": ["./core/here.ts"] }
 	},
-	"include": ["src", "plugins", "test"]
+	"include": ["core", "plugins", "test"]
 }

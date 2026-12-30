@@ -1,10 +1,11 @@
-import { afterEach, expect, test } from "bun:test";
+import { afterEach, expect, test, sleep } from "./kit.ts";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Answer, answerProblem, answerWith, type Card, type Outcome, type Request, Requests } from "../src/api/index.ts";
-import { startKernel } from "../src/kernel.ts";
+import { type Answer, answerProblem, answerWith, type Card, type Outcome, type Request, Requests } from "../core/api/index.ts";
+import { startKernel } from "../core/kernel.ts";
 import { type Book, changes, report, touch } from "../plugins/requests/model.ts";
 import { type GoRequest, toDecision, toOutcome, toRequest } from "../plugins/agenthail-today/requests.ts";
 
@@ -26,7 +27,6 @@ async function start(answer: (request: Request, answer: Answer, attempt: string)
 	// An agent added the way anyone would add one: a folder with two files.
 	const mine = join(dir, "plugins", "test-agent");
 	await mkdir(mine, { recursive: true });
-	await writeFile(join(dir, "plugins", "package.json"), '{ "private": true, "type": "module", "chord": { "plugins": ["*"] } }');
 	await writeFile(join(mine, "plugin.json"), '{ "name": "acme.test-agent", "title": "Test agent", "requires": ["agenthail.requests"] }');
 	await writeFile(
 		join(mine, "server.ts"),
@@ -37,7 +37,7 @@ export default defineFacet((_host, self) => self.contribute(RequestHandlers, { a
 	process.env.AGENTHAIL_CORE_HOME = dir;
 	const problems: string[] = [];
 	const kernel = await startKernel({
-		roots: [fileURLToPath(new URL("../plugins", import.meta.url)), join(dir, "plugins")],
+		builtIn: fileURLToPath(new URL("../plugins", import.meta.url)), own: join(dir, "plugins"),
 		home: dir,
 		off: ["agenthail-today"],
 		onProblem: ({ message }) => problems.push(message),
@@ -61,7 +61,7 @@ test("an answer closes its request once, however often it is pressed", async () 
 	let calls = 0;
 	const { requests, tell, say, problems } = await start(async () => {
 		calls += 1;
-		await Bun.sleep(10);
+		await sleep(10);
 		return taken;
 	});
 	await tell("a", ["1"]);
@@ -108,11 +108,11 @@ test("a restart keeps the cards, marks the one being sent, and stores no answer"
 	await first.tell("a", ["1", "2"]);
 	const [one, two] = first.requests.open.value;
 	void first.say(one!.key, answerWith({ offer: "deny", note: "hunter2-words" })).catch(() => {});
-	while (first.requests.open.value[0]?.state !== "sending") await Bun.sleep(2);
+	while (first.requests.open.value[0]?.state !== "sending") await sleep(2);
 	await first.close();
 	for (const file of ["core.sqlite", "core.sqlite-wal"]) expect(await readFile(join(first.dir, file), "latin1").catch(() => "")).not.toContain("hunter2-words");
 	const again = await start(async () => taken, first.dir);
-	while (again.requests.open.value[0]?.state !== "unsure") await Bun.sleep(2);
+	while (again.requests.open.value[0]?.state !== "unsure") await sleep(2);
 	expect(again.requests.open.value.map(({ key, state }) => [key, state])).toEqual([[one!.key, "unsure"], [two!.key, "open"]]);
 });
 
@@ -236,8 +236,8 @@ test("a reply is only a refusal when nothing can have arrived", () => {
 test("the app hears of a change at once, answers over the same door, and nobody else gets in", async () => {
 	const { requests, tell, dir, close } = await start(async () => taken);
 	const file = join(dir, "door.json");
-	while (!(await Bun.file(file).exists())) await Bun.sleep(2);
-	const { url, token } = await Bun.file(file).json();
+	while (!existsSync(file)) await sleep(2);
+	const { url, token } = JSON.parse(await readFile(file, "utf8"));
 	expect((await stat(file)).mode & 0o777).toBe(0o600);
 	const headers = { authorization: `Bearer ${token}` };
 	expect((await fetch(`${url}/requests`)).status).toBe(401);
@@ -256,7 +256,7 @@ test("the app hears of a change at once, answers over the same door, and nobody 
 	expect(await (await post({ key: one.cards[0].key, answer: ALLOW })).json()).toEqual(taken);
 	expect(requests.open.value.map(({ request }) => request.id)).toEqual(["2"]);
 	await close();
-	expect(await Bun.file(file).exists()).toBe(false);
+	expect(existsSync(file)).toBe(false);
 });
 
 test("a form takes only what its fields take, and can be left blank", () => {

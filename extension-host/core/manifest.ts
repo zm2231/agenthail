@@ -1,8 +1,8 @@
 // plugin.json, as in Pi Roam: a plugin's name, title, description and the plugins it needs.
 import { readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
-import type { Plugin, PluginChoice } from "@earendil-works/chord/plugins";
 import type { PluginInfo } from "./api/plugins.ts";
+import type { Found } from "./folders.ts";
 import { EVERYWHERE, type Place } from "./api/places.ts";
 
 const NAME = /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/;
@@ -15,22 +15,17 @@ async function readManifest(dir: string) {
 	return { name, title, description: String(description), requires: requires as string[] };
 }
 
-export type Chosen = { readonly choices: Map<string, PluginChoice>; readonly infos: Map<string, PluginInfo> };
-
 export async function choosePlugins(
-	found: readonly Plugin[],
-	{ off, homeOf, allowed }: { readonly off: ReadonlySet<string>; readonly homeOf: (folder: string) => Place; readonly allowed: (home: Place, name: string) => boolean },
-): Promise<Chosen> {
-	const choices = new Map<string, PluginChoice>();
+	found: readonly Found[],
+	{ off, allowed }: { readonly off: ReadonlySet<string>; readonly allowed: (home: Place, name: string) => boolean },
+): Promise<Map<string, PluginInfo>> {
 	const infos = new Map<string, PluginInfo>();
 	const running = new Map<string, { readonly folder: string; readonly home: Place; readonly name: string; readonly requires: readonly string[] }>();
 	const leave = (folder: string, why: string, change: Partial<PluginInfo> = {}) => {
-		choices.set(folder, { kind: "exclude", reason: why });
 		const info = infos.get(folder);
 		if (info) infos.set(folder, { ...info, running: false, problem: why, ...change });
 	};
-	for (const { name: folder, dir } of found) {
-		const home = homeOf(folder);
+	for (const { folder, dir, home } of found) {
 		infos.set(folder, { name: basename(dir), title: basename(dir), description: "", home, folder: dir, allowed: true, running: true, problem: null });
 		if (off.has(folder)) {
 			leave(folder, "off", { problem: null });
@@ -60,6 +55,5 @@ export async function choosePlugins(
 			again = true;
 		}
 	}
-	for (const { folder } of running.values()) choices.set(folder, { kind: "load", required: false });
-	return { choices, infos };
+	return infos;
 }
