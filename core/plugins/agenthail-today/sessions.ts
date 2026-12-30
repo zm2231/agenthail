@@ -1,4 +1,6 @@
 // Today's `agenthail list --json`, read as sessions.
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import type { Session } from "@agenthail/api";
 import type { Wait } from "./requests.ts";
 
@@ -17,6 +19,8 @@ type Row = {
 
 const STATES: Readonly<Record<string, Session["state"]>> = { busy: "working", idle: "idle" };
 
+const run = promisify(execFile);
+
 export function toSession(row: Row): Session {
 	return {
 		key: `${row.surface}:${row.id}`,
@@ -32,13 +36,7 @@ export function toSession(row: Row): Session {
 /** Reads the running Agenthail. It only lists: nothing here can change a session. */
 export async function readToday(signal: AbortSignal | undefined): Promise<{ sessions: Session[]; waits: Wait[] }> {
 	const command = process.env.AGENTHAIL_BIN ?? "agenthail";
-	const child = Bun.spawn([command, "list", "--json"], { stdout: "pipe", stderr: "pipe", ...(signal && { signal }) });
-	const [text, problem, code] = await Promise.all([
-		new Response(child.stdout).text(),
-		new Response(child.stderr).text(),
-		child.exited,
-	]);
-	if (code !== 0) throw new Error(`agenthail list exited ${code}: ${problem.trim()}`);
+	const { stdout: text } = await run(command, ["list", "--json"], { maxBuffer: 64 * 1024 * 1024, ...(signal && { signal }) });
 	const rows = (JSON.parse(text) as { sessions: Row[] }).sessions;
 	const waits = rows.flatMap(({ id, waitingOn: on, attention }): Wait[] => {
 		if (on) return [{ chat: id, kind: on.kind, since: on.since, open: on.open ?? [on.id], answerable: on.answerable === true }];

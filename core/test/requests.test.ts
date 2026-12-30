@@ -38,7 +38,7 @@ export default defineFacet((_host, self) => self.contribute(RequestHandlers, { a
 	const problems: string[] = [];
 	const kernel = await startKernel({
 		roots: [fileURLToPath(new URL("../plugins", import.meta.url)), join(dir, "plugins")],
-		data: join(dir, "core.sqlite"),
+		home: dir,
 		off: ["agenthail-today"],
 		onProblem: ({ message }) => problems.push(message),
 	});

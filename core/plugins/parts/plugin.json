@@ -1,0 +1,6 @@
+{
+	"name": "agenthail.parts",
+	"version": "0.1.0",
+	"title": "Parts",
+	"description": "Lets plugins change named parts of each other, everywhere or in one project, and keeps their settings."
+}

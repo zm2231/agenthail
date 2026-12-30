@@ -31,7 +31,7 @@ async function start(off: readonly string[] = []) {
 	process.env.AGENTHAIL_URL = "http://127.0.0.1:1";
 	process.env.AGENTHAIL_CORE_HOME = dir;
 	const problems: Problem[] = [];
-	const kernel = await startKernel({ roots: [root], data: join(dir, "core.sqlite"), off, onProblem: (problem) => problems.push(problem) });
+	const kernel = await startKernel({ roots: [root], home: dir, off, onProblem: (problem) => problems.push(problem) });
 	cleanups.push(() => kernel.close());
 	return { kernel, root, problems };
 }

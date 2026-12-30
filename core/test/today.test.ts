@@ -59,7 +59,7 @@ async function start() {
 	Object.assign(process.env, env);
 	const kernel = await startKernel({
 		roots: [fileURLToPath(new URL("../plugins", import.meta.url))],
-		data: join(dir, "core.sqlite"),
+		home: dir,
 		onProblem: ({ message }) => console.error(message),
 	});
 	cleanups.push(async () => {

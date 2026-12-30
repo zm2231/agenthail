@@ -1,4 +1,5 @@
 // Every agent's requests in one stored book, and the one way to answer them.
+import { setTimeout as delay } from "node:timers/promises";
 import {
 	Answer, answerProblem, arr, Card, compile, type Ctx, defineFacet, int, obj, type Outcome, plugin, type Told, type Report, RequestHandlers, Requests, type Source, Routes, sleep, str,
 } from "@agenthail/api";
@@ -111,7 +112,7 @@ export default defineFacet((host) => {
 				const news = read(name, after);
 				const from = JSON.stringify(news.sources);
 				if (news.whole || news.seq > after || from !== heard || signal.aborted || Date.now() > until) return news;
-				await Bun.sleep(50);
+				await delay(50);
 			}
 		}
 		self.contribute(Routes, [

@@ -8,6 +8,11 @@ export { arr, bool, defineDocument, defineRegistry, int, local, method, obj, sle
 export { type Ctx, defineFacet } from "@earendil-works/chord";
 export { compile, nullable, oneOf } from "@earendil-works/pi-schema";
 export { plugin } from "./plugin.ts";
+export * from "./places.ts";
+export * from "./parts.ts";
+export { isOn, Kept, Row, type Setting, switchName, valueAt } from "./kept.ts";
+export * from "./plugins.ts";
+export type { Ah, Running } from "./server.ts";
 export * from "./requests.ts";
 export * from "./routes.ts";
 

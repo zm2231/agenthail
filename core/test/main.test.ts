@@ -15,10 +15,10 @@ test("the core reaches this computer past a proxy, runs once per home, and goes 
 	await writeFile(join(home, "agenthail"), "#!/bin/sh\necho '{\"sessions\":[]}'\n", { mode: 0o755 });
 	const env = {
 		...process.env, NO_PROXY: "", no_proxy: "", HTTP_PROXY: servers[1]!.url.origin, http_proxy: servers[1]!.url.origin,
-		AGENTHAIL_CORE_HOME: home, AGENTHAIL_CORE_FOLLOW: "1", AGENTHAIL_URL: servers[0]!.url.origin,
+		AGENTHAIL_CORE_HOME: home, AGENTHAIL_PLUGINS: join(home, "own"), AGENTHAIL_CORE_FOLLOW: "1", AGENTHAIL_URL: servers[0]!.url.origin,
 		AGENTHAIL_TOKEN_FILE: join(home, "token"), AGENTHAIL_BIN: join(home, "agenthail"),
 	};
-	const run = () => Bun.spawn([process.execPath, join(import.meta.dir, "../src/main.ts")], { env, stdin: "pipe", stdout: "ignore", stderr: "ignore" });
+	const run = () => Bun.spawn([process.env.AGENTHAIL_NODE ?? "node", "--no-warnings", join(import.meta.dir, "../src/main.ts")], { env, stdin: "pipe", stdout: "ignore", stderr: "ignore" });
 	const both = [run(), run()];
 	const second = await Promise.race(both.map((one) => one.exited.then(() => one)));
 	const core = both.find((one) => one !== second)!;

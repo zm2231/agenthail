@@ -1,5 +1,7 @@
 // The running service's questions and permissions, in the shared shape. Claude, Codex and ACP prompts already arrive in
 // one form there, so this is one handler for all three until each is a plugin of its own.
+import { createHash } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Answer, Offer, Question, Report, Request, RequestHandler, Told } from "@agenthail/api";
@@ -91,7 +93,7 @@ const elsewhere = ({ chat, kind, since, open }: Wait): Request => ({
 });
 
 /** What a chat stopped on, as the service tells one stop from the next: a turn has its own key, the rest reuse theirs. */
-const stopId = ({ key, kind, reason, since }: Decision) => (kind === "turn" ? key : Bun.hash(JSON.stringify([key, reason, since ?? ""])).toString(36));
+const stopId = ({ key, kind, reason, since }: Decision) => (kind === "turn" ? key : createHash("sha256").update(JSON.stringify([key, reason, since ?? ""])).digest("hex").slice(0, 16));
 
 /** A chat that stopped and waits for the person, or work parked on them. */
 export function toStop(place: string, item: Decision): Request {
@@ -156,7 +158,7 @@ const NOT_SENT = new Set(["ConnectionRefused", "ECONNREFUSED", "ENOTFOUND", "Fai
 export function service() {
 	const base = process.env.AGENTHAIL_URL ?? "http://127.0.0.1:7412";
 	const file = process.env.AGENTHAIL_TOKEN_FILE ?? join(homedir(), ".agenthail", "dashboard.token");
-	const authorization = async () => `Bearer ${(await Bun.file(file).text()).trim()}`;
+	const authorization = async () => `Bearer ${(await readFile(file, "utf8")).trim()}`;
 	return {
 		async get(path: string, signal: AbortSignal): Promise<{ status: number; body: unknown }> {
 			const reply = await fetch(base + path, { headers: { authorization: await authorization() }, signal });
@@ -175,7 +177,8 @@ export function service() {
 				if (said === null && reply.ok) return { kind: "unsure", words: "The service's reply couldn't be read." };
 				return toOutcome(reply.status, (said ?? {}) as Parameters<typeof toOutcome>[1]);
 			} catch (error) {
-				const code = (error as { code?: string }).code ?? "";
+				const { code: outer, cause } = error as { code?: string; cause?: { code?: string } };
+				const code = cause?.code ?? outer ?? "";
 				return NOT_SENT.has(code)
 					? { kind: "refused", words: "Agenthail's service isn't running." }
 					: { kind: "unsure", words: "The connection dropped before the service replied." };

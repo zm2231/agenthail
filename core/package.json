@@ -6,7 +6,7 @@
 	"packageManager": "bun@1.5.0",
 	"exports": { "./api": "./src/api/index.ts" },
 	"scripts": {
-		"start": "bun src/main.ts",
+		"start": "node src/main.ts",
 		"test": "bun test",
 		"check": "tsc --noEmit"
 	},
