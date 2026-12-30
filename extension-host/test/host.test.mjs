@@ -1,4 +1,5 @@
 // The host as the background service runs it: an extension and a project's plugin change the same ledger.
+import '../../scripts/test-home.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
