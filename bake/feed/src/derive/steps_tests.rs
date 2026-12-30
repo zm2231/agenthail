@@ -44,7 +44,7 @@ fn a_project_that_renames_two_steps_reads_them_with_its_work_rows() {
     let mut ov = Overview::recorded(recorded(json!({}), json!({})));
     ov.take_ledger("p-1", Instant::now(), Ok(got));
     let w = ov.world(&[]);
-    let shown: Vec<String> = ["p-1-W1", "p-1-W2"].iter().map(|id| w.work.values().find(|x| x.id == *id).unwrap()).map(|x| step_word(&x.phase, &x.state, &x.steps)).collect();
+    let shown: Vec<String> = ["p-1-W1", "p-1-W2"].iter().map(|id| w.work.values().find(|x| x.id == *id).unwrap()).map(|x| x.step_word()).collect();
     assert_eq!(shown, ["Make", "Sign-off"]);
 }
 
@@ -70,7 +70,7 @@ fn a_reread_ledger_replaces_its_step_names_and_an_older_read_does_not() {
     let word = |ov: &mut Overview| {
         let w = ov.world(&[]);
         let x = w.work.values().next().unwrap().clone();
-        (step_word(&x.phase, &x.state, &x.steps), w.steps_of("project:p-1").name(1).to_string())
+        (x.step_word(), w.steps_of("project:p-1").name(1).to_string())
     };
     assert_eq!(word(&mut ov), ("Make".to_string(), "Make".to_string()));
     ov.take_ledger("p-1", newer, ledger(Steps::default()));
@@ -86,7 +86,7 @@ fn a_project_with_no_names_of_its_own_shows_the_default_steps() {
     assert_eq!(got.steps, Steps::default());
     let (client, _older) = daemon(replies(&[(200, r#"{"work":[{"id":"p-2-W1","text":"Plan it","state":"in_progress","phase":"build"}]}"#)]));
     let older = ledger(&client, "project:p-2", &mut Known::default()).unwrap();
-    assert_eq!(step_word(&older.rows[0].phase, &older.rows[0].state, &older.steps), "Build");
+    assert_eq!(step_word(&older.rows[0].phase, &older.rows[0].state, &[], &older.steps), "Build");
 }
 
 #[test]
@@ -116,7 +116,7 @@ fn a_work_item_read_carries_its_projects_step_names() {
     let item = client.work_item("project:p-1", "p-1-W1").unwrap();
     assert_eq!(item.steps.name(1), "Make");
     let found = client.found_work("project:p-1", "p-1-W1").unwrap();
-    assert_eq!(step_word(&found.phase, &found.state, &found.steps), "Make");
+    assert_eq!(found.step_word(), "Make");
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn an_overview_ledger_read_that_started_after_a_single_read_wins_whichever_lands
             ov.take_ledger("p-1", single_at, single());
         }
         let w = ov.world(&[]);
-        let shown: Vec<(String, String)> = w.work.values().map(|x| (x.id.clone(), step_word(&x.phase, &x.state, &x.steps))).collect();
+        let shown: Vec<(String, String)> = w.work.values().map(|x| (x.id.clone(), x.step_word())).collect();
         assert_eq!(shown, [("p-1-W2".to_string(), "Build".to_string())], "single read landed first: {single_lands_first}");
         assert_eq!(w.steps_of("project:p-1").name(1), "Build");
     }

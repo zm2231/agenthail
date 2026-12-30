@@ -66,6 +66,8 @@ pub struct Work {
     #[serde(default)]
     pub assignee: Option<String>,
     #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
     pub description: String,
     #[serde(default)]
     pub acceptance: String,

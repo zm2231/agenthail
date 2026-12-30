@@ -612,6 +612,8 @@ pub struct WorkItem {
     #[serde(rename = "type", default)]
     pub kind: String,
     #[serde(default)]
+    pub labels: Vec<String>,
+    #[serde(default)]
     pub description: String,
     #[serde(default)]
     pub acceptance: String,

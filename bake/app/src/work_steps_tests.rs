@@ -251,3 +251,65 @@ fn the_current_steps_dot_says_who_moves_and_its_name_stays_ink() {
     assert_eq!(dot, agenthail_ui::theme::ink(), "nobody moving is ink");
     assert_eq!(name, Some(agenthail_ui::theme::ink()));
 }
+
+/// What's drawn runs past neither its page nor the name beside it.
+fn fits(rt: &Runtime<App>, bar: &str, names: &[&str]) {
+    let all: Vec<_> = rt.elements().into_iter().filter(|e| !e.exiting).collect();
+    let bar = all.iter().find(|e| e.key.as_deref() == Some(bar)).unwrap_or_else(|| panic!("{bar} is drawn"));
+    let mut said: Vec<_> = all.iter().filter(|e| e.path.starts_with(&bar.path) && e.text.is_some()).collect();
+    said.sort_by(|a, b| a.rect[0].total_cmp(&b.rect[0]));
+    assert_eq!(said.iter().map(|e| e.text.as_deref().unwrap()).collect::<Vec<_>>(), names);
+    for e in all.iter().filter(|e| e.path.starts_with(&bar.path)) {
+        assert!(e.rect[0] >= bar.rect[0] - 1.0 && e.rect[0] + e.rect[2] <= bar.rect[0] + bar.rect[2] + 1.0, "{:?} at {:?} in {:?}", e.text, e.rect, bar.rect);
+    }
+    for pair in said.windows(2) {
+        assert!(pair[0].rect[0] + pair[0].rect[2] <= pair[1].rect[0] + 0.5, "{:?} runs into {:?}", pair[0].text, pair[1].text);
+    }
+}
+
+#[test]
+fn a_projects_eight_long_steps_fit_on_a_mac_and_on_a_phone() {
+    if !isolated("work_steps::a_projects_eight_long_steps_fit_on_a_mac_and_on_a_phone") {
+        return;
+    }
+    let names = ["Scope and plan", "Build", "Security review", "Design review", "Documentation", "Quality assurance", "Sign-off by the owner", "Release"];
+    let phases = ["scope", "build", "review", "review", "verify", "verify", "check", "ship"];
+    let mut steps: Vec<_> = names.iter().zip(phases).map(|(name, phase)| json!({"id": name, "label": name, "phase": phase})).collect();
+    steps[5]["tag"] = json!("qa");
+    let steps = feed::derive::phase::Steps::from_reply(&json!({"steps": steps}));
+    let dir = Dir::new("work-steps-eight");
+    let shown = |rt: &mut Runtime<App>, labels: &[&str]| {
+        let labels: Vec<String> = labels.iter().map(|l| l.to_string()).collect();
+        let steps = steps.clone();
+        rt.update(move |s, _| {
+            s.ov.d.steps.insert("p1".into(), steps.clone());
+            let w = feed::derive::Work { id: "W1".into(), text: "Wire the export".into(), state: "in_progress".into(), phase: "verify".into(), project: "p1".into(), ledger_key: "p1".into(), labels, steps, ..Default::default() };
+            s.ov.d.work.insert(zk("p1", "W1"), w.into());
+            crate::over::nav::go(s, agenthail_ui::nav::Route::work(zk("p1", "W1")));
+        });
+        rt.settle_all();
+        (0..4).for_each(|_| _ = rt.frame(DT));
+    };
+    let mut rt = runtime(app(vec![session("a", 0, json!({"heldWork": [{"itemId": "W1", "projectKey": "p1", "state": "in_progress"}]}))], &dir), SIZE);
+    shown(&mut rt, &["qa"]);
+    fits(&rt, "work-steps", &names);
+    rt.set_viewport((1000.0, 900.0), 1.0);
+    (0..60).for_each(|_| _ = rt.frame(DT));
+    fits(&rt, "work-steps", &names);
+    rt.set_viewport(SIZE, 1.0);
+    let untagged: Vec<&str> = names.into_iter().filter(|n| *n != "Quality assurance").collect();
+    shown(&mut rt, &[]);
+    fits(&rt, "work-steps", &untagged);
+    rt.update(|s, _| crate::over::nav::go(s, agenthail_ui::nav::Route::session("a")));
+    rt.settle_all();
+    (0..4).for_each(|_| _ = rt.frame(DT));
+    fits(&rt, "phase-stepper", &["Documentation", "5 of 7"]);
+
+    super::phone::as_phone();
+    let screen = super::phone::Screen::Phone;
+    let mut rt = runtime(app(vec![session("a", 0, json!({}))], &dir), screen.size());
+    screen.shape(&mut rt);
+    rt.update(|s, _| crate::shell::narrow::launched(s));
+    shown(&mut rt, &["qa"]);
+    fits(&rt, "work-steps", &["Quality assurance"]);
+}
