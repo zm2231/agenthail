@@ -473,9 +473,13 @@ jobs:
           SKIPPABLE: ${{ needs.select.outputs.skippable || '[]' }}
         run: scripts/ci-needs-passed.sh "$NEEDS" "$SKIPPABLE"
 
-  app-test:
+  app-test-half:
     needs: gate
     if: ${{ !cancelled() && !inputs.nightly && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [0, 1]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -496,19 +500,28 @@ jobs:
           shared-key: app-test
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Test the app's library
+        if: matrix.half == 0
         working-directory: bake/feed
         run: cargo test --locked
       - name: Test the app's shared screens
+        if: matrix.half == 0
         working-directory: bake/ui
         run: cargo test --locked
+      # The screen tests start a process each, so names dealt in turn halve the time.
       - name: Test the app
         working-directory: bake/app
-        run: cargo test --locked
+        run: |
+          cargo test --locked --no-run
+          cargo test --locked -- --list --format terse | sed -n 's/: test$//p' | awk 'NR % 2 == ${{ matrix.half }}' > "$RUNNER_TEMP/half"
+          test -s "$RUNNER_TEMP/half"
+          tr '\n' '\0' < "$RUNNER_TEMP/half" | xargs -0 cargo test --locked -- --exact
       - name: Check the app's frame-profile tests build
+        if: matrix.half == 0
         working-directory: bake/app
         run: cargo check --locked --tests --features frame-profile
       # Checking never links, so no Apple compiler or SDK is needed; SDKROOT only has to be a folder.
       - name: Type-check the app for iPhone
+        if: matrix.half == 0
         working-directory: bake/app
         env:
           SDKROOT: ${{ runner.temp }}
@@ -518,6 +531,16 @@ jobs:
         run: |
           rustup target add aarch64-apple-ios
           cargo check --locked --target aarch64-apple-ios
+
+  # Releases and the record of what was tested look for this one.
+  app-test:
+    needs: [gate, app-test-half]
+    if: ${{ !cancelled() && !inputs.nightly && (needs.gate.outputs.app == 'true' || needs.gate.result != 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Both halves passed
+        run: test "${{ needs.app-test-half.result }}" = success
 
   # The package job builds and checks the same bundle when it runs.
   app-build:
