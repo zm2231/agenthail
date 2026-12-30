@@ -14,6 +14,7 @@ const { values: args } = parseArgs({
     socket: { type: 'string' },
     version: { type: 'string' },
     store: { type: 'string' },
+    plugins: { type: 'string' },
   },
 });
 for (const name of ['socket', 'version', 'store']) {
@@ -23,7 +24,17 @@ for (const name of ['socket', 'version', 'store']) {
   }
 }
 
-const extensions = new Extensions({ store: args.store });
+// Plugins are extra: whatever goes wrong with them, extensions run as ever.
+let plugins = null;
+if (args.plugins) {
+  try {
+    const { run, makeChange } = await import('./core/run.ts');
+    plugins = { ...(await run(args.plugins, words => process.stderr.write(`${words}\n`))), makeChange };
+  } catch (error) {
+    process.stderr.write(`extension host: plugins couldn't start: ${error?.stack ?? error}\n`);
+  }
+}
+const extensions = new Extensions({ store: args.store, plugins });
 
 const methods = {
   hello: () => ({ protocol: PROTOCOL, hostVersion: args.version, pid: process.pid }),
@@ -34,6 +45,7 @@ const methods = {
   sources: params => extensions.sources(params),
   tool: params => extensions.tool(params),
   events: params => extensions.deliver(params),
+  ...plugins?.methods,
 };
 
 async function answer(socket, line) {
@@ -83,6 +95,7 @@ async function stop() {
   stopping = true;
   server.close();
   await extensions.close();
+  await plugins?.close();
   fs.rmSync(args.socket, { force: true });
   process.exit(0);
 }

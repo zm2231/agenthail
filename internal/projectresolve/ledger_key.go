@@ -50,6 +50,32 @@ func NewLedgerKeys(reg *registry.Registry) (*LedgerKeys, error) {
 // Records are the projects added here, their keys following repository moves.
 func (k *LedgerKeys) Records() []registry.ProjectRecord { return k.records }
 
+// AddedProject is a project added on this host, by the key of its ledger.
+type AddedProject struct {
+	ID   string `json:"id"`
+	Root string `json:"root"`
+	Name string `json:"name"`
+}
+
+// Added are the projects added here and not archived, one for each ledger.
+func (k *LedgerKeys) Added() ([]AddedProject, error) {
+	added, seen := []AddedProject{}, map[string]bool{}
+	for _, record := range k.records {
+		if !record.Added || !record.ArchivedAt.IsZero() || record.WorkspaceRoot == "" {
+			continue
+		}
+		key, err := addedLedgerKey(k.reg, record)
+		if err != nil {
+			return nil, err
+		}
+		if !seen[key] {
+			seen[key] = true
+			added = append(added, AddedProject{ID: key, Root: record.WorkspaceRoot, Name: record.Title})
+		}
+	}
+	return added, nil
+}
+
 func (k *LedgerKeys) Of(found *CatalogProject) (string, error) {
 	if found == nil {
 		return "", nil

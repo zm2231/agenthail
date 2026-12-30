@@ -269,6 +269,8 @@ func (a *App) Run(args []string) (err error) {
 		return a.cmdTriggers(rest)
 	case "extensions":
 		return a.cmdExtensions(rest)
+	case "plugins":
+		return a.cmdPlugins(rest)
 	case "permissions":
 		return a.cmdPermissions(rest)
 	case "person":

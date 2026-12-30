@@ -15,6 +15,10 @@ mkdir -p "$DEST"
 # macOS temporary directories under /var do.
 DEST="$(cd "$DEST" && pwd -P)"
 cp "$SOURCE"/*.mjs "$SOURCE/package.json" "$SOURCE/package-lock.json" "$DEST/"
+# The extension host's plugin host and built-in plugins.
+for part in core plugins; do
+	if [ -d "$SOURCE/$part" ]; then cp -R "$SOURCE/$part" "$DEST/$part"; fi
+done
 for module in "$DEST"/*.mjs; do
 	for dependency in $({ grep -oE "(from|import\() *['\"]\./[^'\"]+['\"]" "$module" || true; } | sed -E "s/.*['\"](\.\/[^'\"]+)['\"]/\1/"); do
 		if [ ! -f "$DEST/$dependency" ]; then

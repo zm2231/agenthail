@@ -112,6 +112,7 @@ class Loaded {
     this.jobs = new Map();
     this.tools = new Map();
     this.handlers = [];
+    this.changes = [];
     this.dispose = null;
     this.lastEventError = '';
   }
@@ -129,7 +130,7 @@ class Loaded {
     };
   }
 
-  api(db, writes, holds) {
+  api(db, writes, holds, makeChange) {
     const self = this;
     const registering = () => {
       if (self.state !== 'loading') throw failure('invalid', 'register actions, jobs and handlers while the extension loads');
@@ -146,6 +147,14 @@ class Loaded {
         registering();
         if (typeof type !== 'string' || typeof handler !== 'function') throw failure('invalid', 'on(type, handler)');
         self.handlers.push({ type, handler });
+      },
+      // Changes a named part of Agenthail, such as 'agenthail.ledger.steps': make gets it as it is and returns it as it
+      // should be, everywhere or, with project, there alone.
+      change(part, make, { project } = {}) {
+        registering();
+        if (!makeChange) throw failure('unavailable', 'this Agenthail runs without plugins');
+        if (typeof make !== 'function') throw failure('invalid', 'change(part, make)');
+        self.changes.push(makeChange(part, project ? (now, path) => (path.includes(`project:${project}`) ? make(now) : now) : make));
       },
       action(name, handler) {
         registering();
@@ -192,8 +201,10 @@ class Loaded {
 }
 
 export class Extensions {
-  constructor({ store }) {
+  constructor({ store, plugins }) {
     this.storePath = store;
+    // The plugin host, or null when it couldn't start: extensions go on without it.
+    this.plugins = plugins ?? null;
     this.db = null;
     this.loaded = new Map();
     this.generation = 0;
@@ -243,7 +254,7 @@ export class Extensions {
         url.searchParams.set('agenthail-root', pathToFileURL(extension.dir).pathname + '/');
         const module = await import(url.href);
         if (typeof module.default !== 'function') throw failure('invalid', 'server.ts must export a default function that receives the extension API');
-        const dispose = await module.default(extension.api(this.database(), this.writeTools, this.holds));
+        const dispose = await module.default(extension.api(this.database(), this.writeTools, this.holds, this.plugins?.makeChange));
         extension.dispose = typeof dispose === 'function' ? dispose : null;
         extension.state = 'loaded';
       } catch (error) {
@@ -253,9 +264,11 @@ export class Extensions {
         extension.jobs.clear();
         extension.tools.clear();
         extension.handlers = [];
+        extension.changes = [];
         log(extension.id, `load failed: ${error?.stack ?? error}`);
       }
     }
+    this.plugins?.extensions([...this.loaded.values()].map(({ id, changes }) => ({ id, changes })));
     return this.status();
   }
 

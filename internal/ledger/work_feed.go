@@ -33,6 +33,7 @@ type workFeed struct {
 	rows    []workRow
 	removed map[string]uint64
 	labels  map[Phase]string
+	steps   []Step
 }
 
 type workRow struct {
@@ -95,6 +96,10 @@ func (f *workFeed) refresh(s *Store, projectKey string) error {
 	board, err := s.Board(projectKey)
 	if err != nil {
 		return err
+	}
+	if steps := s.PluginSteps(projectKey); !slices.Equal(f.steps, steps) {
+		f.steps = steps
+		f.revision++
 	}
 	state, moved := board.workState(f.serial, f.applied)
 	if !moved {
@@ -198,6 +203,9 @@ func (s *Store) readWork(projectKey string, req ReadRequest, limit int, result m
 		result["nextCursor"] = next
 	}
 	result["phaseLabels"], result["version"] = feed.labels, feed.version()
+	if feed.steps != nil {
+		result["steps"] = feed.steps
+	}
 	return result, nil
 }
 

@@ -26,7 +26,7 @@ export default defineFacet((host) => {
 		const skipped = self.writable<readonly Skipped[]>([]);
 		self.contribute(Parts, {
 			at: (part, base, path) =>
-				resolve(part, base, path, changers.value, ({ plugin: name }, along) => isOn(stored.value.rows, name, along), (one) => {
+				resolve(part, base, path, [...changers.value, ...here.extensions()], ({ plugin: name }, along) => isOn(stored.value.rows, name, along), (one) => {
 					if (skipped.value.some((had) => had.plugin === one.plugin && had.part === one.part && had.why === one.why)) return;
 					const rest = skipped.value.filter((had) => had.plugin !== one.plugin || had.part !== one.part);
 					// A part may be read while something is being worked out, when nothing can be set.

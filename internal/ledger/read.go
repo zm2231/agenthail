@@ -84,6 +84,9 @@ func (s *Store) Read(projectKey string, req ReadRequest) (map[string]any, error)
 	case "board":
 		return s.readBoard(projectKey, board, req, result)
 	case "item":
+		if steps := s.PluginSteps(projectKey); steps != nil {
+			result["steps"] = steps
+		}
 		return readItem(board, req.ID, req.Budget, result)
 	case "ready":
 		limit, err := readLimit(req.Limit, readMaxReady)
@@ -134,6 +137,9 @@ func (s *Store) Read(projectKey string, req ReadRequest) (map[string]any, error)
 	result[view], result["truncated"] = entries, next != ""
 	if view == "work" {
 		result["phaseLabels"] = board.PhaseLabels()
+		if steps := s.PluginSteps(projectKey); steps != nil {
+			result["steps"] = steps
+		}
 	}
 	if next != "" {
 		result["nextCursor"] = next
