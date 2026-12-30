@@ -44,7 +44,7 @@ export async function run(home: string, log: (words: string) => void) {
 	let stopped = false;
 	const watching = (async () => {
 		while (!stopped) {
-			await delay(1_000, undefined, { ref: false });
+			await delay(2_000, undefined, { ref: false });
 			if (!stopped) await kernel.apply().catch((error) => log(`plugins: ${error instanceof Error ? error.message : error}`));
 		}
 	})();
@@ -89,7 +89,6 @@ export async function run(home: string, log: (words: string) => void) {
 				return {};
 			},
 			pluginAllow: async ({ plugin, home: at, on }: { plugin: string; home: Place; on: boolean }) => {
-				if (!here.plugins().some(({ name, home: of }) => name === plugin && of === at)) throw Object.assign(new Error(`there is no plugin ${plugin} there`), { code: "not_found" });
 				await kernel.allow(at, plugin, on);
 				return {};
 			},

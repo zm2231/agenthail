@@ -17,7 +17,7 @@ async function readManifest(dir: string) {
 
 export async function choosePlugins(
 	found: readonly Found[],
-	{ off, allowed }: { readonly off: ReadonlySet<string>; readonly allowed: (home: Place, name: string) => boolean },
+	{ off, allowed }: { readonly off: ReadonlySet<string>; readonly allowed: (home: Place, name: string, dir: string) => boolean },
 ): Promise<Map<string, PluginInfo>> {
 	const infos = new Map<string, PluginInfo>();
 	const running = new Map<string, { readonly folder: string; readonly home: Place; readonly name: string; readonly requires: readonly string[] }>();
@@ -38,7 +38,7 @@ export async function choosePlugins(
 			const everywhere = home === EVERYWHERE ? undefined : running.get(`${EVERYWHERE} ${manifest.name}`);
 			if (running.has(key) || everywhere) leave(folder, `${manifest.name} is already the plugin in ${infos.get((running.get(key) ?? everywhere)!.folder)!.folder}`);
 			// Its code isn't so much as looked at before that.
-			else if (home !== EVERYWHERE && !allowed(home, manifest.name)) leave(folder, "waiting for you to allow it", { allowed: false, problem: null });
+			else if (home !== EVERYWHERE && !allowed(home, manifest.name, dir)) leave(folder, "waiting for you to allow it", { allowed: false, problem: null });
 			else running.set(key, { folder, home, name: manifest.name, requires });
 		} catch (error) {
 			leave(folder, `plugin.json can't be used: ${error instanceof Error ? error.message : error}`);

@@ -1,6 +1,6 @@
 // Where plugins come from: the built-in ones, the person's own folder, and one in each project.
 import { createHash } from "node:crypto";
-import { readdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
+import { readdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { EVERYWHERE, type Place, projectPlace } from "./api/places.ts";
 
@@ -18,7 +18,10 @@ async function printOf(dir: string): Promise<string> {
 			if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
 			const path = join(at, entry.name);
 			if (entry.isDirectory()) await walk(path);
-			else if (/\.(ts|mts|js|mjs|json)$/.test(entry.name)) hash.update(path).update(await readFile(path));
+			else if (/\.(ts|mts|js|mjs|json)$/.test(entry.name)) {
+				const { mtimeMs, size } = await stat(path);
+				hash.update(`${path} ${mtimeMs} ${size}\n`);
+			}
 		}
 	};
 	await walk(dir);
@@ -53,7 +56,7 @@ export async function findPlugins(builtIn: string, own: string | undefined, proj
 	return found;
 }
 
-/** The projects' plugins the person allowed to run, by place and name. */
+/** The projects' plugins the person allowed to run, by place, name and folder. */
 export async function readAllowed(file: string): Promise<Set<string>> {
 	const text = await readFile(file, "utf8").catch(() => "[]");
 	return new Set(JSON.parse(text) as string[]);
@@ -62,4 +65,5 @@ export async function writeAllowed(file: string, allowed: ReadonlySet<string>): 
 	await writeFile(`${file}.new`, JSON.stringify([...allowed].sort(), null, "\t"), { mode: 0o600 });
 	await rename(`${file}.new`, file);
 }
-export const allowedKey = (home: Place, name: string) => `${home} ${name}`;
+/** A copy of the same project in another folder is other code, so it's asked about again. */
+export const allowedKey = (home: Place, name: string, dir: string) => JSON.stringify([home, name, dir]);

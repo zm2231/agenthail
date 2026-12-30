@@ -40,6 +40,11 @@ export default defineFacet((host) => {
 			}, ctx);
 			return null;
 		};
+		// What failed is told afresh of whatever runs now.
+		self.open(
+			async () => here.follow(() => queueMicrotask(() => skipped.set([]))),
+			async (stop) => stop(),
+		);
 		return {
 			rows: self.derive([stored], ([value]) => value.rows),
 			skipped: self.derive([skipped], ([value]) => [...value]),

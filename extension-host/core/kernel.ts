@@ -1,5 +1,6 @@
 // The kernel: a host, the plugin loader and nothing about any feature. Everything it runs comes from plugin folders.
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { createHost, type Facet, openStore, type PluginFacet, sqliteBackend } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
@@ -20,6 +21,7 @@ function words(error: { readonly kind: string }): string {
 	return [error.kind, object, reason instanceof Error ? reason.message : reason].filter((part) => part !== undefined).join(": ");
 }
 
+const LOAD_MS = 10_000;
 let generation = 0;
 /** The plugin's code as its files are now, whatever was loaded of it before. */
 async function evaluate({ dir }: Found): Promise<Facet<Principal>> {
@@ -27,7 +29,10 @@ async function evaluate({ dir }: Found): Promise<Facet<Principal>> {
 	generation += 1;
 	url.searchParams.set("agenthail-load", `p${generation}`);
 	url.searchParams.set("agenthail-root", `${pathToFileURL(dir).pathname}/`);
-	const { default: facet } = (await import(url.href)) as { default?: Facet<Principal> };
+	const slow = delay(LOAD_MS, undefined, { ref: false }).then(() => {
+		throw new Error(`it didn't finish loading in ${LOAD_MS / 1_000} seconds`);
+	});
+	const { default: facet } = (await Promise.race([import(url.href), slow])) as { default?: Facet<Principal> };
 	if (!facet) throw new Error("server.ts has no default export");
 	return facet;
 }
@@ -69,7 +74,7 @@ export async function startKernel(options: {
 		const allowed = await readAllowed(allowedFile);
 		const print = JSON.stringify([found.map(({ folder, print }) => [folder, print]), [...allowed]]);
 		if (print === last) return false;
-		const infos = await choosePlugins(found, { off, allowed: (home, name) => allowed.has(allowedKey(home, name)) });
+		const infos = await choosePlugins(found, { off, allowed: (home, name, dir) => allowed.has(allowedKey(home, name, dir)) });
 		for (const folder of running.keys()) if (!infos.get(folder)?.running) running.delete(folder);
 		for (const one of found) {
 			if (!infos.get(one.folder)?.running) continue;
@@ -105,8 +110,11 @@ export async function startKernel(options: {
 		return mine;
 	};
 	const allow = async (home: Place, name: string, on: boolean) => {
+		const plugin = here.plugins().find((one) => one.name === name && one.home === home);
+		if (!plugin) throw Object.assign(new Error(`there is no plugin ${name} there`), { code: "not_found" });
 		const allowed = await readAllowed(allowedFile);
-		on ? allowed.add(allowedKey(home, name)) : allowed.delete(allowedKey(home, name));
+		const key = allowedKey(home, name, plugin.folder);
+		on ? allowed.add(key) : allowed.delete(key);
 		await writeAllowed(allowedFile, allowed);
 		return apply();
 	};

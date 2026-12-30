@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/zm2231/agenthail/internal/ledger"
@@ -73,13 +74,20 @@ func (d *Daemon) takePluginSteps(ctx context.Context, after int) (int, error) {
 		Project string        `json:"project"`
 		Steps   []ledger.Step `json:"steps"`
 	}
-	asked := []project{}
+	// Every ledger here, whether or not its project was added: what applies everywhere applies to each.
+	ledgers, err := d.ledgerStore().ProjectKeys()
+	if err != nil {
+		return 0, err
+	}
 	for _, one := range added {
-		board, err := d.ledgerStore().Board(one.ID)
-		if err != nil {
-			continue
+		ledgers = append(ledgers, one.ID)
+	}
+	slices.Sort(ledgers)
+	asked := []project{}
+	for _, key := range slices.Compact(ledgers) {
+		if board, err := d.ledgerStore().Board(key); err == nil {
+			asked = append(asked, project{Project: key, Steps: board.Steps()})
 		}
-		asked = append(asked, project{Project: one.ID, Steps: board.Steps()})
 	}
 	var answer struct {
 		Seq   int                      `json:"seq"`
@@ -109,7 +117,17 @@ func pluginPlace(project string) string {
 	return "project:" + project
 }
 
-func (d *Daemon) apiPluginsHandler(w http.ResponseWriter, r *http.Request) {
+var pluginWrite = personOnlyWrite{title: "Plugin change refused", tried: "tried to allow a plugin or turn one on or off", rule: "Which plugins run is the person's to decide", event: "plugins.refused"}
+
+// A plugin is code that runs as the person, so agents, who can read the
+// dashboard's token, only list them.
+func (d *Daemon) localPluginsHandler(w http.ResponseWriter, r *http.Request) {
+	if d.fromThePerson(w, r, pluginWrite) {
+		d.servePlugins(w, r)
+	}
+}
+
+func (d *Daemon) servePlugins(w http.ResponseWriter, r *http.Request) {
 	if d.extensions == nil {
 		writeAPIError(w, http.StatusServiceUnavailable, "unavailable", "Plugins do not run on this computer.")
 		return
@@ -128,11 +146,6 @@ func (d *Daemon) apiPluginsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	var req pluginRequest
 	if !decodeLedgerWrite(w, r, &req) {
-		return
-	}
-	// A plugin is code that runs as the person, so an agent never starts one.
-	if !principalFromRequest(r).forThePerson() {
-		writeAPIError(w, http.StatusForbidden, "forbidden", "Only the person allows a plugin or turns one on or off.")
 		return
 	}
 	var err error

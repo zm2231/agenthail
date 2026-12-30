@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/zm2231/agenthail/internal/daemonapi"
 )
 
 const pluginsUsage = "usage: agenthail plugins [list] | allow <plugin> --project <project> | disallow <plugin> --project <project> | on <plugin> [--project <project>] | off <plugin> [--project <project>], each with [--json]"
@@ -41,7 +43,7 @@ func (a *App) cmdPlugins(args []string) error {
 	asJSON := hasFlag(args, "--json")
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
-	client, err := a.daemonAPI()
+	client, err := a.localDaemonAPI()
 	if err != nil {
 		return err
 	}
@@ -50,7 +52,7 @@ func (a *App) cmdPlugins(args []string) error {
 		sub = positional[0]
 	}
 	if sub == "list" && len(positional) <= 1 {
-		data, _, err := client.call(ctx, http.MethodGet, "/api/v1/plugins", nil, nil, nil)
+		data, _, err := client.call(ctx, http.MethodGet, daemonapi.PluginsPath, nil, nil, nil)
 		if err != nil {
 			return err
 		}
@@ -64,9 +66,6 @@ func (a *App) cmdPlugins(args []string) error {
 	if actions[sub] == "" || len(positional) != 2 {
 		return errors.New(pluginsUsage)
 	}
-	if a.agentEnvironment() {
-		return errors.New("only the person allows a plugin or turns one on or off; ask them to run this")
-	}
 	project := ""
 	if named != "" {
 		if project, err = a.ledgerKey(named); err != nil {
@@ -77,7 +76,7 @@ func (a *App) cmdPlugins(args []string) error {
 		return errors.New("name the plugin's project with --project; one in ~/.agenthail/plugins needs no allowing")
 	}
 	body := map[string]any{"action": actions[sub], "plugin": positional[1], "project": project, "on": sub == "allow" || sub == "on"}
-	if _, _, err := client.call(ctx, http.MethodPost, "/api/v1/plugins", nil, body, nil); err != nil {
+	if _, _, err := client.call(ctx, http.MethodPost, daemonapi.PluginsPath, nil, body, nil); err != nil {
 		return err
 	}
 	if asJSON {

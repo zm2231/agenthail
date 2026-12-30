@@ -32,6 +32,7 @@ type WorkHit struct {
 	Type       WorkType  `json:"type"`
 	Priority   string    `json:"priority"`
 	Assignee   string    `json:"assignee,omitempty"`
+	Labels     []string  `json:"labels,omitempty"`
 	UpdatedAt  time.Time `json:"updatedAt"`
 	Matched    string    `json:"matched"`
 	Snippet    string    `json:"snippet,omitempty"`
@@ -128,7 +129,7 @@ func (b *Board) searchWork(key string, q WorkQuery) []WorkHit {
 
 func (item *WorkItem) hit(key string, terms []string) WorkHit {
 	h := WorkHit{ProjectKey: key, ID: item.ID, Title: item.Text, State: item.State, Phase: item.Phase, Type: item.Type, Priority: item.Priority,
-		Assignee: item.Assignee, UpdatedAt: item.updated(), rank: rankOther}
+		Assignee: item.Assignee, Labels: item.Labels, UpdatedAt: item.updated(), rank: rankOther}
 	if len(terms) == 1 {
 		if field := item.exactID(terms[0]); field != "" {
 			h.rank, h.Matched = rankExactID, field

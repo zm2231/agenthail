@@ -4,7 +4,7 @@ One supervised Node process beside the background service. It runs extensions (`
 plugins, which change named parts of Agenthail.
 
 - `core/api/`: all a plugin may import (`@agenthail/api`). Chord stays behind it.
-- `core/kernel.ts`: loads plugin folders, and takes up edits within a second. It knows no feature.
+- `core/kernel.ts`: loads plugin folders, and takes up edits within a few seconds. It knows no feature.
 - `core/run.ts`: what the service asks of it.
 - `plugins/`: the built-in ones. All but `parts` are off until the app's lists come from here (`NOT_YET` in `core/run.ts`).
 

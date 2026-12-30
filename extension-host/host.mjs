@@ -24,16 +24,31 @@ for (const name of ['socket', 'version', 'store']) {
   }
 }
 
-// Plugins are extra: whatever goes wrong with them, extensions run as ever.
+// Plugins are extra, and load beside the extensions: however slow or broken they are, extensions run as ever.
 let plugins = null;
+let running = null;
 if (args.plugins) {
   try {
     const { run, makeChange } = await import('./core/run.ts');
-    plugins = { ...(await run(args.plugins, words => process.stderr.write(`${words}\n`))), makeChange };
+    let changes = [];
+    running = run(args.plugins, words => process.stderr.write(`${words}\n`)).then(host => {
+      host.extensions(changes);
+      return host;
+    });
+    running.catch(error => process.stderr.write(`extension host: plugins couldn't start: ${error?.stack ?? error}\n`));
+    plugins = {
+      makeChange,
+      extensions(all) {
+        changes = all;
+        running.then(host => host.extensions(all), () => {});
+      },
+    };
   } catch (error) {
     process.stderr.write(`extension host: plugins couldn't start: ${error?.stack ?? error}\n`);
   }
 }
+const PLUGIN_METHODS = ['plugins', 'pluginsWait', 'pluginProjects', 'ledgerSteps', 'pluginSwitch', 'pluginAllow'];
+const pluginMethods = plugins ? Object.fromEntries(PLUGIN_METHODS.map(name => [name, async params => (await running).methods[name](params)])) : {};
 const extensions = new Extensions({ store: args.store, plugins });
 
 const methods = {
@@ -45,7 +60,7 @@ const methods = {
   sources: params => extensions.sources(params),
   tool: params => extensions.tool(params),
   events: params => extensions.deliver(params),
-  ...plugins?.methods,
+  ...pluginMethods,
 };
 
 async function answer(socket, line) {
@@ -95,7 +110,7 @@ async function stop() {
   stopping = true;
   server.close();
   await extensions.close();
-  await plugins?.close();
+  await Promise.race([running?.then(host => host.close()).catch(() => {}), new Promise(done => setTimeout(done, 3000).unref())]);
   fs.rmSync(args.socket, { force: true });
   process.exit(0);
 }
