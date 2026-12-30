@@ -151,17 +151,22 @@ func (r *Registry) ListSessionsActiveSince(since time.Time) ([]surface.Session, 
 	return r.listLocalSessions(` AND s.last_active_ms>=?`, ``, ceilUnixMilli(since))
 }
 
+const sessionsUsingFilter = ` AND (s.id=? OR s.cwd=? OR (s.cwd>=? AND s.cwd<?))`
+
 func (r *Registry) ListSessionsUsing(root, id string) ([]surface.Session, error) {
-	return r.listLocalSessions(` AND (s.id=? OR s.cwd=? OR substr(s.cwd,1,length(?))=?)`, ``, id, root, root+string(filepath.Separator), root+string(filepath.Separator))
+	return r.listLocalSessions(sessionsUsingFilter, ``, id, root, root+string(filepath.Separator), root+string(filepath.Separator+1))
 }
 
 func (r *Registry) ListSessionsOf(kind surface.SurfaceKind) ([]surface.Session, error) {
 	return r.listLocalSessions(` AND s.surface=?`, ``, string(kind))
 }
 
+func localSessionsSQL(filter, tail string) string {
+	return sessionSelect(`CASE WHEN cs.session_id IS NOT NULL THEN s.status ELSE ? END`) + ` FROM sessions s` + sessionJoins + ` WHERE s.host_id=''` + filter + ` ORDER BY s.last_active_ms DESC, s.updated_at DESC, s.id` + tail
+}
+
 func (r *Registry) listLocalSessions(filter, tail string, args ...any) ([]surface.Session, error) {
-	query := sessionSelect(`CASE WHEN cs.session_id IS NOT NULL THEN s.status ELSE ? END`) + ` FROM sessions s` + sessionJoins + ` WHERE s.host_id=''` + filter + ` ORDER BY s.last_active_ms DESC, s.updated_at DESC, s.id` + tail
-	rows, err := r.read.Query(query, append([]any{string(surface.StatusOffline)}, args...)...)
+	rows, err := r.read.Query(localSessionsSQL(filter, tail), append([]any{string(surface.StatusOffline)}, args...)...)
 	if err != nil {
 		return nil, err
 	}

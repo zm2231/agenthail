@@ -665,6 +665,9 @@ func migrateTx(tx *sql.Tx) error {
 	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS turn_ends_event_waits ON turn_ends(session_id) WHERE wait_event<>'' AND wait_event_fired_at_ms=0`); err != nil {
 		return err
 	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS sessions_cwd ON sessions(cwd)`); err != nil {
+		return err
+	}
 	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS sessions_pid ON sessions(pid) WHERE pid>0`); err != nil {
 		return err
 	}

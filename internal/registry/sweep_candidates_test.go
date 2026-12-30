@@ -1,6 +1,7 @@
 package registry
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -186,6 +187,20 @@ func TestSessionsUsingAFolderPickWhatTheFullListPicked(t *testing.T) {
 		})
 		if !reflect.DeepEqual(using, want) {
 			t.Fatalf("owner %q: got %v, want %v", owner, ids(using), ids(want))
+		}
+	}
+}
+
+func TestFindingTheSessionsOfAFolderReadsOnlyThose(t *testing.T) {
+	r := openTestRegistry(t)
+	for i := range 300 {
+		if _, err := r.db.Exec(`INSERT INTO sessions(id,surface,cwd) VALUES(?,'claude',?)`, fmt.Sprintf("session-%d", i), fmt.Sprintf("/w/%d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range queryPlan(t, r, localSessionsSQL(sessionsUsingFilter, ``), "", "", "/w/1", "/w/1/", "/w/10") {
+		if strings.HasPrefix(step, "SCAN s") {
+			t.Errorf("finding the sessions of one folder reads every session: %q", step)
 		}
 	}
 }
